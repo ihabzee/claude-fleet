@@ -1,0 +1,57 @@
+// fleet's contract: the card each session keeps in the shared store, and the
+// fix-ledger value it reads (fix-ledger owns and writes that one).
+
+/** Why a session needs the person, in digest priority order. */
+export type NeedsReason = 'permission' | 'question' | 'error' | 'finished'
+
+export type NeedsMe = {
+  reason: NeedsReason
+  /** ISO time it started waiting. */
+  since: string
+  /** The tool whose call caused the wait: its name only, never its input. */
+  tool?: string
+}
+
+/** What the session is doing, from `session.state` and `session.end`. */
+export type Activity = 'busy' | 'waiting' | 'idle' | 'ended'
+
+export type Where = {
+  cwd: string
+  repoRoot: string | null
+  branch: string | null
+  /** The worktree folder when the session runs in a linked git worktree, else null. */
+  worktree: string | null
+}
+
+/**
+ * One session's card, stored under `card:<sessionId>` and written only by that session.
+ * The brain joins it with `claude agents --json` (native name, kind, state) on read.
+ */
+export type Card = {
+  v: 1
+  sessionId: string
+  kind: 'background' | 'interactive'
+  /** Proposed short name (≤ 40 chars). The native name is set only at launch/migration (DECISIONS S2). */
+  title: string
+  /** `self` once the session reported through its card tool; `fallback` from the heuristic. */
+  source: 'self' | 'fallback'
+  topic: string
+  state: string
+  needsMe: NeedsMe | null
+  activity: Activity
+  where: Where
+  who: string | null
+  ticket: string | null
+  pids: number[]
+  ledgerOpen: number
+  startedAt: string
+  updatedAt: string
+  selfReportedAt: string | null
+  endedAt: string | null
+}
+
+declare module 'claude-code' {
+  interface PluginState {
+    'fix-ledger': { items: { stage: string }[]; root: string }
+  }
+}

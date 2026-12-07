@@ -1,0 +1,233 @@
+// fleet: every session keeps a card in the shared store for the brain to read (SPEC §4.1, DECISIONS.md).
+// Only native events are used: this environment skips user mods' classic.* and prompt.compose hooks (S7).
+import type { EngineInterface, Register } from 'claude-code'
+
+import type { Card, NeedsMe, NeedsReason, Where } from '../types'
+import {
+  applyFallback,
+  applyPrompt,
+  applySelfReport,
+  applyState,
+  applyTurnComplete,
+  cardAfterClear,
+  endCard,
+  ledgerOpenCount,
+  newCard,
+  notification,
+  parseSelfReport,
+  shouldNotify,
+  stripEnvelope,
+} from './card'
+
+export const TOOL = 'mcp__fleet__card'
+export const cardKey = (sessionId: string): string => `card:${sessionId}`
+
+const TOOL_DESCRIPTION = [
+  "Your session's card for the fleet brain, which shows the person all their Claude sessions at once.",
+  'Call it once you know what this session is about, and again only when the topic or state changes',
+  '(a new task, a milestone, now blocked or done), not every turn.',
+  "title: a short name for the session's work (max 40 chars, e.g. 'OOM restarts on som-prod').",
+  'topic: one line on the task. state: one line on where it stands now.',
+  "who / ticket / pids: the requester's first name, a ticket key, REDCap project ids, when known.",
+  'Never put PHI, record values, participant names or contact details, or secrets in any field:',
+  'the card is shown outside this session. A refusal says which field to rewrite.',
+].join(' ')
+
+const INPUT_SCHEMA = {
+  type: 'object',
+  properties: {
+    title: { type: 'string', description: 'Short session name, max 40 chars' },
+    topic: { type: 'string', description: 'One line: the task' },
+    state: { type: 'string', description: 'One line: where it stands now' },
+    who: { type: 'string', description: "Requester's first name, if any" },
+    ticket: { type: 'string', description: 'Ticket key, if any' },
+    pids: { type: 'array', items: { type: 'integer' }, description: 'REDCap project ids involved' },
+  },
+  required: ['title', 'topic', 'state'],
+}
+
+// A reminder rides on the prompt while the card is only a guess, or has not been updated for an hour.
+const REMINDER =
+  '[fleet] Update your session card (mcp__fleet__card) once you know the topic, and when the topic or state changes. No PHI or secrets.'
+const STALE_MS = 60 * 60 * 1000
+
+const ledgerItems = { plugin: 'fix-ledger', key: 'items' } as const
+
+// Module state: rebuilt at a reload from the store at the next event.
+let queue: Promise<unknown> = Promise.resolve()
+let lastCard: Card | undefined
+let lastNotified: { reason: NeedsReason; at: number } | null = null
+const toolsInFlight = new Map<string, string>()
+
+const iso = async ($: EngineInterface): Promise<string> => new Date(await $.clock.now()).toISOString()
+
+async function git($: EngineInterface, cwd: string, args: string[]): Promise<string | null> {
+  try {
+    const r = await $.process.run(['git', '-C', cwd, ...args], { timeoutMs: 5000 })
+    return r.exitCode === 0 ? r.stdout.trim() : null
+  } catch {
+    return null // untrusted background folder, or no git
+  }
+}
+
+async function where($: EngineInterface): Promise<Where> {
+  const cwd = await $.session.cwd()
+  const top = await git($, cwd, ['rev-parse', '--show-toplevel'])
+  if (top === null) return { cwd, repoRoot: null, branch: null, worktree: null }
+  const [branch, gitDir, commonDir] = await Promise.all([
+    git($, cwd, ['rev-parse', '--abbrev-ref', 'HEAD']),
+    git($, cwd, ['rev-parse', '--absolute-git-dir']),
+    git($, cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
+  ])
+  const isLinked = gitDir !== null && commonDir !== null && gitDir !== commonDir
+  return {
+    cwd,
+    repoRoot: isLinked && commonDir !== null ? commonDir.replace(/\/\.git$/, '') : top,
+    branch,
+    worktree: isLinked ? top : null,
+  }
+}
+
+async function ledgerOpen($: EngineInterface): Promise<number> {
+  try {
+    return ledgerOpenCount((await $.state.get(ledgerItems)).value)
+  } catch {
+    return 0
+  }
+}
+
+async function kind($: EngineInterface): Promise<Card['kind']> {
+  return (await $.env.get('CLAUDE_CODE_SESSION_KIND')) === 'bg' ? 'background' : 'interactive'
+}
+
+/** This conversation's card: stored, else carried over from the one before a /clear, else new. */
+async function load($: EngineInterface): Promise<Card> {
+  const id = await $.session.id()
+  const stored = (await $.store.get(cardKey(id))) as Card | undefined
+  if (stored?.v === 1) return stored
+  const now = await iso($)
+  if (lastCard !== undefined && lastCard.sessionId !== id) return cardAfterClear(lastCard, id, now)
+  return newCard(id, await kind($), await where($), now)
+}
+
+async function save($: EngineInterface, card: Card): Promise<Card> {
+  await $.store.set(cardKey(card.sessionId), card)
+  lastCard = card
+  return card
+}
+
+/** Read, change and write the card, one change at a time within this session. */
+function change($: EngineInterface, fn: (card: Card, now: string) => Card | Promise<Card>): Promise<Card> {
+  const run = queue.then(async () => save($, await fn(await load($), await iso($))))
+  queue = run.catch(() => undefined)
+  return run
+}
+
+async function banner($: EngineInterface, card: Card, needs: NeedsMe): Promise<void> {
+  const { title, text } = notification(card, needs)
+  const heading = `fleet · ${title}`
+  try {
+    if ((await $.ui.notify(text, { title: heading })).isSent) return
+  } catch {
+    // no channel: fall through to osascript
+  }
+  // Values go in as argv, never into the script text.
+  await $.process
+    .run([
+      'osascript',
+      '-e', 'on run argv',
+      '-e', 'display notification (item 1 of argv) with title (item 2 of argv)',
+      '-e', 'end run',
+      text,
+      heading,
+    ])
+    .catch(() => undefined)
+}
+
+/** Apply a change, and raise a banner when it enters a needs-me reason worth one. */
+async function changeAndNotify($: EngineInterface, fn: (card: Card, now: string) => Card): Promise<void> {
+  let before: NeedsMe | null = null
+  const after = await change($, (card, now) => {
+    before = card.needsMe
+    return fn(card, now)
+  })
+  const nowMs = await $.clock.now()
+  if (shouldNotify(before, after.needsMe, after.kind, lastNotified, nowMs) && after.needsMe !== null) {
+    lastNotified = { reason: after.needsMe.reason, at: nowMs }
+    await banner($, after, after.needsMe)
+  }
+}
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    const started = await next(e)
+    // The card is written even if the tool can't be registered: state tracking still works without it.
+    await $.tool
+      .register({ name: 'card', description: TOOL_DESCRIPTION, inputSchema: INPUT_SCHEMA, isDeferred: false })
+      .catch(err => $.ui.log(`fleet: card tool not registered: ${String(err)}`, { to: 'debug' }))
+    const [here, open, k] = await Promise.all([where($), ledgerOpen($), kind($)])
+    await change($, (card, now) => ({
+      ...card,
+      kind: k,
+      where: here,
+      ledgerOpen: open,
+      activity: card.activity === 'ended' ? 'idle' : card.activity,
+      endedAt: null,
+      updatedAt: now,
+    }))
+    return started
+  })
+
+  on('session.state', async ($, e, next) => {
+    const tool = [...toolsInFlight.values()].at(-1)
+    await changeAndNotify($, (card, now) => applyState(card, e, tool, now)).catch(() => undefined)
+    return next(e)
+  })
+
+  on('prompt.submit', async ($, e, next) => {
+    const card = await change($, (c, now) => applyFallback(applyPrompt(c, now), { prompt: e.text }, now))
+    const text = stripEnvelope(e.text)
+    const nowMs = await $.clock.now()
+    const isStale = card.selfReportedAt === null || nowMs - Date.parse(card.selfReportedAt) > STALE_MS
+    if (text === '' || text.startsWith('/') || !isStale) return next(e)
+    return next({ ...e, context: [...(e.context ?? []), REMINDER] })
+  }).catch(($, e, next) => next(e))
+
+  on('tool.call', async ($, e, next) => {
+    if (e.agentId !== undefined || e.tool === TOOL) return next(e)
+    toolsInFlight.set(e.tool_use_id, String(e.tool))
+    try {
+      return await next(e)
+    } finally {
+      toolsInFlight.delete(e.tool_use_id)
+    }
+  })
+
+  on('tool.call', { tool: TOOL }, async ($, e) => {
+    const report = parseSelfReport(e as unknown as Record<string, unknown>)
+    if (typeof report === 'string') return { result: report }
+    const card = await change($, (c, now) => applySelfReport(c, report, now))
+    return { result: `Card updated: ${card.title}` }
+  }).catch(() => ({ result: 'card: the update failed; continue without it.' }))
+
+  on('turn.complete', async ($, e, next) => {
+    if (e.agentId !== undefined) return next(e)
+    const open = await ledgerOpen($)
+    await changeAndNotify($, (card, now) =>
+      applyFallback({ ...applyTurnComplete(card, e.reason, now), ledgerOpen: open }, { reply: e.answer }, now),
+    ).catch(() => undefined)
+    return next(e)
+  })
+
+  // Kept, marked ended: a stopped session is resumed later, and a window closed for migration comes back
+  // in the background under the same id. The brain removes cards (fleet_stop, or gone from agents --json).
+  on('session.end', async ($, e, next) => {
+    const stored = (await $.store.get(cardKey(e.sessionId)).catch(() => undefined)) as Card | undefined
+    if (stored?.v === 1) {
+      const ended = endCard(stored, await iso($))
+      await $.store.set(cardKey(e.sessionId), ended).catch(() => undefined)
+      lastCard = ended
+    }
+    return next(e)
+  })
+}

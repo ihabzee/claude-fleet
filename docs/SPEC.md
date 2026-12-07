@@ -87,13 +87,13 @@ per-folder model presets · archive/revive · fuzzy switcher · relay questions 
 
 | Piece | How |
 | --- | --- |
-| **Card tool** `fleet_card` | Model tool the session calls when its topic or state changes. A short `prompt.compose` section tells it when and the no-PHI rule. |
-| **Heuristic fallback** | If no card yet: last prompt (cut) + first line of last reply. |
-| **State tracking** | Hooks on turn start/complete/abort, permission requests, `AskUserQuestion` calls → `busy / idle / needs-me(reason)`. Cross-checked with `claude agents --json` state. |
-| **Auto-naming** | Name = card's short title (≤ 40 chars). Re-titled when the session reports a topic change; never after you `/rename`. After `/clear` an auto name resets; a name you set stays. |
-| **Where** | cwd, git branch, worktree from the session's repo info. |
-| **Notifications** | On entering needs-me: macOS banner `"<name> — needs permission"`. Debounced; skipped for the session you are attached to. |
-| **Card store** | One entry per session, written only by that session (no write conflicts); brain reads all. |
+| **Card tool** `mcp__fleet__card` | Model tool the session calls when its topic or state changes. Its description says when and states the no-PHI rule; a short reminder rides on `prompt.submit` while the card is a guess or an hour stale. (`prompt.compose` is skipped by sec-default: DECISIONS S7.) |
+| **Heuristic fallback** | Until the session reports: last prompt (envelope stripped, cut) + first prose line of the last reply. Text that fails the privacy check becomes a placeholder. |
+| **State tracking** | `session.state` (`busy` / `waiting` + `waitingFor` / `idle`) and main-loop `turn.complete` (`answer` / `error` / `aborted`) → `needsMe`. `claude agents --json` is a cross-check (DECISIONS S3). |
+| **Naming** | The card's `title` (≤ 40 chars) is the proposed name. A mod can't set the native name (S2), so the brain sets it with `--name` at launch and migration; later re-titles show on the card. After `/clear` the card starts fresh under the new id. |
+| **Where** | cwd, repo root, git branch, linked-worktree folder (from `git rev-parse`). |
+| **Notifications** | On entering a needs-me reason: `$.ui.notify`, else a macOS banner through `osascript` (`fleet · <name>` / `needs permission (Bash)`). Once per new reason, 30 s debounce; `finished` only for background sessions. |
+| **Card store** | `$.store` key `card:<sessionId>`, written only by that session; brain reads all. Kept, marked `ended`, when the session ends; removed by the brain. The store is per plugin *source*, so the brain and every session load fleet from the same install (S1). |
 
 `session-status` stays as is (status line shows the name); `fleet` does not duplicate it.
 
@@ -101,17 +101,20 @@ per-folder model presets · archive/revive · fuzzy switcher · relay questions 
 
 ```json
 {
-  "sessionId": "97e9648a-…", "kind": "background",
-  "name": "OOM restarts on som-prod", "nameSource": "auto",
+  "v": 1, "sessionId": "97e9648a-…", "kind": "background",
+  "title": "OOM restarts on som-prod", "source": "self",
   "topic": "Investigate OOM restarts on som-prod pods",
   "state": "Raised memory limit in values-prod.yaml; checking rollout",
   "needsMe": { "reason": "permission", "since": "2026-12-07T21:58:00Z", "tool": "Bash" },
-  "activity": "blocked",
-  "where": { "cwd": "~/php/redcap-deploy-gcp", "branch": "fix/oom", "worktree": null },
+  "activity": "waiting",
+  "where": { "cwd": "~/php/redcap-deploy-gcp", "repoRoot": "~/php/redcap-deploy-gcp", "branch": "fix/oom", "worktree": null },
   "who": "Jen", "ticket": "REDCAP-1234", "pids": [279], "ledgerOpen": 2,
-  "updatedAt": "2026-12-07T21:58:03Z"
+  "startedAt": "…", "updatedAt": "2026-12-07T21:58:03Z", "selfReportedAt": "…", "endedAt": null
 }
 ```
+
+The type is `Card` in `plugins/fleet/types/index.d.ts`. `activity` ∈ `busy | waiting | idle | ended`. The native name
+and the `agents --json` state are joined in by the brain on read.
 
 `needsMe.reason` ∈ `permission | question | error | finished`. Digest priority: permission > question > error >
 finished, then longest wait first. `needsMe` never carries command text (it can contain record data): tool name only.

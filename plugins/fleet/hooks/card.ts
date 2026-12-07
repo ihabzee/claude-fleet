@@ -1,0 +1,248 @@
+// Pure card logic: building, updating and judging a session's card. No engine calls.
+import type { Activity, Card, NeedsMe, NeedsReason, Where } from '../types'
+import { findSensitive, HIDDEN, safeOrHidden } from './privacy'
+
+export const TITLE_MAX = 40
+export const TOPIC_MAX = 120
+export const STATE_MAX = 160
+export const LABEL_MAX = 40
+
+/** Digest order: permission first, then question, error, finished. */
+export const PRIORITY: Record<NeedsReason, number> = { permission: 0, question: 1, error: 2, finished: 3 }
+
+const REASON_LABEL: Record<NeedsReason, string> = {
+  permission: 'needs permission',
+  question: 'has a question',
+  error: 'hit an error',
+  finished: 'finished',
+}
+
+/** One line, whitespace collapsed, at most `max` characters (an ellipsis marks a cut). */
+export function clip(text: string, max: number): string {
+  const t = text.replace(/\s+/g, ' ').trim()
+  return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t
+}
+
+/** The text a person or peer actually wrote: engine envelopes and reminders removed. */
+export function stripEnvelope(prompt: string): string {
+  return prompt
+    .replace(/<cross-session-message\b[^>]*>/g, '')
+    .replace(/<\/cross-session-message>/g, '')
+    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
+    .replace(/<(command-name|command-message|command-args)>[\s\S]*?<\/\1>/g, '')
+    .trim()
+}
+
+const basename = (path: string): string => path.replace(/\/+$/, '').split('/').pop() ?? path
+
+/** What the brain shows for a session: its title, else its folder. */
+export const displayName = (card: Card): string => card.title || basename(card.where.cwd)
+
+export function newCard(sessionId: string, kind: Card['kind'], where: Where, now: string): Card {
+  return {
+    v: 1,
+    sessionId,
+    kind,
+    title: '',
+    source: 'fallback',
+    topic: '',
+    state: '',
+    needsMe: null,
+    activity: 'idle',
+    where,
+    who: null,
+    ticket: null,
+    pids: [],
+    ledgerOpen: 0,
+    startedAt: now,
+    updatedAt: now,
+    selfReportedAt: null,
+    endedAt: null,
+  }
+}
+
+export type SelfReport = {
+  title: string
+  topic: string
+  state: string
+  who: string | null
+  ticket: string | null
+  pids: number[] | null
+}
+
+const FIELDS = ['title', 'topic', 'state', 'who', 'ticket'] as const
+
+/** The card tool's input, checked. A string is the refusal the model reads; it never repeats the values. */
+export function parseSelfReport(input: Record<string, unknown>): SelfReport | string {
+  const text = (key: string): string | null => {
+    const value = input[key]
+    return typeof value === 'string' && value.trim() !== '' ? value : null
+  }
+  const title = text('title')
+  const topic = text('topic')
+  const state = text('state')
+  if (title === null || topic === null || state === null) return 'card needs title, topic and state'
+
+  for (const key of FIELDS) {
+    const value = text(key)
+    const kinds = value === null ? [] : findSensitive(value)
+    if (kinds.length > 0) {
+      return (
+        `card refused: ${key} looks like it holds ${kinds.join(', ')}. ` +
+        'Describe the work without record values, participant details, contact data or secrets, then call again.'
+      )
+    }
+  }
+
+  let pids: number[] | null = null
+  if (input['pids'] !== undefined) {
+    const raw = input['pids']
+    if (!Array.isArray(raw) || !raw.every(p => Number.isInteger(p) && p > 0)) return 'pids must be a list of REDCap project ids'
+    pids = [...new Set(raw as number[])].slice(0, 20)
+  }
+
+  return {
+    title: clip(title, TITLE_MAX),
+    topic: clip(topic, TOPIC_MAX),
+    state: clip(state, STATE_MAX),
+    who: text('who') === null ? null : clip(text('who') ?? '', LABEL_MAX),
+    ticket: text('ticket') === null ? null : clip(text('ticket') ?? '', LABEL_MAX),
+    pids,
+  }
+}
+
+export function applySelfReport(card: Card, report: SelfReport, now: string): Card {
+  return {
+    ...card,
+    title: report.title,
+    topic: report.topic,
+    state: report.state,
+    who: report.who ?? card.who,
+    ticket: report.ticket ?? card.ticket,
+    pids: report.pids ?? card.pids,
+    source: 'self',
+    selfReportedAt: now,
+    updatedAt: now,
+  }
+}
+
+/** The first line of a reply that reads as prose: code blocks, rules and tables skipped; heading, quote, list and emphasis marks trimmed. */
+export function firstProseLine(reply: string): string {
+  let inFence = false
+  for (const raw of reply.split('\n')) {
+    const line = raw.trim()
+    if (line.startsWith('```') || line.startsWith('~~~')) {
+      inFence = !inFence
+      continue
+    }
+    if (inFence || line === '' || /^(-{3,}|\*{3,}|_{3,}|\|.*\|)$/.test(line)) continue
+    const text = line.replace(/^(#{1,6}\s+|>\s*|[-*+]\s+|\d+\.\s+)/, '').replace(/\*\*|__|`/g, '').trim()
+    if (text !== '') return text
+  }
+  return ''
+}
+
+/** The heuristic card before the session reports: last prompt and first reply line, each privacy-checked. */
+export function applyFallback(card: Card, seen: { prompt?: string; reply?: string }, now: string): Card {
+  if (card.source === 'self') return card
+  const next = { ...card, updatedAt: now }
+  if (seen.prompt !== undefined) {
+    const prompt = stripEnvelope(seen.prompt)
+    if (prompt !== '' && !prompt.startsWith('/')) {
+      // Judge the whole text: a value cut at the clip boundary would no longer match.
+      next.title = safeOrHidden(prompt) === prompt ? clip(prompt, TITLE_MAX) : HIDDEN
+      next.topic = safeOrHidden(prompt) === prompt ? clip(prompt, TOPIC_MAX) : HIDDEN
+    }
+  }
+  if (seen.reply !== undefined) {
+    const first = firstProseLine(seen.reply)
+    if (first !== '') next.state = safeOrHidden(first) === first ? clip(first, STATE_MAX) : HIDDEN
+  }
+  return next
+}
+
+const PERMISSION_WAITS = new Set(['permission prompt', 'sandbox request', 'worker request'])
+
+export type StateEvent = { status: 'busy' | 'waiting' | 'idle'; waitingFor?: string }
+
+/** `session.state` → activity and needs-me. `tool` is the main loop's call in flight, if any. */
+export function applyState(card: Card, e: StateEvent, tool: string | undefined, now: string): Card {
+  let needsMe: NeedsMe | null = card.needsMe
+  let activity: Activity = e.status
+  if (e.status === 'waiting') {
+    const reason: NeedsReason = PERMISSION_WAITS.has(e.waitingFor ?? '') ? 'permission' : 'question'
+    needsMe =
+      card.needsMe?.reason === reason
+        ? card.needsMe
+        : { reason, since: now, ...(tool === undefined ? {} : { tool }) }
+  } else if (e.status === 'busy') {
+    needsMe = null
+  } else if (needsMe?.reason === 'permission' || needsMe?.reason === 'question') {
+    // Back to idle from a wait: the prompt was answered or dismissed.
+    needsMe = null
+  }
+  if (card.activity === 'ended') activity = e.status
+  return { ...card, activity, needsMe, updatedAt: now }
+}
+
+/** A main-loop turn ended: answered → finished; error or refusal → error; aborted by the person → nothing. */
+export function applyTurnComplete(card: Card, reason: 'answer' | 'aborted' | 'refusal' | 'error', now: string): Card {
+  if (reason === 'aborted') return { ...card, needsMe: null, updatedAt: now }
+  const needs: NeedsReason = reason === 'answer' ? 'finished' : 'error'
+  return { ...card, needsMe: { reason: needs, since: now }, updatedAt: now }
+}
+
+/** A prompt arrived (the person, or a peer): whatever the session waited for is being handled. */
+export const applyPrompt = (card: Card, now: string): Card => ({ ...card, needsMe: null, updatedAt: now })
+
+export const endCard = (card: Card, now: string): Card => ({
+  ...card,
+  activity: 'ended',
+  needsMe: null,
+  endedAt: now,
+  updatedAt: now,
+})
+
+/** After /clear the conversation (and its id) is new: a fresh auto card, same place. */
+export const cardAfterClear = (card: Card, sessionId: string, now: string): Card => ({
+  ...newCard(sessionId, card.kind, card.where, now),
+  ledgerOpen: card.ledgerOpen,
+})
+
+/** Open fix-ledger items: neither verified on prod nor dropped. */
+export const ledgerOpenCount = (items: readonly { stage: string }[] | undefined): number =>
+  (items ?? []).filter(i => i.stage !== 'verified-prod' && i.stage !== 'dropped').length
+
+export const NOTIFY_DEBOUNCE_MS = 30_000
+
+/**
+ * Whether entering `next` deserves a banner: a new reason (not one already shown), `finished` only for
+ * background sessions (an interactive window is in view), and never the same reason twice within 30 s.
+ */
+export function shouldNotify(
+  prev: NeedsMe | null,
+  next: NeedsMe | null,
+  kind: Card['kind'],
+  lastNotified: { reason: NeedsReason; at: number } | null,
+  nowMs: number,
+): boolean {
+  if (next === null || prev?.reason === next.reason) return false
+  if (next.reason === 'finished' && kind !== 'background') return false
+  return !(lastNotified?.reason === next.reason && nowMs - lastNotified.at < NOTIFY_DEBOUNCE_MS)
+}
+
+/** Banner text: names, reasons and tool names only. Titles passed the privacy check on the way in. */
+export function notification(card: Card, needs: NeedsMe): { title: string; text: string } {
+  const tool = needs.tool === undefined ? '' : ` (${needs.tool})`
+  return { title: `${displayName(card)}`, text: `${REASON_LABEL[needs.reason]}${tool}` }
+}
+
+/** Digest order: needs-me first by priority then longest wait, then busy, then idle, ended last. */
+export function compareForDigest(a: Card, b: Card): number {
+  const rank = (c: Card): number =>
+    c.needsMe !== null ? PRIORITY[c.needsMe.reason] : c.activity === 'busy' ? 10 : c.activity === 'ended' ? 30 : 20
+  const byRank = rank(a) - rank(b)
+  if (byRank !== 0) return byRank
+  const since = (c: Card): string => c.needsMe?.since ?? c.updatedAt
+  return since(a).localeCompare(since(b))
+}

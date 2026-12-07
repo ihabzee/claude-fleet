@@ -1,0 +1,12 @@
+{
+  "name": "claude-fleet",
+  "description": "Manage many Claude Code sessions from one brain session",
+  "owner": { "name": "ihabz" },
+  "plugins": [
+    {
+      "name": "fleet",
+      "source": "./plugins/fleet",
+      "description": "Session cards, needs-me state and notifications for the fleet brain"
+    }
+  ]
+}

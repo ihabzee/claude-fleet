@@ -1,0 +1,8 @@
+{
+  "name": "fleet",
+  "version": "0.1.0",
+  "description": "Session cards for the claude-fleet brain: each session reports its topic, state and whether it needs you",
+  "author": { "name": "ihabz" },
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}

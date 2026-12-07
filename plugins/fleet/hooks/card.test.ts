@@ -1,0 +1,205 @@
+import { expect, test } from 'claude-code/testing'
+
+import type { Card } from '../types'
+import {
+  applyFallback,
+  applyPrompt,
+  applySelfReport,
+  applyState,
+  applyTurnComplete,
+  cardAfterClear,
+  clip,
+  compareForDigest,
+  firstProseLine,
+  displayName,
+  endCard,
+  ledgerOpenCount,
+  newCard,
+  notification,
+  parseSelfReport,
+  shouldNotify,
+  stripEnvelope,
+} from './card'
+import { findSensitive, HIDDEN } from './privacy'
+
+const T0 = '2026-12-07T21:00:00.000Z'
+const T1 = '2026-12-07T21:05:00.000Z'
+const WHERE = { cwd: '/Users/me/php/redcap-deploy-gcp', repoRoot: '/Users/me/php/redcap-deploy-gcp', branch: 'main', worktree: null }
+const fresh = (kind: Card['kind'] = 'background'): Card => newCard('sid-1', kind, WHERE, T0)
+
+// --- privacy -------------------------------------------------------------------------------
+
+test('work descriptions with requester names, PIDs, tickets and times pass', () => {
+  for (const text of [
+    'Investigate OOM restarts on som-prod pods',
+    'Jen request: survey queue for PID 279',
+    'REDCAP-1234 hotfix, commit 871d6ac pushed',
+    'Raised memory limit in values-prod.yaml at 1796683917 (epoch)',
+    'Timestamp 1796683917748 in the log',
+    'Upgrade REDCap 14.5.2 to 15.0.1 on 2026-12-07',
+  ]) {
+    expect(findSensitive(text)).toEqual([])
+  }
+})
+
+test('PHI-shaped values and secrets are found by kind', () => {
+  expect(findSensitive('patient 123-45-6789 called')).toEqual(['ssn'])
+  expect(findSensitive('email jane.doe@example.org about it')).toEqual(['email'])
+  expect(findSensitive('call (650) 555-0134 tomorrow')).toEqual(['phone'])
+  expect(findSensitive('fix DOB field for record 7')).toEqual(['dob'])
+  expect(findSensitive('MRN lookup broken')).toEqual(['mrn'])
+  expect(findSensitive('record 48213377 is wrong')).toEqual(['long-number'])
+  expect(findSensitive('token ghp_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8')).toEqual(['github-token'])
+})
+
+// --- self report ---------------------------------------------------------------------------
+
+test('a self report is clipped and marks the card self-reported', () => {
+  const report = parseSelfReport({
+    title: 'OOM restarts on som-prod pods, memory limits and the rollout',
+    topic: 'Investigate OOM restarts',
+    state: 'Raised memory limit; checking rollout',
+    who: 'Jen',
+    ticket: 'REDCAP-1234',
+    pids: [279, 279],
+  })
+  if (typeof report === 'string') throw new Error(report)
+  expect(report.title.length).toBe(40)
+  expect(report.title.endsWith('…')).toBe(true)
+  expect(report.pids).toEqual([279])
+  const card = applySelfReport(fresh(), report, T1)
+  expect(card.source).toBe('self')
+  expect(card.selfReportedAt).toBe(T1)
+  expect(card.who).toBe('Jen')
+})
+
+test('a self report missing fields or holding PHI is refused without echoing the value', () => {
+  expect(parseSelfReport({ title: 'x' })).toBe('card needs title, topic and state')
+  const refused = parseSelfReport({ title: 'Fix', topic: 'Email jane.doe@example.org', state: 'ok' })
+  expect(typeof refused).toBe('string')
+  expect(String(refused)).toContain('topic looks like it holds email')
+  expect(String(refused)).not.toContain('jane')
+  expect(parseSelfReport({ title: 'a', topic: 'b', state: 'c', pids: ['279'] })).toBe('pids must be a list of REDCap project ids')
+})
+
+// --- fallback ------------------------------------------------------------------------------
+
+test('the fallback card takes the prompt and first reply line, envelope stripped', () => {
+  const prompt =
+    '<cross-session-message from="uds:/tmp/x.sock" from-name="brain" from-mode="prompting">\nCheck the OOM restarts\n</cross-session-message>'
+  const card = applyFallback(fresh(), { prompt, reply: '\nLooking at the pod events now.\nMore.' }, T1)
+  expect(card.title).toBe('Check the OOM restarts')
+  expect(card.state).toBe('Looking at the pod events now.')
+  expect(card.source).toBe('fallback')
+})
+
+test('the fallback never stores sensitive text, and never overrides a self report', () => {
+  const hidden = applyFallback(fresh(), { prompt: 'look up MRN 12345678 for me' }, T1)
+  expect(hidden.title).toBe(HIDDEN)
+  expect(hidden.topic).toBe(HIDDEN)
+  // A value the clip would cut in half is still caught: the whole text is judged.
+  const long = applyFallback(fresh(), { prompt: 'please check the account of the participant 123-45-6789 today' }, T1)
+  expect(long.title).toBe(HIDDEN)
+  expect(applyFallback(fresh(), { reply: 'Found MRN on line 3' }, T1).state).toBe(HIDDEN)
+  const report = parseSelfReport({ title: 'Mine', topic: 'Mine', state: 'Mine' })
+  if (typeof report === 'string') throw new Error(report)
+  const self = applySelfReport(fresh(), report, T0)
+  expect(applyFallback(self, { prompt: 'something else' }, T1).title).toBe('Mine')
+  expect(applyFallback(fresh(), { prompt: '/clear' }, T1).title).toBe('')
+})
+
+test('the fallback state skips code fences and markup to the first prose line', () => {
+  expect(firstProseLine('```text\nsecret block\n```\n## Plan\n**Raised** the `memory` limit.')).toBe('Plan')
+  expect(firstProseLine('---\n| a | b |\n> Checking the rollout now')).toBe('Checking the rollout now')
+  expect(firstProseLine('```\nonly code\n```')).toBe('')
+})
+
+test('envelopes, reminders and command tags are stripped', () => {
+  expect(stripEnvelope('<system-reminder>x</system-reminder>hello')).toBe('hello')
+  expect(clip('  a   b  ', 10)).toBe('a b')
+})
+
+// --- state ---------------------------------------------------------------------------------
+
+test('waiting on a permission prompt is needs-me permission with the tool; busy clears it', () => {
+  const waiting = applyState(fresh(), { status: 'waiting', waitingFor: 'permission prompt' }, 'Bash', T0)
+  expect(waiting.needsMe).toEqual({ reason: 'permission', since: T0, tool: 'Bash' })
+  expect(waiting.activity).toBe('waiting')
+  // The same wait reported again keeps its start time.
+  expect(applyState(waiting, { status: 'waiting', waitingFor: 'permission prompt' }, 'Bash', T1).needsMe?.since).toBe(T0)
+  expect(applyState(waiting, { status: 'busy' }, undefined, T1).needsMe).toBe(null)
+})
+
+test('a dialog or input wait is a question; going idle from a wait clears it', () => {
+  const q = applyState(fresh(), { status: 'waiting', waitingFor: 'dialog open' }, undefined, T0)
+  expect(q.needsMe?.reason).toBe('question')
+  expect(applyState(q, { status: 'idle' }, undefined, T1).needsMe).toBe(null)
+})
+
+test('a finished turn stays needs-me through idle until a prompt arrives', () => {
+  const done = applyTurnComplete(applyState(fresh(), { status: 'busy' }, undefined, T0), 'answer', T1)
+  expect(done.needsMe?.reason).toBe('finished')
+  const idle = applyState(done, { status: 'idle' }, undefined, T1)
+  expect(idle.needsMe?.reason).toBe('finished')
+  expect(applyPrompt(idle, T1).needsMe).toBe(null)
+  expect(applyTurnComplete(fresh(), 'error', T1).needsMe?.reason).toBe('error')
+  expect(applyTurnComplete(fresh(), 'aborted', T1).needsMe).toBe(null)
+})
+
+test('ending keeps the card, marked ended; /clear starts a fresh card in the same place', () => {
+  const ended = endCard(applyTurnComplete(fresh(), 'answer', T0), T1)
+  expect(ended.activity).toBe('ended')
+  expect(ended.endedAt).toBe(T1)
+  expect(ended.needsMe).toBe(null)
+  const cleared = cardAfterClear({ ...fresh(), title: 'Old', source: 'self', ledgerOpen: 2 }, 'sid-2', T1)
+  expect(cleared.sessionId).toBe('sid-2')
+  expect(cleared.title).toBe('')
+  expect(cleared.source).toBe('fallback')
+  expect(cleared.where).toEqual(WHERE)
+  expect(cleared.ledgerOpen).toBe(2)
+})
+
+// --- notifications -------------------------------------------------------------------------
+
+test('a banner fires once per new reason, finished only in the background, debounced', () => {
+  const perm = { reason: 'permission' as const, since: T0, tool: 'Bash' }
+  const fin = { reason: 'finished' as const, since: T0 }
+  expect(shouldNotify(null, perm, 'interactive', null, 0)).toBe(true)
+  expect(shouldNotify(perm, perm, 'background', null, 0)).toBe(false)
+  expect(shouldNotify(null, fin, 'interactive', null, 0)).toBe(false)
+  expect(shouldNotify(null, fin, 'background', null, 0)).toBe(true)
+  expect(shouldNotify(null, perm, 'background', { reason: 'permission', at: 0 }, 10_000)).toBe(false)
+  expect(shouldNotify(null, perm, 'background', { reason: 'permission', at: 0 }, 31_000)).toBe(true)
+  expect(shouldNotify(perm, null, 'background', null, 0)).toBe(false)
+})
+
+test('banner text names the session and reason, folder when untitled', () => {
+  expect(notification(fresh(), { reason: 'permission', since: T0, tool: 'Bash' })).toEqual({
+    title: 'redcap-deploy-gcp',
+    text: 'needs permission (Bash)',
+  })
+  expect(displayName({ ...fresh(), title: 'OOM restarts' })).toBe('OOM restarts')
+})
+
+// --- ordering and ledger -------------------------------------------------------------------
+
+test('digest order: permission, question, error, finished, busy, idle, ended; longest wait first', () => {
+  const at = (since: string) => ({ since })
+  const cards: Card[] = [
+    { ...fresh(), sessionId: 'idle', activity: 'idle' },
+    { ...fresh(), sessionId: 'ended', activity: 'ended' },
+    { ...fresh(), sessionId: 'fin', needsMe: { reason: 'finished', ...at(T0) } },
+    { ...fresh(), sessionId: 'perm-new', needsMe: { reason: 'permission', ...at(T1) } },
+    { ...fresh(), sessionId: 'busy', activity: 'busy' },
+    { ...fresh(), sessionId: 'perm-old', needsMe: { reason: 'permission', ...at(T0) } },
+    { ...fresh(), sessionId: 'q', needsMe: { reason: 'question', ...at(T0) } },
+  ]
+  expect(cards.sort(compareForDigest).map(c => c.sessionId)).toEqual([
+    'perm-old', 'perm-new', 'q', 'fin', 'busy', 'idle', 'ended',
+  ])
+})
+
+test('open ledger items exclude verified and dropped', () => {
+  expect(ledgerOpenCount([{ stage: 'pushed' }, { stage: 'verified-prod' }, { stage: 'dropped' }, { stage: 'changed' }])).toBe(2)
+  expect(ledgerOpenCount(undefined)).toBe(0)
+})

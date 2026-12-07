@@ -53,6 +53,12 @@ listed all three keys. `$.store` is per plugin (`fleet`'s keys are shared by eve
 included) and capped at 4 MiB of JSON in total, plenty for 15 cards. It also has versioned writes (`ifVersion`).
 
 **Path:** card store = `$.store` key `card:<sessionId>`, written only by that session. No file fallback needed.
+
+**Store identity is per plugin source.** The store file is `~/.claude/plugins/store/<plugin>_<source>-<hash>.json`:
+`fleet-probe_inline-…` for a `--plugin-dir` load, `fix-ledger_ihabz-mods-…` for a marketplace install. A session
+that loads fleet with `--plugin-dir` and one that loads the installed `fleet@claude-fleet` see **different** stores.
+So the brain and every session must load fleet from the same source. M6 installs it once, user-wide, from the
+`claude-fleet` marketplace, and E2E runs use one `--plugin-dir` path for every session.
 Entries outlive their session (a crash or `kill` raises nothing), so the brain drops cards whose session id is
 gone from `claude agents --json --all`.
 
@@ -129,6 +135,9 @@ all worked in background sessions. `session.start` reports `surfaces: ["terminal
 `classic.*` and `prompt.compose` are skipped everywhere (see above). A `claude stop` raises `session.end` with
 reason `other`.
 
+**Session kind** comes from the environment: background sessions run with `CLAUDE_CODE_SESSION_KIND=bg`, interactive
+ones have no such variable. fleet reads it with `$.env.get`, with no nested `claude agents` call per session.
+
 ### S8 — worktrees: pending
 
 `claude rm --help` says it deletes the session's worktree "if it's safe", keeps the branch, and reports unpushed
@@ -169,7 +178,8 @@ edits `~/.claude.json` itself. The install script trusts `~/claude-brain` and `s
 1. §4.1 Auto-naming → names set at launch/migration only; re-titles on the card (S2).
 2. §4.1 Card tool → instructions in the tool description, no `prompt.compose` section (S7).
 3. §4.1 State tracking → `session.state`, not `classic.*` / AskUserQuestion hooks (S3).
-4. §4.3 Digest trigger → `session.attach` is described as a *remote client* joining. Whether a terminal
+4. ✅ Items 1–3 are applied to SPEC §4.1/§4.2 with M1.
+5. §4.3 Digest trigger → `session.attach` is described as a *remote client* joining. Whether a terminal
    `claude attach` raises it is ⏳ checked in the manual steps. Fallback: the digest comes with the first prompt
    after attach (`prompt.submit`) and on `/fleet`.
-5. §5 Flow 3 Switch → Open copies the attach command (S5, unless your check shows otherwise).
+6. §5 Flow 3 Switch → Open copies the attach command (S5, unless your check shows otherwise).
