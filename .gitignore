@@ -2,3 +2,7 @@ node_modules/
 .DS_Store
 sandbox/**/.claude/
 *.log
+sandbox/out/
+sandbox/repo/
+sandbox/probe/tsconfig.json
+**/.claude-plugin/types/

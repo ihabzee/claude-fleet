@@ -1,6 +1,6 @@
 # claude-fleet — Spec
 
-**Status:** Draft v0.1 · 2026-12-07 · awaiting your approval. Nothing is built yet.
+**Status:** v0.1 · approved 2026-12-07 · M0 spikes in progress, findings in [DECISIONS.md](DECISIONS.md).
 **Working name:** `claude-fleet` (repo), `fleet` (mod), `brain` (the managing session). See [Open questions](#12-open-questions).
 
 ---

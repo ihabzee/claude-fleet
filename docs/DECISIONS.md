@@ -1,0 +1,164 @@
+# claude-fleet — Decisions (M0 spikes)
+
+Results of the M0 spikes from [SPEC §8](SPEC.md#8-spikes-to-run-before-building), measured on 2026-12-07 with
+Claude Code 2.1.339. Each spike says what the API types say, what the probe showed, and the path chosen.
+
+**How it was measured:** a throwaway probe mod (`sandbox/probe/`) loaded with `--plugin-dir` into `test-*` background
+sessions in `sandbox/` (Haiku, to keep cost low). It writes one JSON line per engine event to `sandbox/out/<id>.jsonl`.
+Messages came from the dev session through SendMessage. No live session was touched. Spent sessions were stopped and
+removed by recorded id.
+
+## Summary
+
+| # | Question | Answer | Path |
+| --- | --- | --- | --- |
+| S1 | Plugin store shared across concurrent sessions? | **Yes** | `$.store`, one key per session |
+| S2 | Can a mod set the session name? Native re-titles? | **No** and **no** | `--name` at launch and migration; card title separate |
+| S3 | Which events say "needs me"? | **`session.state`** `waiting` + `waitingFor` | Native hook; `agents --json` as a cross-check |
+| S4 | Native notification from a bg session? | **`$.ui.notify` no**, `osascript` exits 0 | `osascript` via `$.process.run` (banner: ⏳ your check) |
+| S5 | Can a pane trigger an attach? | No API for it (types) | ⏳ your check; plan: **Open** copies `claude attach <name>` |
+| S6 | Does a bg session act on SendMessage? `--bg --resume --name`? | **Yes** and **yes** | SendMessage for tasks; migration command confirmed |
+| S7 | Hooks, tools, prompt sections in bg sessions? | Native hooks and tools **yes**. `classic.*` and `prompt.compose` **skipped** (everywhere) | No `classic.*` and no `prompt.compose`; rules go in the tool description |
+| S8 | `--bg --worktree`, `claude rm` and worktrees? | ⏳ blocked on trust of `sandbox/repo` | See S11 |
+| S9 | Can fleet read fix-ledger's open items? | **Yes** | `$.state.get({ plugin: 'fix-ledger', key: 'items' })` |
+| S10 | Confirmations not auto-approved in auto mode? | A `tool.check` `ask` **reaches the person** in auto mode | Policy confirm = `tool.check` ask (+ `$.ui.ask` ⏳) |
+| S11 | `--bg` in an untrusted folder? | **Fails fast** (exit 1, clear message), no hang. Trust is **per git root** | Brain checks trust first and asks you to open the folder once |
+
+## The big one: sec-default skips `classic.*` and `prompt.compose`
+
+This environment seats the `cc-plugin-sec-default` mod. It runs first and **passes over every user mod's
+`classic.*` hooks (`SessionStart`, `UserPromptSubmit`, `Stop`, …) and `prompt.compose` hooks**. That's true in
+interactive and background sessions alike: the dev session shows the same notices for `session-status` and
+`plan-progress`. In the probe, the `prompt.compose` rule ("the probe word is ZEBRA-42") never reached the model.
+
+What still runs for a user mod: `session.start/end/state/receive/attach/detach`, `prompt.submit`, `tool.call`,
+`tool.check`, `tool.run`, `turn.complete`, `ui.render`, `command.run`, `$.store`, `$.state`, `$.fs`, `$.process`,
+`$.tool.register`, `$.clock`.
+
+Consequences for the design:
+
+- **Card instructions** (when to call `fleet_card`, the no-PHI rule) go in the **tool description**, as fix-ledger
+  does. If that proves too weak, a short reminder rides on `prompt.submit` `context` (fix-ledger does that too).
+- **No `sessionTitle` from a hook**, since it is only accepted from `classic.SessionStart/UserPromptSubmit` (S2).
+- The session's current name can't be read from `classic.*` input (`session_title`) either. Use
+  `claude agents --json` (`name`) instead.
+
+## Details
+
+### S1 — shared store: yes
+
+Three concurrent background sessions each wrote `probe:<id>` with `$.store.set`. Within one 3 s poll every session
+listed all three keys. `$.store` is per plugin (`fleet`'s keys are shared by every session running `fleet`, the brain
+included) and capped at 4 MiB of JSON in total, plenty for 15 cards. It also has versioned writes (`ifVersion`).
+
+**Path:** card store = `$.store` key `card:<sessionId>`, written only by that session. No file fallback needed.
+Entries outlive their session (a crash or `kill` raises nothing), so the brain drops cards whose session id is
+gone from `claude agents --json --all`.
+
+### S2 — naming: a mod can't set it; native titles don't re-title
+
+- The only name hook output is `sessionTitle` on `classic.SessionStart` / `classic.UserPromptSubmit`. Both are skipped
+  (above). `$.session` has no rename.
+- A session started without `--name` is titled with its **first prompt, verbatim** ("Explain in two sentences what a
+  Fibonacci heap is."). It kept that title after a new, unrelated topic arrived.
+- `--name` at launch works, and `--bg --resume <id> --name <new>` applies the new name (S6).
+
+**Path:** the brain always launches with `--name <card title>` and renames at migration. Re-titles after a topic
+shift live on the **card** (`name`, `nameSource: "auto"`) and in the pane and digest. The native name changes only
+when the brain restarts the session, or when you `/rename`. SPEC §4.1 "Auto-naming" changes accordingly.
+
+### S3 — needs-me signals: `session.state`
+
+| Situation | `session.state` | `claude agents --json` |
+| --- | --- | --- |
+| Turn running | `busy` | `working` |
+| Bash permission prompt (default mode) | `waiting`, `waitingFor: "permission prompt"` | `blocked` |
+| Plugin `tool.check` ask (auto mode) | `waiting`, `waitingFor: "permission prompt"` | `blocked` |
+| Turn finished | `idle` | `done` (bg) / `idle` |
+
+`waitingFor` can also be `input needed`, `dialog open` (AskUserQuestion), `goal proposal`, `sandbox request` or
+`worker request`. `agents --json` lags. It said `working` 16 s after the hook said `idle`, following a peer message.
+
+**Path:** needs-me reason from `session.state`. `permission prompt`/`sandbox request` → `permission`;
+`dialog open`/`input needed` → `question`; busy → idle after a turn → `finished`; a failed turn → `error`.
+`agents --json` is only a cross-check, and is the source for sessions that don't run the mod. The spec's
+`AskUserQuestion` tool hook isn't needed.
+
+### S4 — notifications: `osascript`
+
+`$.ui.notify` in a background session returns `{ isSent: false, reason: "no-channel" }`. `osascript -e 'display
+notification …'` through `$.process.run` exits 0 from the same session. **⏳ Your check:** did macOS banners titled
+"fleet-probe" appear around 14:52:38 and 14:54:33 PST?
+
+**Path:** try `$.ui.notify` first (it works in an attached terminal). On `isSent: false`, use `osascript`. Escape
+text by passing it as an argv value, never inside a shell string.
+
+### S5 — attach from a pane: no API
+
+`$.ui.view` switches only to an agent of the *same* session (`$.agent.list()`). Nothing on `$` attaches a different
+session, and running `claude attach` as a child from a pane can't take over the terminal. **⏳ Your check:** the probe
+pane's **Run claude attach** button is the empirical test.
+
+**Path:** **Open** copies `claude attach <name>` with `$.ui.copy` and says "copied; press ← then pick it, or paste".
+Native agent view (←) is the switch path, as the spec's fallback says.
+
+### S6 — SendMessage and resume: yes
+
+- A SendMessage from the dev session (auto mode) to a background session in default mode was **not held**. The
+  target got `session.receive` (origin `peer`) and ran it as a prompt, Bash call included.
+- **Migration run-through:** a finished non-background session (`claude -p`) → `claude --bg --resume <id> --name
+  test-i2` kept the **same session id**, its history (it recalled the codeword) and the new name.
+- Resuming a session that is **already a background session** with flags **starts a copy** with a new id (the CLI
+  says so). Without flags it continues the original.
+
+**Path:** `fleet_send` = `$.session.send({ to: { sessionId } })`. Migration as specified. The brain never passes
+flags when it continues an existing background session.
+
+### S7 — background sessions behave like interactive ones, with the sec-default limits
+
+Native hooks, `$.tool.register`, `$.command.register`, `$.store`, `$.state`, `$.fs`, `$.process` and `$.clock.every`
+all worked in background sessions. `session.start` reports `surfaces: ["terminal"]` even with nobody attached.
+`classic.*` and `prompt.compose` are skipped everywhere (see above). A `claude stop` raises `session.end` with
+reason `other`.
+
+### S8 — worktrees: pending
+
+`claude rm --help` says it deletes the session's worktree "if it's safe", keeps the branch, and reports unpushed
+commits (`--discard-unpushed <commit>@<worktree-id>`, `--force-remove-worktree`). That matches "guard, then clean".
+The live test is blocked because `sandbox/repo` is its own git root and isn't trusted (S11). **⏳ Needs you** to open
+it once.
+
+### S9 — fix-ledger items: yes
+
+`$.state.get({ plugin: 'fix-ledger', key: 'items' })` from another mod returns fix-ledger's list for that session
+(version 1, `root` = the session's folder). Open = stage not `verified-prod`/`dropped`. fleet declares the shape in
+its contract and treats a missing value as 0.
+
+### S10 — confirmations in auto mode
+
+In an **auto-mode** background session, a `tool.check` hook answering `{ decision: 'ask' }` for the probe tool put
+the session in `waiting: permission prompt`. It was **not auto-approved** by the classifier. **⏳ Your check:**
+attach `test-c`, see the dialog (reason "fleet-probe: confirm the gated probe call"), approve it. Then see whether
+the second tool's `$.ui.ask` dialog appears.
+
+**Path:** every `fleet_*` tool gets a `tool.check` hook that answers `ask` with the exact action and a **PROD**
+label when the policy says confirm. A `.catch` answers `deny`, so a failing guard refuses.
+
+### S11 — untrusted folders: fail fast
+
+`claude --bg` in an untrusted folder exits 1 at once: `Workspace not trusted. Run claude in <path> once and accept
+the trust prompt, then retry.` Trust follows the **git root**: `sandbox/plain` inherits `~/claude-fleet`'s trust,
+but `sandbox/repo` (its own repo) does not. Worktrees still need checking (S8).
+
+**Path:** `fleet_start` launches, and on that message tells you the exact `cd <path> && claude` to run once. It never
+edits `~/.claude.json` itself. The install script trusts `~/claude-brain` and `sandbox/repo` the same way, by asking.
+
+## Spec changes these imply
+
+1. §4.1 Auto-naming → names set at launch/migration only; re-titles on the card (S2).
+2. §4.1 Card tool → instructions in the tool description, no `prompt.compose` section (S7).
+3. §4.1 State tracking → `session.state`, not `classic.*` / AskUserQuestion hooks (S3).
+4. §4.3 Digest trigger → `session.attach` is described as a *remote client* joining. Whether a terminal
+   `claude attach` raises it is ⏳ checked in the manual steps. Fallback: the digest comes with the first prompt
+   after attach (`prompt.submit`) and on `/fleet`.
+5. §5 Flow 3 Switch → Open copies the attach command (S5, unless your check shows otherwise).

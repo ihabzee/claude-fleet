@@ -1,0 +1,6 @@
+{
+  "name": "fleet-probe",
+  "version": "0.0.1",
+  "description": "M0 spike probe for claude-fleet: logs events to sandbox/out, sandbox sessions only",
+  "types": "./types/index.d.ts"
+}
