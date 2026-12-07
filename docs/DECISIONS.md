@@ -38,7 +38,8 @@ What still runs for a user mod: `session.start/end/state/receive/attach/detach`,
 Consequences for the design:
 
 - **Card instructions** (when to call `fleet_card`, the no-PHI rule) go in the **tool description**, as fix-ledger
-  does. If that proves too weak, a short reminder rides on `prompt.submit` `context` (fix-ledger does that too).
+  does. A short reminder can also ride on `prompt.submit` `context`. Verified: a probe word injected that way reached
+  the model (it answered OTTER-9).
 - **No `sessionTitle` from a hook**, since it is only accepted from `classic.SessionStart/UserPromptSubmit` (S2).
 - The session's current name can't be read from `classic.*` input (`session_title`) either. Use
   `claude agents --json` (`name`) instead.
@@ -111,8 +112,15 @@ Native agent view (←) is the switch path, as the spec's fallback says.
 - Resuming a session that is **already a background session** with flags **starts a copy** with a new id (the CLI
   says so). Without flags it continues the original.
 
-**Path:** `fleet_send` = `$.session.send({ to: { sessionId } })`. Migration as specified. The brain never passes
-flags when it continues an existing background session.
+- **From a mod:** `$.session.send({ to: { sessionId }, text })` in an auto-mode session returned
+  `{ isDelivered: true }`. The default-mode target got `session.receive` with `origin: { kind: 'peer', plugin:
+  'fleet-probe' }`. The engine routes it through the SendMessage tool (a `tool.call` of `SendMessage` follows).
+
+**Path:** `fleet_send` = `$.session.send({ to: { sessionId } })`. The brain never passes flags when it continues an
+existing background session. **Migration guard:** resuming a session that is still running starts a copy, so
+`fleet_migrate` first checks that the interactive session is gone from `claude agents --json`. If it isn't, it waits
+and tells you to close that window. The `-p` run-through above is a stand-in. ⏳ A real closed-window rehearsal
+(`test-m`) is in the manual steps.
 
 ### S7 — background sessions behave like interactive ones, with the sec-default limits
 
@@ -140,6 +148,9 @@ In an **auto-mode** background session, a `tool.check` hook answering `{ decisio
 the session in `waiting: permission prompt`. It was **not auto-approved** by the classifier. **⏳ Your check:**
 attach `test-c`, see the dialog (reason "fleet-probe: confirm the gated probe call"), approve it. Then see whether
 the second tool's `$.ui.ask` dialog appears.
+
+`$.ui.ask` with **nobody attached** doesn't reject. It opens the AskUserQuestion dialog and the session waits
+(`waiting: input needed`) until someone attaches and answers.
 
 **Path:** every `fleet_*` tool gets a `tool.check` hook that answers `ask` with the exact action and a **PROD**
 label when the policy says confirm. A `.catch` answers `deny`, so a failing guard refuses.

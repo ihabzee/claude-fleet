@@ -13,6 +13,10 @@ async function log($: EngineInterface, event: string, data: Record<string, unkno
     if (outFile === '') {
       sid = await $.session.id()
       outFile = `${$.plugin.root}/../out/${sid.slice(0, 8)}.jsonl`
+      // A reload starts this module over; keep what the earlier load wrote.
+      const earlier = await $.fs.read(outFile).catch(() => '')
+      if (earlier !== '') lines.push(...earlier.trimEnd().split('\n'))
+      lines.push(JSON.stringify({ t: new Date(await $.clock.now()).toISOString(), event: 'probe.load' }))
     }
     lines.push(JSON.stringify({ t: new Date(await $.clock.now()).toISOString(), event, ...data }))
     await $.fs.write(outFile, `${lines.join('\n')}\n`)
@@ -84,6 +88,12 @@ export const register: Register = on => {
     try {
       await $.tool.register({ name: 'probe_confirm', description: 'Probe tool: asks the user to confirm, then answers. Call only when told to.', isDeferred: false })
       await $.tool.register({ name: 'probe_gated', description: 'Probe tool: gated by a permission ask. Call only when told to.', isDeferred: false })
+      await $.tool.register({
+        name: 'probe_send',
+        description: 'Probe tool: sends a short test message to a session through $.session.send. Call only when told to.',
+        inputSchema: { type: 'object', properties: { sessionId: { type: 'string' }, text: { type: 'string' } }, required: ['sessionId', 'text'] },
+        isDeferred: false,
+      })
       await $.command.register({ name: 'probe', description: 'Open the fleet probe pane' })
       await log($, 'register', { ok: true })
     } catch (err) {
@@ -93,16 +103,16 @@ export const register: Register = on => {
   })
 
   on('session.state', async ($, e, next) => {
-    await log($, 'session.state', { status: e.status, waitingFor: e.waitingFor })
+    await log($, 'session.state', { status: e.status, waitingFor: e.waitingFor, surfaces: await $.session.surfaces() })
     if (e.status === 'waiting') await tryNotify($, `waiting: ${e.waitingFor ?? '?'}`)
     return next(e)
   })
   on('session.attach', async ($, e, next) => {
-    await log($, 'session.attach', { surface: e.surface, clientId: e.clientId, viewport: e.viewport })
+    await log($, 'session.attach', { surface: e.surface, clientId: e.clientId, viewport: e.viewport, surfaces: await $.session.surfaces() })
     return next(e)
   })
   on('session.detach', async ($, e, next) => {
-    await log($, 'session.detach', {})
+    await log($, 'session.detach', { surfaces: await $.session.surfaces() })
     return next(e)
   })
   on('session.receive', async ($, e, next) => {
@@ -147,7 +157,8 @@ export const register: Register = on => {
   })
   on('prompt.submit', async ($, e, next) => {
     await log($, 'prompt.submit', { text: e.text.slice(0, 120) })
-    return next(e)
+    if (!/probe word/i.test(e.text)) return next(e)
+    return next({ ...e, context: [...(e.context ?? []), 'Probe context: the probe word is OTTER-9.'] })
   })
   on('turn.complete', async ($, e, next) => {
     await log($, 'turn.complete', { agentId: e.agentId })
@@ -177,6 +188,18 @@ export const register: Register = on => {
     }
   })
 
+  on('tool.call', { tool: 'mcp__fleet-probe__probe_send' }, async ($, e) => {
+    const input = e as unknown as { sessionId?: string; text?: string }
+    try {
+      const r = await $.session.send({ to: { sessionId: String(input.sessionId) }, text: String(input.text) })
+      await log($, 'session.send.mod', { to: input.sessionId, result: r })
+      return { result: JSON.stringify(r) }
+    } catch (err) {
+      await log($, 'session.send.mod', { to: input.sessionId, error: errText(err) })
+      return { result: `send failed: ${errText(err)}` }
+    }
+  })
+
   // S5: what a pane button can do about another session.
   on('command.run', { command: 'probe' }, async $ => {
     const r = await $.ui.open({ id: 'probe', title: 'Fleet probe' })
@@ -192,7 +215,7 @@ export const register: Register = on => {
           key="copy"
           label="Copy attach cmd"
           onPress={async () => {
-            await log($, 'ui.copy', { result: await $.ui.copy({ text: 'claude attach test-b' }) })
+            await log($, 'ui.copy', { result: await $.ui.copy({ text: 'claude attach test-a' }) })
           }}
         />
         <Button
@@ -200,7 +223,7 @@ export const register: Register = on => {
           label="Run claude attach"
           onPress={async () => {
             try {
-              const r = await $.process.run(['claude', 'attach', 'test-b'], { timeoutMs: 5000 })
+              const r = await $.process.run(['claude', 'attach', 'test-a'], { timeoutMs: 5000 })
               await log($, 'attach.run', { exitCode: r.exitCode, stdout: r.stdout.slice(0, 200), stderr: r.stderr.slice(0, 200) })
             } catch (err) {
               await log($, 'attach.run', { error: errText(err) })
