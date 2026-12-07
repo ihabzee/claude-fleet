@@ -11,6 +11,7 @@ import {
   applyTurnComplete,
   cardAfterClear,
   endCard,
+  isPeerPrompt,
   ledgerOpenCount,
   newCard,
   notification,
@@ -57,6 +58,9 @@ const ledgerItems = { plugin: 'fix-ledger', key: 'items' } as const
 let queue: Promise<unknown> = Promise.resolve()
 let lastCard: Card | undefined
 let lastNotified: { reason: NeedsReason; at: number } | null = null
+let isTurnFromPeer = false
+// Ids whose conversation was just cleared: /clear may keep the id, and its next card must start fresh.
+const clearedIds = new Set<string>()
 const toolsInFlight = new Map<string, string>()
 
 const iso = async ($: EngineInterface): Promise<string> => new Date(await $.clock.now()).toISOString()
@@ -104,8 +108,9 @@ async function kind($: EngineInterface): Promise<Card['kind']> {
 async function load($: EngineInterface): Promise<Card> {
   const id = await $.session.id()
   const stored = (await $.store.get(cardKey(id))) as Card | undefined
-  if (stored?.v === 1) return stored
   const now = await iso($)
+  if (stored?.v === 1 && clearedIds.delete(id)) return cardAfterClear(stored, id, now)
+  if (stored?.v === 1) return stored
   if (lastCard !== undefined && lastCard.sessionId !== id) return cardAfterClear(lastCard, id, now)
   return newCard(id, await kind($), await where($), now)
 }
@@ -152,7 +157,7 @@ async function changeAndNotify($: EngineInterface, fn: (card: Card, now: string)
     return fn(card, now)
   })
   const nowMs = await $.clock.now()
-  if (shouldNotify(before, after.needsMe, after.kind, lastNotified, nowMs) && after.needsMe !== null) {
+  if (shouldNotify(before, after.needsMe, lastNotified, nowMs) && after.needsMe !== null) {
     lastNotified = { reason: after.needsMe.reason, at: nowMs }
     await banner($, after, after.needsMe)
   }
@@ -185,6 +190,7 @@ export const register: Register = on => {
   })
 
   on('prompt.submit', async ($, e, next) => {
+    isTurnFromPeer = isPeerPrompt(e.text)
     const card = await change($, (c, now) => applyFallback(applyPrompt(c, now), { prompt: e.text }, now))
     const text = stripEnvelope(e.text)
     const nowMs = await $.clock.now()
@@ -214,7 +220,7 @@ export const register: Register = on => {
     if (e.agentId !== undefined) return next(e)
     const open = await ledgerOpen($)
     await changeAndNotify($, (card, now) =>
-      applyFallback({ ...applyTurnComplete(card, e.reason, now), ledgerOpen: open }, { reply: e.answer }, now),
+      applyFallback({ ...applyTurnComplete(card, e.reason, now, isTurnFromPeer), ledgerOpen: open }, { reply: e.answer }, now),
     ).catch(() => undefined)
     return next(e)
   })
@@ -222,12 +228,17 @@ export const register: Register = on => {
   // Kept, marked ended: a stopped session is resumed later, and a window closed for migration comes back
   // in the background under the same id. The brain removes cards (fleet_stop, or gone from agents --json).
   on('session.end', async ($, e, next) => {
-    const stored = (await $.store.get(cardKey(e.sessionId)).catch(() => undefined)) as Card | undefined
-    if (stored?.v === 1) {
+    if (e.reason === 'clear') clearedIds.add(e.sessionId)
+    // Behind any change still queued (a stop mid-turn), so a live write can't land after the end.
+    const run = queue.then(async () => {
+      const stored = (await $.store.get(cardKey(e.sessionId))) as Card | undefined
+      if (stored?.v !== 1) return
       const ended = endCard(stored, await iso($))
-      await $.store.set(cardKey(e.sessionId), ended).catch(() => undefined)
+      await $.store.set(cardKey(e.sessionId), ended)
       lastCard = ended
-    }
+    })
+    queue = run.catch(() => undefined)
+    await run.catch(() => undefined)
     return next(e)
   })
 }

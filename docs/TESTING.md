@@ -42,5 +42,8 @@ claude stop <id>; claude rm <id>
 | test-e4 | Reply that is only a code block | Fallback state empty, not a code fence (fixed after test-e3 showed "```text") |
 | all | `claude stop` + `claude rm` | Cards kept, `activity: ended`, `endedAt` set |
 
-Not yet covered end to end: banner display (needs your eyes, DECISIONS S4), `/clear` in a real session (id change),
-a worktree session (S8).
+After the run, three rules changed under unit tests only: `finished` is set only for delegated work, `/clear` resets the
+card even when the id stays the same, and `session.end` is written behind queued changes.
+
+Not yet covered end to end: fleet in an **interactive** session, banner display (needs your eyes, DECISIONS S4),
+`/clear` in a real session (does the id change?), a worktree session (S8).

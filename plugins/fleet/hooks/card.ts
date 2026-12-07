@@ -185,12 +185,25 @@ export function applyState(card: Card, e: StateEvent, tool: string | undefined, 
   return { ...card, activity, needsMe, updatedAt: now }
 }
 
-/** A main-loop turn ended: answered → finished; error or refusal → error; aborted by the person → nothing. */
-export function applyTurnComplete(card: Card, reason: 'answer' | 'aborted' | 'refusal' | 'error', now: string): Card {
+/**
+ * A main-loop turn ended. Error or refusal → `error`; aborted by the person → nothing. An answer is `finished`
+ * only for delegated work: a background session, or a turn a peer (the brain) started. An interactive session
+ * answering its own person is just idle; flagging it would make every open window "need you".
+ */
+export function applyTurnComplete(
+  card: Card,
+  reason: 'answer' | 'aborted' | 'refusal' | 'error',
+  now: string,
+  isFromPeer = false,
+): Card {
   if (reason === 'aborted') return { ...card, needsMe: null, updatedAt: now }
+  if (reason === 'answer' && card.kind !== 'background' && !isFromPeer) return { ...card, needsMe: null, updatedAt: now }
   const needs: NeedsReason = reason === 'answer' ? 'finished' : 'error'
   return { ...card, needsMe: { reason: needs, since: now }, updatedAt: now }
 }
+
+/** Whether a prompt came from another session (the SendMessage envelope), not the person. */
+export const isPeerPrompt = (prompt: string): boolean => /^\s*<cross-session-message\b/.test(prompt)
 
 /** A prompt arrived (the person, or a peer): whatever the session waited for is being handled. */
 export const applyPrompt = (card: Card, now: string): Card => ({ ...card, needsMe: null, updatedAt: now })
@@ -216,18 +229,16 @@ export const ledgerOpenCount = (items: readonly { stage: string }[] | undefined)
 export const NOTIFY_DEBOUNCE_MS = 30_000
 
 /**
- * Whether entering `next` deserves a banner: a new reason (not one already shown), `finished` only for
- * background sessions (an interactive window is in view), and never the same reason twice within 30 s.
+ * Whether entering `next` deserves a banner: a new reason (not one already shown), never the same reason twice
+ * within 30 s. (`finished` is only ever set for delegated work: see applyTurnComplete.)
  */
 export function shouldNotify(
   prev: NeedsMe | null,
   next: NeedsMe | null,
-  kind: Card['kind'],
   lastNotified: { reason: NeedsReason; at: number } | null,
   nowMs: number,
 ): boolean {
   if (next === null || prev?.reason === next.reason) return false
-  if (next.reason === 'finished' && kind !== 'background') return false
   return !(lastNotified?.reason === next.reason && nowMs - lastNotified.at < NOTIFY_DEBOUNCE_MS)
 }
 

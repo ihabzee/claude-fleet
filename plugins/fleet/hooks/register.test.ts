@@ -84,15 +84,19 @@ test('a permission wait marks needs-me with the tool name and raises one banner'
   expect(stored(w).needsMe).toBe(null)
 })
 
-test('a finished turn banners in the background only, and sets the fallback state line', async ($, on) => {
+test('an interactive answer is not needs-me; a peer-started one is, with a banner', async ($, on) => {
   const w = world(on, { kind: undefined })
   await $.session.start(START)
   await $.turn.complete(turnDone('answer'))
-  expect(stored(w).needsMe?.reason).toBe('finished')
+  expect(stored(w).needsMe).toBe(null)
   expect(stored(w).state).toBe('Done.')
   expect(w.banners).toEqual([])
+  await $.prompt.submit({ text: '<cross-session-message from="uds:x" from-name="brain">\nRun the tests', wait: false, origin: { kind: 'composer' } } as never)
+  await $.turn.complete(turnDone('answer'))
+  expect(stored(w).needsMe?.reason).toBe('finished')
+  expect(w.banners).toEqual([['finished', 'fleet · Run the tests']])
   await $.turn.complete(turnDone('error'))
-  expect(w.banners).toEqual([['hit an error', 'fleet · repo']])
+  expect(w.banners.at(-1)).toEqual(['hit an error', 'fleet · Run the tests'])
 })
 
 test('a subagent finishing does not touch the card', async ($, on) => {
@@ -140,4 +144,30 @@ test('session end keeps the card marked ended; a /clear starts a fresh card unde
   expect(fresh.title).toBe('A new topic')
   expect(fresh.source).toBe('fallback')
   expect(fresh.where.cwd).toBe(CWD)
+})
+
+test('a /clear that keeps the session id still starts a fresh card', async ($, on) => {
+  const w = world(on)
+  await $.session.start(START)
+  await $.tool.call(card({ title: 'Old topic', topic: 'Old', state: 'Old' }))
+  await $.session.end({ reason: 'clear', sessionId: 'sid-1' } as never)
+  await $.prompt.submit({ text: 'Fresh work', wait: false, origin: { kind: 'composer' } } as never)
+  const c = stored(w)
+  expect(c.title).toBe('Fresh work')
+  expect(c.source).toBe('fallback')
+  expect(c.activity).not.toBe('ended')
+  expect(c.endedAt).toBe(null)
+  // Only the first card after the clear is fresh: the next prompt keeps it.
+  await $.tool.call(card({ title: 'New', topic: 'New', state: 'New' }))
+  await $.prompt.submit({ text: 'more', wait: false, origin: { kind: 'composer' } } as never)
+  expect(stored(w).title).toBe('New')
+})
+
+test('a stop mid-turn: the end is written after the queued change, so the card stays ended', async ($, on) => {
+  const w = world(on, { kind: 'bg' })
+  await $.session.start(START)
+  const turn = $.turn.complete(turnDone('answer'))
+  const end = $.session.end({ reason: 'other', sessionId: 'sid-1' } as never)
+  await Promise.all([turn, end])
+  expect(stored(w).activity).toBe('ended')
 })

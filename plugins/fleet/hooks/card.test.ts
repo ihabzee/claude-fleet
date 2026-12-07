@@ -11,6 +11,7 @@ import {
   clip,
   compareForDigest,
   firstProseLine,
+  isPeerPrompt,
   displayName,
   endCard,
   ledgerOpenCount,
@@ -161,16 +162,24 @@ test('ending keeps the card, marked ended; /clear starts a fresh card in the sam
 
 // --- notifications -------------------------------------------------------------------------
 
-test('a banner fires once per new reason, finished only in the background, debounced', () => {
+test('a banner fires once per new reason, debounced', () => {
   const perm = { reason: 'permission' as const, since: T0, tool: 'Bash' }
   const fin = { reason: 'finished' as const, since: T0 }
-  expect(shouldNotify(null, perm, 'interactive', null, 0)).toBe(true)
-  expect(shouldNotify(perm, perm, 'background', null, 0)).toBe(false)
-  expect(shouldNotify(null, fin, 'interactive', null, 0)).toBe(false)
-  expect(shouldNotify(null, fin, 'background', null, 0)).toBe(true)
-  expect(shouldNotify(null, perm, 'background', { reason: 'permission', at: 0 }, 10_000)).toBe(false)
-  expect(shouldNotify(null, perm, 'background', { reason: 'permission', at: 0 }, 31_000)).toBe(true)
-  expect(shouldNotify(perm, null, 'background', null, 0)).toBe(false)
+  expect(shouldNotify(null, perm, null, 0)).toBe(true)
+  expect(shouldNotify(perm, perm, null, 0)).toBe(false)
+  expect(shouldNotify(perm, fin, null, 0)).toBe(true)
+  expect(shouldNotify(null, perm, { reason: 'permission', at: 0 }, 10_000)).toBe(false)
+  expect(shouldNotify(null, perm, { reason: 'permission', at: 0 }, 31_000)).toBe(true)
+  expect(shouldNotify(perm, null, null, 0)).toBe(false)
+})
+
+test('finished is only for delegated work: background, or a turn a peer started', () => {
+  expect(applyTurnComplete(fresh('interactive'), 'answer', T1).needsMe).toBe(null)
+  expect(applyTurnComplete(fresh('interactive'), 'answer', T1, true).needsMe?.reason).toBe('finished')
+  expect(applyTurnComplete(fresh('background'), 'answer', T1).needsMe?.reason).toBe('finished')
+  expect(applyTurnComplete(fresh('interactive'), 'error', T1).needsMe?.reason).toBe('error')
+  expect(isPeerPrompt('<cross-session-message from="x">\nhi')).toBe(true)
+  expect(isPeerPrompt('hi <cross-session-message>')).toBe(false)
 })
 
 test('banner text names the session and reason, folder when untitled', () => {

@@ -89,11 +89,11 @@ per-folder model presets · archive/revive · fuzzy switcher · relay questions 
 | --- | --- |
 | **Card tool** `mcp__fleet__card` | Model tool the session calls when its topic or state changes. Its description says when and states the no-PHI rule; a short reminder rides on `prompt.submit` while the card is a guess or an hour stale. (`prompt.compose` is skipped by sec-default: DECISIONS S7.) |
 | **Heuristic fallback** | Until the session reports: last prompt (envelope stripped, cut) + first prose line of the last reply. Text that fails the privacy check becomes a placeholder. |
-| **State tracking** | `session.state` (`busy` / `waiting` + `waitingFor` / `idle`) and main-loop `turn.complete` (`answer` / `error` / `aborted`) → `needsMe`. `claude agents --json` is a cross-check (DECISIONS S3). |
+| **State tracking** | `session.state` (`busy` / `waiting` + `waitingFor` / `idle`) and main-loop `turn.complete` (`answer` / `error` / `aborted`) → `needsMe`. **Default:** `finished` is set only for delegated work (a background session, or a turn the brain started by message); an interactive session answering you is just idle, so open windows don't all "need you". `claude agents --json` is a cross-check (DECISIONS S3). |
 | **Naming** | The card's `title` (≤ 40 chars) is the proposed name. A mod can't set the native name (S2), so the brain sets it with `--name` at launch and migration; later re-titles show on the card. After `/clear` the card starts fresh under the new id. |
 | **Where** | cwd, repo root, git branch, linked-worktree folder (from `git rev-parse`). |
-| **Notifications** | On entering a needs-me reason: `$.ui.notify`, else a macOS banner through `osascript` (`fleet · <name>` / `needs permission (Bash)`). Once per new reason, 30 s debounce; `finished` only for background sessions. |
-| **Card store** | `$.store` key `card:<sessionId>`, written only by that session; brain reads all. Kept, marked `ended`, when the session ends; removed by the brain. The store is per plugin *source*, so the brain and every session load fleet from the same install (S1). |
+| **Notifications** | On entering a needs-me reason: `$.ui.notify`, else a macOS banner through `osascript` (`fleet · <name>` / `needs permission (Bash)`). Once per new reason, 30 s debounce. Not yet: skipping the session you are attached to (waits on the attach signal, DECISIONS §Spec changes 5). |
+| **Card store** | `$.store` key `card:<sessionId>`, written only by that session; brain reads all. Kept, marked `ended`, when the session ends (a stop or a closed window comes back under the same id); removed by the brain. **The brain's GC must exist before the M6 user-wide install**: ended cards and every `/clear` add entries under the store's 4 MiB cap. The store is per plugin *source*, so the brain and every session load fleet from the same install (S1). |
 
 `session-status` stays as is (status line shows the name); `fleet` does not duplicate it.
 
