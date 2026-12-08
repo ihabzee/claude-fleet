@@ -9,6 +9,7 @@ import {
   applySelfReport,
   applyState,
   applyTurnComplete,
+  endsWithQuestion,
   cardAfterClear,
   endCard,
   isPeerPrompt,
@@ -236,7 +237,11 @@ export const register: Register = on => {
     if (e.agentId !== undefined) return next(e)
     const open = await ledgerOpen($)
     await changeAndNotify($, (card, now) =>
-      applyFallback({ ...applyTurnComplete(card, e.reason, now, isTurnFromPeer), ledgerOpen: open }, { reply: e.answer }, now),
+      applyFallback(
+        { ...applyTurnComplete(card, e.reason, now, isTurnFromPeer, endsWithQuestion(e.answer)), ledgerOpen: open },
+        { reply: e.answer },
+        now,
+      ),
     ).catch(() => undefined)
     return next(e)
   })

@@ -163,6 +163,33 @@ export function applyFallback(card: Card, seen: { prompt?: string; reply?: strin
   return next
 }
 
+/**
+ * Whether a reply ends by asking the person something: its last paragraph of prose ends with `?`. Code (fenced or
+ * inline), URLs and quoted lines don't count, nor does a question followed by more text. Only the yes/no leaves
+ * here: the reply's text never reaches the card.
+ */
+export function endsWithQuestion(reply: string | undefined): boolean {
+  if (reply === undefined) return false
+  // Each line as prose or a break: fenced blocks and quotes break the prose, as a blank line does.
+  let inFence = false
+  const lines: string[] = []
+  for (const raw of reply.split('\n')) {
+    const line = raw.trim()
+    if (line.startsWith('```') || line.startsWith('~~~')) {
+      inFence = !inFence
+      lines.push('')
+      continue
+    }
+    lines.push(inFence || line.startsWith('>') ? '' : line)
+  }
+  const paragraphs = lines.join('\n').split(/\n\s*\n/)
+  const last = paragraphs
+    .map(p => p.replace(/`[^`\n]*`/g, '').replace(/\bhttps?:\/\/\S+/g, '').trim())
+    .filter(p => p !== '')
+    .at(-1)
+  return (last ?? '').replace(/[\s*_)"'”’\]]+$/u, '').endsWith('?')
+}
+
 const PERMISSION_WAITS = new Set(['permission prompt', 'sandbox request', 'worker request'])
 
 export type StateEvent = { status: 'busy' | 'waiting' | 'idle'; waitingFor?: string }
@@ -179,8 +206,9 @@ export function applyState(card: Card, e: StateEvent, tool: string | undefined, 
         : { reason, since: now, ...(tool === undefined ? {} : { tool }) }
   } else if (e.status === 'busy') {
     needsMe = null
-  } else if (needsMe?.reason === 'permission' || needsMe?.reason === 'question') {
-    // Back to idle from a wait: the prompt was answered or dismissed.
+  } else if (card.activity === 'waiting' && (needsMe?.reason === 'permission' || needsMe?.reason === 'question')) {
+    // Back to idle from a wait: the prompt was answered or dismissed. Only from a wait: a question the turn's
+    // last words asked is set at turn.complete, which comes just before this idle, and must survive it.
     needsMe = null
   }
   if (card.activity === 'ended') activity = e.status
@@ -188,17 +216,24 @@ export function applyState(card: Card, e: StateEvent, tool: string | undefined, 
 }
 
 /**
- * A main-loop turn ended. Error or refusal → `error`; aborted by the person → nothing. An answer is `finished`
- * only for delegated work: a background session, or a turn a peer (the brain) started. An interactive session
- * answering its own person is just idle; flagging it would make every open window "need you".
+ * A main-loop turn ended. Error or refusal → `error`; aborted by the person → nothing. An answer that ends by asking
+ * the person something (`asksPerson`, from endsWithQuestion) → `question`, in any kind of session: the turn is
+ * waiting on them. Any other answer is `finished` only for delegated work: a background session, or a turn a peer
+ * (the brain) started. An interactive session answering its own person is just idle; flagging every answer would make
+ * every open window "need you".
  */
 export function applyTurnComplete(
   card: Card,
   reason: 'answer' | 'aborted' | 'refusal' | 'error',
   now: string,
   isFromPeer = false,
+  asksPerson = false,
 ): Card {
   if (reason === 'aborted') return { ...card, needsMe: null, updatedAt: now }
+  if (reason === 'answer' && asksPerson) {
+    const needsMe = card.needsMe?.reason === 'question' ? card.needsMe : { reason: 'question' as const, since: now }
+    return { ...card, needsMe, updatedAt: now }
+  }
   if (reason === 'answer' && card.kind !== 'background' && !isFromPeer) return { ...card, needsMe: null, updatedAt: now }
   const needs: NeedsReason = reason === 'answer' ? 'finished' : 'error'
   return { ...card, needsMe: { reason: needs, since: now }, updatedAt: now }

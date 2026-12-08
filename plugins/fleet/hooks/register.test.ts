@@ -99,6 +99,24 @@ test('an interactive answer is not needs-me; a peer-started one is, with a banne
   expect(w.banners.at(-1)).toEqual(['hit an error', 'fleet · Run the tests'])
 })
 
+test('an answer ending in a question is needs-me question with one banner, interactive too, and outlasts the idle', async ($, on) => {
+  const w = world(on, { kind: undefined }) // interactive
+  await $.session.start(START)
+  await $.prompt.submit({ text: 'Fix the alerts cron', wait: false, origin: { kind: 'composer' } } as never)
+  await $.session.state({ status: 'busy' } as never)
+  await $.turn.complete(turnDone('answer', 'Found the bad schedule.\n\nShould I deploy the fix to staging?'))
+  await $.session.state({ status: 'idle' } as never) // comes right after turn.complete
+  expect(stored(w).needsMe?.reason).toBe('question')
+  expect(w.banners).toEqual([['has a question', 'fleet · Fix the alerts cron']])
+  expect(JSON.stringify(stored(w))).not.toContain('deploy the fix') // the question's text stays out of the card
+  // Asked again before an answer: still one banner (the same reason doesn't ping twice).
+  await $.turn.complete(turnDone('answer', 'Still waiting: should I deploy it?'))
+  expect(w.banners.length).toBe(1)
+  // The person answers: cleared.
+  await $.prompt.submit({ text: 'yes', wait: false, origin: { kind: 'composer' } } as never)
+  expect(stored(w).needsMe).toBe(null)
+})
+
 test('a subagent finishing does not touch the card', async ($, on) => {
   const w = world(on, { kind: 'bg' })
   await $.session.start(START)
