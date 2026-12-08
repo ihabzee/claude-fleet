@@ -366,3 +366,47 @@ never an ask), wrapping, the hint, Seen first in the bar, and the result at turn
 heading, the whole result in 2 lines at 82 columns, Seen storing the finish's `since`, the row leaving Review while
 staying selected, and nothing stopped or sent. In the rig, a **real click** on Seen moved r2p2 out of Review
 (`1 to review`) and kept it selected as idle ([shot](pane/review-seen.png)).
+
+## Read: open a finished session to see it, marked seen on return (2026-12-08)
+
+The person, after #2: "UI says seen, but in reality I can't see it. I want Seen to actually display it, not just
+dismiss the notification." Their decision, relayed by the brain: Read replaces Seen on Review items.
+
+**Reproduced** (main, bdf17ef, in the rig with a real throwaway session `test-read1` that had written a report): Seen
+moved it out of Review, and its reply was never shown. Only the card's one state line was ever on screen
+([before](pane/read-before.png), [after Seen](pane/read-before-seen.png)).
+
+**Decision.**
+- **Read** sits on a Review item where Open sits on other rows, and is its primary (blue) button. It uses the same
+  mechanism as Open: `claude attach` gets this terminal, so the session's **whole last reply is on screen in its real
+  transcript**. When the person comes back (← then Esc), the attach returns with exit 0 and the item is marked seen.
+  A Review row never shows both Read and Open, because they would do the same thing.
+- **Seen only after a real attach.** If the attach fails (no terminal to hand over, or a non-zero exit), the command
+  is copied and the toast says `Couldn't open it here. It stays in Review. Copied, paste in a shell: claude attach
+  <id>`, and nothing is marked ([wide](pane/read-failed.png), [narrow](pane/read-failed-narrow.png)). A Terminal
+  window can't be attached: the toast says to switch to it, and it stays too.
+- **The toast fits its box.** The terminal draws a toast as a fixed box, 35 characters a line under its "fleet"
+  line and at most 3 lines, at 110 and 200 columns alike. The first wording named the session and ran past it ("…or
+  press ← and pic…"). The name is gone (the selected row says which), the wording is shorter, and the command's
+  words are joined by non-breaking spaces, so the terminal's word wrap keeps `claude attach <id>` whole on one line.
+  `reachToast` (pane.ts) is tested to fit 34 × 3 in every variant.
+- **Dismiss**, kept quiet: a dim, bracketless control at the right of the bar's title line, so it adds no width to
+  the button row. It is the way to clear an item whose result the bar already showed in full, without opening it.
+  (Dropping it would have left Read as the only way out of Review.)
+- **Words.** The heading is `Review · 2 · done: Read to open the result`. The hint is the longest wording that fits:
+  `Read: this terminal switches to it and marks it seen; ← then Esc comes back here`, then `Read: opens it here, marks
+  it seen; ← then Esc returns`, then `Read: opens it here and marks it seen`. Open has a short form too.
+- **Presses don't wait for the attach.** The first real Read showed `fleet: ui.press hook skipped: … did not answer
+  within 10000ms`: the press waited for the whole attach, and the engine gives a press 10 s. Open and Read now start
+  the attach and return at once; marking seen happens when the attach returns. A 15 s stay then marked it seen with
+  no error.
+- **Privacy is unchanged.** The brain never reads a transcript: the person reads it in the session itself. The card
+  still holds only the privacy-checked state line.
+
+**Verified.** Unit tests: Read in Open's place (never both), primary, the hint wordings at each width, and the same
+bar widths as other rows. Mounted pane: Read with a failed attach (not seen, stays, the toast says why), then a
+successful one (seen, out of Review, still selected, Open back), and Dismiss (seen with no attach), with the frame
+neutral throughout. In the rig, for real: Read on `test-read1` showed its full report in this terminal
+([shot](pane/read-attached.png)); ← then Esc came back with it marked seen and still selected
+([shot](pane/read-back.png)); Read on a session that can't be attached left it in Review with the toast. Shots at
+200 ([wide](pane/read-after-wide.png)) and 110 columns ([narrow](pane/read-narrow.png)).

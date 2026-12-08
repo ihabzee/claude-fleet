@@ -23,7 +23,7 @@ import {
   type Brain,
 } from './brain'
 import { paneHeader, paneRows, selfLine } from './fleet'
-import { BAR_BORDER, BAR_CHROME, BUTTON_GAP, HEADER_BUTTONS, STOP, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
+import { BAR_BORDER, BAR_CHROME, BUTTON_GAP, DISMISS, HEADER_BUTTONS, REVIEW_HINT, STOP, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, reachToast, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
 
 export const PANE = 'fleet'
 const rowsRef = { plugin: 'fleet', key: 'rows' } as const
@@ -171,25 +171,45 @@ async function runTool($: EngineInterface, b: Brain, tool: string, input: Record
   }
 }
 
-async function openSession($: EngineInterface, row: PaneRow): Promise<void> {
+/**
+ * Switches this terminal to a session (DECISIONS S5): `claude attach` gets the terminal, and the call returns when the
+ * person comes back (← then Esc). `attached` only when that ran and exited 0; otherwise the command is copied and a
+ * toast says how to get there, with `note` after it.
+ */
+async function reachSession($: EngineInterface, row: PaneRow, stays = false): Promise<'attached' | 'window' | 'not-attached'> {
   if (row.kind === 'interactive') {
-    $.ui.toast(`"${row.name}" runs in its own Terminal window: switch to that window.`)
-    return
+    $.ui.toast(reachToast({ kind: 'window', shortId: row.shortId, stays }))
+    return 'window'
   }
   try {
-    // Hands the terminal to `claude attach` (DECISIONS S5); back here when it detaches.
     const r = await $.process.run(['claude', 'attach', row.shortId], { terminal: true })
-    if (r.exitCode === 0) return
+    if (r.exitCode === 0) return 'attached'
   } catch {
     // no terminal to hand over (an attached background brain, a remote surface): copy instead
   }
-  const copied = await $.ui.copy({ text: `claude attach ${row.shortId}` })
-  $.ui.toast(
-    copied.isCopied
-      ? `Copied "claude attach ${row.shortId}". Press ← and pick "${row.name}", or paste it in a shell.`
-      : `Run: claude attach ${row.shortId} (or press ← and pick "${row.name}")`,
-    { timeoutMs: 8000 },
-  )
+  const copied = await $.ui.copy({ text: `claude attach ${row.shortId}` }).catch(() => ({ isCopied: false }))
+  $.ui.toast(reachToast({ kind: copied.isCopied ? 'copied' : 'run', shortId: row.shortId, stays }), { timeoutMs: 10_000 })
+  return 'not-attached'
+}
+
+async function openSession($: EngineInterface, row: PaneRow): Promise<void> {
+  await reachSession($, row)
+}
+
+/**
+ * Read, on a finished session: open it here so its whole last reply is on screen, and mark it seen once the person is
+ * back. Only after a real attach: one that failed leaves it in Review, and says so.
+ */
+async function readSession($: EngineInterface, row: PaneRow): Promise<void> {
+  const reached = await reachSession($, row, true)
+  if (reached !== 'attached' || brain === null) return
+  await markSeen($, brain, row.sessionId)
+  await refresh($)
+}
+
+async function dismissSession($: EngineInterface, row: PaneRow): Promise<void> {
+  if (brain !== null) await markSeen($, brain, row.sessionId)
+  await refresh($)
 }
 
 async function fill($: EngineInterface, text: string): Promise<void> {
@@ -325,11 +345,10 @@ export function registerBrain(on: On): void {
       const actions = actionsFor(r)
       const layout = barLayout(width, barTail(r.kind), actions)
       const press: Record<string, () => Promise<unknown>> = {
-        seen: async () => {
-          if (brain !== null) await markSeen($, brain, r.sessionId)
-          await refresh($)
-        },
-        open: () => openSession($, r),
+        // Not awaited: the attach lasts as long as the person stays there, and the engine gives a press 10 s
+        // ("ui.press: fleet did not answer within 10000ms", seen in the rig). The work goes on after the press.
+        read: async () => void readSession($, r).catch(() => undefined),
+        open: async () => void openSession($, r).catch(() => undefined),
         msg: () => fill($, `Tell "${r.name}": `),
         hand: () => fill($, `Hand off from "${r.name}" to `),
         ren: () => fill($, `Rename "${r.name}" to `),
@@ -351,15 +370,26 @@ export function registerBrain(on: On): void {
           <Text color="error">{STOP.label}</Text>
         </Button>
       )
-      const title = barTitle(r, width)
+      const isReview = r.needsReason === 'finished'
+      const title = barTitle(r, isReview ? width - DISMISS.label.length - 2 : width)
+      const titleLine = (
+        <Text>
+          <Text bold color={needsColor(r)}>
+            ▶ {title.name}
+          </Text>
+          {title.suffix !== '' && <Text dimColor> {title.suffix}</Text>}
+        </Text>
+      )
       return (
         <Box key="bar" flexDirection="column" borderStyle="round" borderColor={BAR_BORDER} paddingX={1}>
-          <Text>
-            <Text bold color={needsColor(r)}>
-              ▶ {title.name}
-            </Text>
-            {title.suffix !== '' && <Text dimColor> {title.suffix}</Text>}
-          </Text>
+          {isReview ? (
+            <Box key="bar-title" justifyContent="space-between" columnGap={2}>
+              {titleLine}
+              <Button key={`${DISMISS.id}-${r.sessionId}`} label={DISMISS.label} plain dimColor onPress={() => dismissSession($, r)} />
+            </Box>
+          ) : (
+            titleLine
+          )}
           {r.result !== '' && (
             <Box key="result" flexDirection="column">
               {wrapText(`${resultLabel(r)}: ${r.result}`, width - BAR_CHROME).map((line, i) => (
@@ -425,7 +455,7 @@ export function registerBrain(on: On): void {
             return (
               <Box key={`group-${label}`} flexDirection="column" marginTop={1}>
                 <Text bold dimColor>
-                  {clip(`${label} · ${inGroup.length}${label === 'Review' ? ' · done: read the result, then Seen' : ''}`, width)}
+                  {clip(`${label} · ${inGroup.length}${label === 'Review' ? ` · ${REVIEW_HINT}` : ''}`, width)}
                 </Text>
                 <Box flexDirection="column" rowGap={1}>
                   {inGroup.map(rowView)}

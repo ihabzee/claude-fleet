@@ -8,7 +8,9 @@ import {
   MAX_WIDTH,
   MIN_WIDTH,
   STOP,
-  SEEN,
+  DISMISS,
+  READ,
+  REVIEW_HINT,
   WINDOW_NOTE,
   actionsFor,
   barLayout,
@@ -21,6 +23,9 @@ import {
   listRows,
   nextSelection,
   openHint,
+  reachToast,
+  TOAST_COLUMNS,
+  TOAST_LINES,
   primaryAction,
   resultLabel,
   rowHead,
@@ -35,7 +40,7 @@ const row = (id: string, group = 'Idle', kind: PaneRow['kind'] = 'background'): 
   status: 'idle', line: 'redcap', needsReason: null, group, result: '',
 })
 
-test('the bar keeps every line inside the pane, Stop apart, at every width, with or without Seen', () => {
+test('the bar keeps every line inside the pane, Stop apart, at every width, with or without Read', () => {
   for (const width of [MIN_WIDTH, 28, 34, 40, 45, 50, 55, 56, 59, 60, 62, 64, 67, 68, 70, 72, 80, 110, MAX_WIDTH]) {
     for (const tail of [buttonWidth(STOP.label), WINDOW_NOTE.length]) {
       for (const actions of [ACTIONS, actionsFor({ needsReason: 'finished' })]) {
@@ -61,25 +66,24 @@ test('the bar is one row at the usual widths: roomy when it fits, tight before i
   expect(barLayout(59, stop)).toEqual(one(four, 1))
   expect(barLayout(58, stop)).toEqual({ lines: [four], stopOwnLine: true, gap: 2 }) // narrow: Stop on its own line
   expect(barLayout(40, stop).lines).toEqual([['open', 'msg', 'hand'], ['ren']])
-  // A Review row (Seen first): one row from 68, roomy from 72; the dock asks for 80.
+  // A Review row has Read in Open's place: the same widths, one row from 59, roomy from 62.
   const review = actionsFor({ needsReason: 'finished' })
-  const five = ['seen', ...four]
-  expect(barLayout(80, stop, review)).toEqual(one(five, 2))
-  expect(barLayout(72, stop, review)).toEqual(one(five, 2))
-  expect(barLayout(71, stop, review)).toEqual(one(five, 1))
-  expect(barLayout(68, stop, review)).toEqual(one(five, 1))
-  expect(barLayout(67, stop, review).lines.length + (barLayout(67, stop, review).stopOwnLine ? 1 : 0)).toBeGreaterThan(1)
-  expect(WANTED_COLUMNS - 2).toBeGreaterThanOrEqual(72)
+  const readFour = ['read', 'msg', 'hand', 'ren']
+  expect(barLayout(80, stop, review)).toEqual(one(readFour, 2))
+  expect(barLayout(62, stop, review)).toEqual(one(readFour, 2))
+  expect(barLayout(59, stop, review)).toEqual(one(readFour, 1))
+  expect(barLayout(58, stop, review).stopOwnLine).toBe(true)
+  expect(WANTED_COLUMNS - 2).toBeGreaterThanOrEqual(62)
   expect(barTail('background')).toBe(8)
   expect(barTail('interactive')).toBe(WINDOW_NOTE.length)
   expect(barRows(80)).toBe(8)
   expect(barRows(58)).toBe(9)
 })
 
-test('the bar frame is one neutral colour in every state; the primary button is Seen for Review, else Open', () => {
+test('the bar frame is one neutral colour in every state; the primary button is Read for Review, else Open', () => {
   expect(BAR_BORDER).not.toBe('error')
   expect(BAR_BORDER).not.toBe('claude')
-  expect(primaryAction({ needsReason: 'finished' })).toBe('seen')
+  expect(primaryAction({ needsReason: 'finished' })).toBe('read')
   for (const needsReason of [null, 'permission', 'question', 'error'] as const) expect(primaryAction({ needsReason })).toBe('open')
 })
 
@@ -149,18 +153,38 @@ test('a result wraps into at most 3 lines of the bar, each inside its width, cut
   expect(wrapText('', 20)).toEqual([])
 })
 
-test('a finished row gets Seen first; Open says what it does, with the shell command when it fits', () => {
-  expect(actionsFor({ needsReason: 'finished' }).map(a => a.id)).toEqual(['seen', 'open', 'msg', 'hand', 'ren'])
+test('a finished row has Read in place of Open (never both); the hints say what Open and Read do', () => {
+  expect(actionsFor({ needsReason: 'finished' }).map(a => a.id)).toEqual(['read', 'msg', 'hand', 'ren'])
   expect(actionsFor({ needsReason: 'question' })).toEqual(ACTIONS)
   expect(actionsFor({ needsReason: null })).toEqual(ACTIONS)
-  const b = barLayout(62, buttonWidth(STOP.label), actionsFor({ needsReason: 'finished' }))
-  expect(b.lines.flat()).toEqual(['seen', 'open', 'msg', 'hand', 'ren'])
-  b.lines.forEach(ids => expect(barLineWidth(ids)).toBeLessThanOrEqual(62 - BAR_CHROME))
-  expect(SEEN.label).toBe('Seen')
+  expect([READ.label, DISMISS.label]).toEqual(['Read', 'Dismiss'])
+  expect(REVIEW_HINT).toBe('done: Read to open the result')
   expect([resultLabel({ needsReason: 'finished' }), resultLabel({ needsReason: null })]).toEqual(['Result', 'Latest'])
-  const bg = { kind: 'background' as const, shortId: '1ab7a221' }
+  const bg = { kind: 'background' as const, shortId: '1ab7a221', needsReason: null }
   expect(openHint(bg, 104)).toBe('Open: this terminal switches to it; ← then Esc comes back here · or: claude attach 1ab7a221')
   expect(openHint(bg, 70)).toBe('Open: this terminal switches to it; ← then Esc comes back here')
+  expect(openHint(bg, 50)).toBe('Open: switches this terminal to it')
   expect(openHint(bg, 30).length).toBeLessThanOrEqual(30)
-  expect(openHint({ kind: 'interactive', shortId: 'x' }, 104)).toBe('A Terminal window: switch to it to answer.')
+  const done = { ...bg, needsReason: 'finished' as const }
+  expect(openHint(done, 104)).toBe('Read: this terminal switches to it and marks it seen; ← then Esc comes back here')
+  expect(openHint(done, 76)).toBe('Read: opens it here, marks it seen; ← then Esc returns')
+  expect(openHint(done, 52)).toBe('Read: opens it here and marks it seen') // a narrow dock: a whole sentence
+  expect(openHint(done, 30).length).toBeLessThanOrEqual(30)
+  expect(openHint({ kind: 'interactive', shortId: 'x', needsReason: null }, 104)).toBe('A Terminal window: switch to it to answer.')
+})
+
+test("a can't-open toast fits the 34 x 3 box whole, with the command intact on one line", () => {
+  for (const kind of ['copied', 'run', 'window'] as const) {
+    for (const stays of [true, false]) {
+      const text = reachToast({ kind, shortId: '1ab7a221', stays })
+      const lines = wrapText(text, TOAST_COLUMNS, 99)
+      expect(lines.length).toBeLessThanOrEqual(TOAST_LINES)
+      expect(lines.join(' ')).toBe(text) // nothing cut
+      if (kind !== 'window') expect(lines.some(l => l.includes('claude\u00a0attach\u00a01ab7a221'))).toBe(true)
+      if (stays) expect(text).toContain('It stays in Review.')
+    }
+  }
+  expect(reachToast({ kind: 'copied', shortId: '1ab7a221', stays: true })).toBe(
+    "Couldn't open it here. It stays in Review. Copied, paste in a shell: claude\u00a0attach\u00a01ab7a221",
+  )
 })

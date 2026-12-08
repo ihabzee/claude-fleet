@@ -25,10 +25,11 @@ const POLICY = {
 
 type World = {
   files: Map<string, string>; sent: unknown[]; asked: string[]; options: string[][]; argv: string[][]; store: Map<string, unknown>
-  agents: unknown[]; filled: string[]
+  agents: unknown[]; filled: string[]; toasts: string[]; attachExit: number
+  clock: ReturnType<typeof mock.clock>
 }
 
-function world(on: On, opts: { answer?: string; policy?: unknown; agents?: unknown[] } = {}): World {
+function world(on: On, opts: { answer?: string; policy?: unknown; agents?: unknown[]; attachExit?: number } = {}): World {
   const files = new Map<string, string>([
     [`${HOME}/.fleet-brain`, '{"pluginDirs": []}'],
     [`${HOME}/policy.json`, JSON.stringify(opts.policy ?? POLICY)],
@@ -40,7 +41,7 @@ function world(on: On, opts: { answer?: string; policy?: unknown; agents?: unkno
     needsMe: { reason: 'permission', since: '2026-12-07T21:48:00Z', tool: 'Bash' },
   }
   store.set('card:aaaa1111-x', card)
-  const w: World = { files, sent: [], asked: [], options: [], argv: [], store, agents: opts.agents ?? AGENTS, filled: [] }
+  const w: World = { files, sent: [], asked: [], options: [], argv: [], store, agents: opts.agents ?? AGENTS, filled: [], toasts: [], attachExit: opts.attachExit ?? 1, clock: undefined as never }
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: 'brain-x' }))
   on('session.root', () => ({ value: HOME }))
@@ -68,6 +69,8 @@ function world(on: On, opts: { answer?: string; policy?: unknown; agents?: unkno
     w.argv.push(argv)
     if (argv[0] === 'claude' && argv[1] === 'agents') return { value: { exitCode: 0, stdout: JSON.stringify(w.agents), stderr: '' } } as never
     if (argv[0] === 'claude' && (argv[1] === 'stop' || argv[1] === 'rm')) return { value: { exitCode: 0, stdout: 'ok', stderr: '' } } as never
+    // `claude attach` returns when the person comes back; exit 0 means it really attached.
+    if (argv[0] === 'claude' && argv[1] === 'attach') return { value: { exitCode: w.attachExit, stdout: '', stderr: '' } } as never
     return { value: { exitCode: 1, stdout: '', stderr: '' } } as never
   })
   on('store.get', ($, e) => ({ value: store.get(e.key) }) as never)
@@ -83,6 +86,11 @@ function world(on: On, opts: { answer?: string; policy?: unknown; agents?: unkno
   on('tool.register', () => ({ value: { tool: 'x' } }) as never)
   on('command.register', () => ({ value: { command: 'fleet' } }) as never)
   on('ui.open', () => ({ value: { isPlaced: true } }) as never)
+  on('ui.toast', ($, e) => {
+    w.toasts.push(String((e as { text?: unknown }).text ?? ''))
+    return { value: undefined } as never
+  })
+  on('ui.copy', () => ({ value: { isCopied: true } }) as never)
   on('prompt.fill', ($, e) => {
     w.filled.push((e as { text: string }).text)
     return { isFilled: true } as never
@@ -99,7 +107,7 @@ function world(on: On, opts: { answer?: string; policy?: unknown; agents?: unkno
     if (opts.answer === undefined) return { deny: 'dismissed' } as never
     return { result: { questions: [q], answers: { [q.question]: opts.answer } } } as never
   })
-  mock.clock(on, { now: NOW })
+  w.clock = mock.clock(on, { now: NOW })
   return w
 }
 
@@ -276,7 +284,7 @@ const paneAt = (columns: number) =>
   }) as never
 
 type Found = { key: string | undefined }
-const ACTION_KEY = /^(seen|open|msg|hand|ren|stop)-(.+)$/
+const ACTION_KEY = /^(dismiss|read|open|msg|hand|ren|stop)-(.+)$/
 /** The action bar's buttons, as [action, session id]. */
 const actions = (buttons: Found[]): string[][] =>
   buttons.flatMap(b => {
@@ -386,49 +394,85 @@ test("the brain's own question shows at the top of its pane; a finish doesn't; t
   await ui.unmount()
 })
 
-test('a finished session is under Review with its whole result in the bar; Seen clears it without stopping it', async ($, on) => {
+const REVIEW_RESULT = 'Log audit done: no legit traffic blocked in 24h; 3 bot IPs denied; frontend flipped at 11:40 and the 403 rate is flat'
+const finishedCard = () => ({
+  ...newCard('dddd4444-x', 'background', { cwd: '/Users/me/php/redcap', repoRoot: null, branch: null, worktree: null }, '2026-12-07T21:00:00Z'),
+  title: 'REDCap upgrade 15.2',
+  state: REVIEW_RESULT,
+  needsMe: { reason: 'finished' as const, since: '2026-12-07T21:15:00Z' },
+})
+const attaches = (w: World) => w.argv.filter(a => a[0] === 'claude' && a[1] === 'attach').map(a => a[2])
+
+test('a finished session is under Review with its whole result; Read is its one primary way in, Open is not there', async ($, on) => {
   const w = world(on, { agents: FLEET14 })
-  const result = 'Log audit done: no legit traffic blocked in 24h; 3 bot IPs denied; frontend flipped at 11:40 and the 403 rate is flat'
-  w.store.set('card:dddd4444-x', {
-    ...newCard('dddd4444-x', 'background', { cwd: '/Users/me/php/redcap', repoRoot: null, branch: null, worktree: null }, '2026-12-07T21:00:00Z'),
-    title: 'REDCap upgrade 15.2',
-    state: result,
-    needsMe: { reason: 'finished', since: '2026-12-07T21:15:00Z' },
-  })
+  w.store.set('card:dddd4444-x', finishedCard())
   await $.session.start(START)
   const ui = await $.ui.mount(paneAt(82))
   expect(await ui.find({ type: 'Text', text: 'Fleet · 14 · 2 need you · 1 to review' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: 'Review · 1 · done: read the result, then Seen' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Review · 1 · done: Read to open the result' })).toBeDefined()
   await ui.press({ key: 'row-dddd4444-x' })
-  // The whole result, wrapped inside the bar; Seen first.
-  const box = await ui.find({ key: 'result' })
-  const lines = ((box?.children ?? []) as unknown[]).map(allText)
-  expect(lines.length).toBe(2)
-  expect(lines.join(' ')).toBe(`Result: ${result}`)
+  const lines = (((await ui.find({ key: 'result' }))?.children ?? []) as unknown[]).map(allText)
+  expect(lines.join(' ')).toBe(`Result: ${REVIEW_RESULT}`)
   for (const l of lines) expect(l.length).toBeLessThanOrEqual(80 - 4)
-  expect(actions(await ui.findAll({ type: 'Button' })).map(a => a[0])).toEqual(['seen', 'open', 'msg', 'hand', 'ren', 'stop'])
-  // Seen is the primary button for a Review item; Open is not.
-  expect((await ui.find({ key: 'seen-dddd4444-x' }))?.props['variant']).toBe('primary')
-  expect((await ui.find({ key: 'open-dddd4444-x' }))?.props['variant']).toBeUndefined()
-  // One row at 82 columns: Seen, the four and Stop.
+  // Read in Open's place, primary; Open not shown; one row with Stop apart; Dismiss quiet on the title line.
+  expect(actions(await ui.findAll({ type: 'Button' })).map(a => a[0])).toEqual(['dismiss', 'read', 'msg', 'hand', 'ren', 'stop'])
+  expect((await ui.find({ key: 'read-dddd4444-x' }))?.props['variant']).toBe('primary')
+  expect(await ui.find({ key: 'open-dddd4444-x' })).toBeUndefined()
+  expect((await ui.find({ key: 'dismiss-dddd4444-x' }))?.props).toMatchObject({ plain: true, dimColor: true })
   expect(await ui.find({ key: 'bar-stop' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^Read: opens it here, marks it seen; ← then Esc returns/ })).toBeDefined() // the short wording at 82
+  // Other rows keep Open, primary.
+  await ui.press({ key: 'row-aaaa1111-x' })
+  expect((await ui.find({ key: 'open-aaaa1111-x' }))?.props['variant']).toBe('primary')
+  expect(await ui.find({ key: 'read-aaaa1111-x' })).toBeUndefined()
+  expect(await ui.find({ key: 'dismiss-aaaa1111-x' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('Read opens the session here and marks it seen once back; a failed attach leaves it in Review and says so', async ($, on) => {
+  const w = world(on, { agents: FLEET14, attachExit: 1 })
+  w.store.set('card:dddd4444-x', finishedCard())
+  await $.session.start(START)
+  const ui = await $.ui.mount(paneAt(82))
+  await ui.press({ key: 'row-dddd4444-x' })
+  // The attach fails: not seen, still in Review, the toast says why and that it stays.
+  await ui.press({ key: 'read-dddd4444-x' })
+  await w.clock.settle()
+  expect(attaches(w)).toEqual(['dddd4444'])
+  expect(w.store.get('seen')).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^Review · 1/ })).toBeDefined()
+  expect(w.toasts.at(-1)).toBe("Couldn't open it here. It stays in Review. Copied, paste in a shell: claude\u00a0attach\u00a0dddd4444")
+  // It attaches (and returns when the person comes back): now seen, out of Review, still selected.
+  w.attachExit = 0
+  await ui.press({ key: 'read-dddd4444-x' })
+  await w.clock.settle()
+  expect(attaches(w)).toEqual(['dddd4444', 'dddd4444'])
+  expect(w.store.get('seen')).toEqual({ 'dddd4444-x': '2026-12-07T21:15:00Z' })
+  expect(await ui.find({ type: 'Text', text: /^Review/ })).toBeUndefined()
+  expect(actions(await ui.findAll({ type: 'Button' })).every(a => a[1] === 'dddd4444-x')).toBe(true)
+  expect(await ui.find({ key: 'open-dddd4444-x' })).toBeDefined() // idle now: Open again
+  expect(w.argv.some(a => a[1] === 'stop' || a[1] === 'rm')).toBe(false)
+  expect(w.filled).toEqual([])
+  await ui.unmount()
+})
+
+test('Dismiss clears a finished one without opening it; the frame stays neutral in every state', async ($, on) => {
+  const w = world(on, { agents: FLEET14 })
+  w.store.set('card:dddd4444-x', finishedCard())
+  await $.session.start(START)
+  const ui = await $.ui.mount(paneAt(82))
+  await ui.press({ key: 'row-dddd4444-x' })
   const frame = async () => (await ui.find({ key: 'bar' }))?.props['borderColor']
   expect(await frame()).toBe('suggestion')
-  await ui.press({ key: 'seen-dddd4444-x' })
+  await ui.press({ key: 'dismiss-dddd4444-x' })
+  expect(attaches(w)).toEqual([])
   expect(w.store.get('seen')).toEqual({ 'dddd4444-x': '2026-12-07T21:15:00Z' })
-  // Now idle: the frame stays the neutral selection colour (it used to turn the red-pink accent).
+  expect(await ui.find({ type: 'Text', text: /^Review/ })).toBeUndefined()
   expect(await frame()).toBe('suggestion')
   for (const key of ['row-aaaa1111-x', 'row-bbbb2222-x', 'row-cccc3333-x']) {
     await ui.press({ key }) // permission, working, a window
     expect(await frame()).toBe('suggestion')
   }
-  await ui.press({ key: 'row-dddd4444-x' })
-  expect(await ui.find({ type: 'Text', text: /^Review/ })).toBeUndefined()
-  expect(await ui.find({ type: 'Text', text: 'Fleet · 14 · 2 need you' })).toBeDefined()
-  // Still selected and still live: nothing was stopped or sent.
-  expect(actions(await ui.findAll({ type: 'Button' })).every(a => a[1] === 'dddd4444-x')).toBe(true)
-  expect(w.argv.some(a => a[1] === 'stop' || a[1] === 'rm')).toBe(false)
-  expect(w.filled).toEqual([])
   await ui.unmount()
 })
 
