@@ -113,6 +113,13 @@ export PLAYWRIGHT=~/.npm/_npx/<hash>/node_modules/playwright     # any playwrigh
   that session's id, name and messaging socket.
 - The rig session is interactive and real (it shows in `claude agents`). Stop it when done.
 
+### Run, 2026-12-08: focus
+
+The focus view in the rig (fullscreen): `[ Focus ]` opened the pane in the whole window. Clicking rows on the right
+(found with `find-right.py`, since the left column holds text too) changed the preview on the left, at 200, 110 and
+80 columns (stacked). A Review item stayed unseen and a stopped one wasn't resumed. Esc went back to the brain. Before
+(main): selecting changed nothing on the left.
+
 ### Run, 2026-12-08: stopped
 
 `make-fleet.mjs` now gives live background sessions a `pid` and `status` (as `agents --json --all` does) and adds an

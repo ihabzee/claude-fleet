@@ -23,7 +23,7 @@ import {
   type Brain,
 } from './brain'
 import { paneHeader, paneRows, selfLine } from './fleet'
-import { BAR_BORDER, BAR_CHROME, BUTTON_GAP, DISMISS, STOPPED_STYLE, disabledActions, HEADER_BUTTONS, REVIEW_HINT, STOP, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, reachToast, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
+import { BAR_BORDER, BAR_CHROME, BUTTON_GAP, DISMISS, FOCUS_GAP, PREVIEW_HEADING, PREVIEW_LABEL, focusLayout, previewLines, STOPPED_STYLE, disabledActions, HEADER_BUTTONS, REVIEW_HINT, STOP, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, reachToast, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
 
 export const PANE = 'fleet'
 const rowsRef = { plugin: 'fleet', key: 'rows' } as const
@@ -221,7 +221,7 @@ export async function brainStart($: EngineInterface): Promise<void> {
   brain = await detectBrain($).catch(() => null)
   if (brain === null) return
   for (const t of TOOLS) await $.tool.register({ ...t, isDeferred: false })
-  await $.command.register({ name: 'fleet', description: 'The fleet pane (args: digest | gc)', argumentHint: '[digest | gc]' })
+  await $.command.register({ name: 'fleet', description: 'The fleet pane (args: focus | digest | gc)', argumentHint: '[focus | digest | gc]' })
   await refresh($).catch(() => undefined)
   // Every 5 s, only while the pane is open: each refresh runs `claude agents --json`.
   $.clock.every(5000, async () => {
@@ -229,6 +229,14 @@ export async function brainStart($: EngineInterface): Promise<void> {
   })
   // Opened unasked only where the window is wide enough; /fleet opens it at any width.
   void openPane($, false)
+}
+
+/**
+ * The focus view: the pane in the whole window, the selected session's preview on the left (DECISIONS "Focus"). Only
+ * from the person's own input (the Focus button, /fleet focus). Esc, or starting to type, returns to the brain.
+ */
+async function openFocus($: EngineInterface) {
+  return $.ui.open({ id: PANE, title: 'Fleet', placement: 'full', focus: true })
 }
 
 /** Opens the pane as tall as its rows want inline, and wide enough docked for the bar on one line (the surface caps both). */
@@ -289,6 +297,12 @@ export function registerBrain(on: On): void {
     if (arg === 'gc') return { text: `Removed ${await collectGarbage($)} stale card(s).` }
     const text = await digestText($, brain)
     lastDigestAt = await $.clock.now()
+    if (arg === 'focus') {
+      await refresh($).catch(() => undefined)
+      await openFocus($)
+      // The surface may not seat it full (seen once right after the brain started, with no way to tell): say so.
+      return { text: 'Fleet focus view: pick a session on the right to preview it on the left; Esc returns. If the pane stays docked, press [ Focus ] at its top.' }
+    }
     if (arg !== 'digest') {
       await refresh($).catch(() => undefined)
       await openPane($, true)
@@ -306,10 +320,11 @@ export function registerBrain(on: On): void {
     const self = (await read($, selfRef)) ?? ''
     const target = selectedRow(rows, nextSelection(rows, await read($, selectedRef)))
     const width = contentWidth(e.props.bodyColumns ?? 80)
+    const isFocus = e.props.placement === 'full'
     const groups = [...new Set(rows.map(r => r.group))]
 
     // A card Button keeps its left column for the hover/focus bar, so a row has width - 1 to draw in.
-    const rowView = (r: PaneRow) => {
+    const rowView = (r: PaneRow, width: number) => {
       const isSelected = target?.sessionId === r.sessionId
       const inner = width - 1
       const head = rowHead(r.name, r.status, inner)
@@ -338,7 +353,8 @@ export function registerBrain(on: On): void {
       )
     }
 
-    const bar = (r: PaneRow | null) => {
+    // `inPreview`: under the focus view's preview, which already names the session: no title line, Dismiss alone.
+    const bar = (r: PaneRow | null, width: number, inPreview = false) => {
       if (r === null) {
         return (
           <Box key="bar" flexDirection="column" borderStyle="round" borderDimColor paddingX={1}>
@@ -400,12 +416,12 @@ export function registerBrain(on: On): void {
       return (
         <Box key="bar" flexDirection="column" borderStyle="round" borderColor={BAR_BORDER} paddingX={1}>
           {isReview ? (
-            <Box key="bar-title" justifyContent="space-between" columnGap={2}>
-              {titleLine}
+            <Box key="bar-title" justifyContent={inPreview ? 'flex-end' : 'space-between'} columnGap={2}>
+              {!inPreview && titleLine}
               <Button key={`${DISMISS.id}-${r.sessionId}`} label={DISMISS.label} plain dimColor onPress={() => dismissSession($, r)} />
             </Box>
           ) : (
-            titleLine
+            !inPreview && titleLine
           )}
           {r.result !== '' && (
             <Box key="result" flexDirection="column">
@@ -438,50 +454,109 @@ export function registerBrain(on: On): void {
       )
     }
 
-    return (
-      <Box flexDirection="column" width={width}>
-        <Box
-          flexDirection={header.length + HEADER_BUTTONS <= width ? 'row' : 'column'}
-          justifyContent="space-between"
-          columnGap={2}
-        >
-          <Text bold>{clip(header, width)}</Text>
-          <Box columnGap={BUTTON_GAP}>
-            <Button key="new" label="New" onPress={() => fill($, 'Start a session in ~/ about ')} />
-            <Button
-              key="group"
-              label={`Group: ${group}`}
-              onPress={async () => {
-                await update($, groupRef, g => (g === 'project' ? 'status' : 'project'))
-                await refresh($)
-              }}
-            />
-          </Box>
+    const headerView = (width: number) => (
+      <Box key="header" flexDirection={header.length + HEADER_BUTTONS <= width ? 'row' : 'column'} justifyContent="space-between" columnGap={2}>
+        <Text bold>{clip(header, width)}</Text>
+        <Box columnGap={BUTTON_GAP}>
+          {!isFocus && <Button key="focus" label="Focus" onPress={() => openFocus($)} />}
+          <Button key="new" label="New" onPress={() => fill($, 'Start a session in ~/ about ')} />
+          <Button
+            key="group"
+            label={`Group: ${group}`}
+            onPress={async () => {
+              await update($, groupRef, g => (g === 'project' ? 'status' : 'project'))
+              await refresh($)
+            }}
+          />
         </Box>
-        {self !== '' && (
-          <Box key="self" borderStyle="round" borderColor="warning" paddingX={1}>
-            <Text bold color="warning">
-              {clip(self, width - 4)}
+      </Box>
+    )
+    const selfView = (width: number) =>
+      self !== '' && (
+        <Box key="self" borderStyle="round" borderColor="warning" paddingX={1}>
+          <Text bold color="warning">
+            {clip(self, width - 4)}
+          </Text>
+        </Box>
+      )
+    // `scroll`: the list is the part that scrolls (header and bar stay); not in the focus view, where the preview
+    // sits beside it and a scrolling Box may have nothing beside it, so the whole pane scrolls there.
+    const listView = (width: number, scroll: boolean) => (
+      <Box key="list" flexDirection="column" {...(scroll ? { overflowY: 'scroll' as const } : {})}>
+        {rows.length === 0 && <Text dimColor>No other live sessions.</Text>}
+        {groups.map(label => {
+          const inGroup = rows.filter(r => r.group === label)
+          return (
+            <Box key={`group-${label}`} flexDirection="column" marginTop={1}>
+              <Text bold dimColor>
+                {clip(`${label} · ${inGroup.length}${label === 'Review' ? ` · ${REVIEW_HINT}` : ''}`, width)}
+              </Text>
+              <Box flexDirection="column" rowGap={1}>
+                {inGroup.map(r => rowView(r, width))}
+              </Box>
+            </Box>
+          )
+        })}
+      </Box>
+    )
+    // The focus view's left side: the selected session from its card, then its bar (result, how to open it, actions).
+    const previewView = (width: number) => (
+      <Box key="preview" flexDirection="column" width={width}>
+        <Text dimColor>{clip(PREVIEW_HEADING, width)}</Text>
+        {target === null ? (
+          <Box marginTop={1}>{bar(null, width)}</Box>
+        ) : (
+          <Box flexDirection="column" marginTop={1} rowGap={1}>
+            <Text bold color={needsColor(target)}>
+              {clip(target.name, width)}
             </Text>
+            <Box key="preview-fields" flexDirection="column">
+              {previewLines(target).map(f => (
+                <Box key={`field-${f.label}`}>
+                  <Text dimColor>{f.label.padEnd(PREVIEW_LABEL)}</Text>
+                  <Text {...(f.label === 'Status' && target.isStopped ? STOPPED_STYLE : {})}>{clip(f.value, width - PREVIEW_LABEL)}</Text>
+                </Box>
+              ))}
+            </Box>
+            {bar(target, width, true)}
           </Box>
         )}
-        <Box overflowY="scroll" flexDirection="column">
-          {rows.length === 0 && <Text dimColor>No other live sessions.</Text>}
-          {groups.map(label => {
-            const inGroup = rows.filter(r => r.group === label)
-            return (
-              <Box key={`group-${label}`} flexDirection="column" marginTop={1}>
-                <Text bold dimColor>
-                  {clip(`${label} · ${inGroup.length}${label === 'Review' ? ` · ${REVIEW_HINT}` : ''}`, width)}
-                </Text>
-                <Box flexDirection="column" rowGap={1}>
-                  {inGroup.map(rowView)}
-                </Box>
-              </Box>
-            )
-          })}
+      </Box>
+    )
+
+    if (isFocus) {
+      const layout = focusLayout(e.props.bodyColumns ?? 80)
+      const hint = <Text dimColor>Esc, or typing, goes back to the brain</Text>
+      if (!layout.columns) {
+        return (
+          <Box flexDirection="column" width={layout.width}>
+            {headerView(layout.width)}
+            {hint}
+            {selfView(layout.width)}
+            <Box marginTop={1}>{previewView(layout.width)}</Box>
+            {listView(layout.width, false)}
+          </Box>
+        )
+      }
+      return (
+        <Box flexDirection="row" columnGap={FOCUS_GAP}>
+          {previewView(layout.previewWidth)}
+          <Box key="focus-list" flexDirection="column" width={layout.listWidth}>
+            {headerView(layout.listWidth)}
+            {hint}
+            {selfView(layout.listWidth)}
+            {listView(layout.listWidth, false)}
+          </Box>
         </Box>
-        {rows.length > 0 && bar(target)}
+      )
+    }
+
+    return (
+      <Box flexDirection="column" width={width}>
+        {headerView(width)}
+        {selfView(width)}
+        {listView(width, true)}
+        {rows.length > 0 && bar(target, width)}
       </Box>
     )
   })

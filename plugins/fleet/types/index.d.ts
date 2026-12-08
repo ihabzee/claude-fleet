@@ -71,6 +71,26 @@ export type PaneRow = {
   result: string
   /** Its process is gone (stopped, or idled out): Open or Read resumes it. */
   isStopped: boolean
+  /** What the focus view's preview shows: card data only, each field as the card holds it (privacy-checked there). */
+  preview: PanePreview
+}
+
+/**
+ * The focus view's preview of one session: what its card holds and what `claude agents` says, never its transcript.
+ * Empty strings and null where the card has nothing (a session without the fleet mod has no card).
+ */
+export type PanePreview = {
+  hasCard: boolean
+  title: string
+  topic: string
+  who: string | null
+  ticket: string | null
+  pids: number[]
+  ledgerOpen: number
+  worktree: string | null
+  /** How long ago it started and its card last changed: `2h`, `<1m`; '' when unknown. */
+  startedAgo: string
+  updatedAgo: string
 }
 
 declare module 'claude-code' {
