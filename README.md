@@ -50,6 +50,10 @@ the list, titled with that session's name. Stop sits apart at the right. Pane bu
 `Stop "test-a"`) so that every action takes the same confirmed path.
 **Rename** changes the name the fleet shows; the session's own name changes only if you `/rename` in it.
 
+**Clicks do nothing in the pane but the keys work?** That's the terminal window, not fleet. In macOS Terminal,
+check View › Allow Mouse Reporting (⌘R), or open a new window and run `brain`. (Seen 2026-12-08: the old window
+ignored clicks, and a new one worked.)
+
 ⏳ marks behaviour not yet verified end to end; see [docs/TESTING.md](docs/TESTING.md).
 
 ## Policy
