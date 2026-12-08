@@ -382,9 +382,14 @@ moved it out of Review, and its reply was never shown. Only the card's one state
   transcript**. When the person comes back (← then Esc), the attach returns with exit 0 and the item is marked seen.
   A Review row never shows both Read and Open, because they would do the same thing.
 - **Seen only after a real attach.** If the attach fails (no terminal to hand over, or a non-zero exit), the command
-  is copied and the toast says `Couldn't open "<name>" here… It stays in Review.`, and nothing is marked
-  ([shot](pane/read-failed.png)). A Terminal window can't be attached: the toast says to switch to it, and it stays
-  too.
+  is copied and the toast says `Couldn't open it here. It stays in Review. Copied, paste in a shell: claude attach
+  <id>`, and nothing is marked ([wide](pane/read-failed.png), [narrow](pane/read-failed-narrow.png)). A Terminal
+  window can't be attached: the toast says to switch to it, and it stays too.
+- **The toast fits its box.** The terminal draws a toast as a fixed box, 35 characters a line under its "fleet"
+  line and at most 3 lines, at 110 and 200 columns alike. The first wording named the session and ran past it ("…or
+  press ← and pic…"). The name is gone (the selected row says which), the wording is shorter, and the command's
+  words are joined by non-breaking spaces, so the terminal's word wrap keeps `claude attach <id>` whole on one line.
+  `reachToast` (pane.ts) is tested to fit 34 × 3 in every variant.
 - **Dismiss**, kept quiet: a dim, bracketless control at the right of the bar's title line, so it adds no width to
   the button row. It is the way to clear an item whose result the bar already showed in full, without opening it.
   (Dropping it would have left Read as the only way out of Review.)
