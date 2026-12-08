@@ -1,0 +1,9 @@
+#!/bin/sh
+# Pane rig shim, first on the rig brain's PATH: `claude agents --json` answers from the fake fleet, anything that
+# would act on a session is refused, everything else is the real claude.
+RIG="$(cd "$(dirname "$0")/.." && pwd)"
+case "$1" in
+  agents) cat "$RIG/out/agents.json"; exit 0 ;;
+  stop|rm|attach|respawn|kill|--bg|--background) echo "pane rig: refused claude $1" >&2; exit 1 ;;
+esac
+exec "$HOME/.local/bin/claude" "$@"

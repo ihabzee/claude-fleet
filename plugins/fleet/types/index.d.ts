@@ -76,6 +76,8 @@ declare module 'claude-code' {
       rows: PaneRow[]
       header: string
       group: 'status' | 'project'
+      /** The session the pane's action bar acts on, by id; '' once none is (it closed, nothing picked since). */
+      selected: string
     }
     'fix-ledger': { items: { stage: string }[]; root: string }
   }

@@ -23,9 +23,12 @@ const POLICY = {
   prodPatterns: ['kubectl', '\\bprod\\b', 'som-prod'],
 }
 
-type World = { files: Map<string, string>; sent: unknown[]; asked: string[]; options: string[][]; argv: string[][]; store: Map<string, unknown> }
+type World = {
+  files: Map<string, string>; sent: unknown[]; asked: string[]; options: string[][]; argv: string[][]; store: Map<string, unknown>
+  agents: unknown[]; filled: string[]
+}
 
-function world(on: On, opts: { answer?: string; policy?: unknown } = {}): World {
+function world(on: On, opts: { answer?: string; policy?: unknown; agents?: unknown[] } = {}): World {
   const files = new Map<string, string>([
     [`${HOME}/.fleet-brain`, '{"pluginDirs": []}'],
     [`${HOME}/policy.json`, JSON.stringify(opts.policy ?? POLICY)],
@@ -37,7 +40,7 @@ function world(on: On, opts: { answer?: string; policy?: unknown } = {}): World 
     needsMe: { reason: 'permission', since: '2026-12-07T21:48:00Z', tool: 'Bash' },
   }
   store.set('card:aaaa1111-x', card)
-  const w: World = { files, sent: [], asked: [], options: [], argv: [], store }
+  const w: World = { files, sent: [], asked: [], options: [], argv: [], store, agents: opts.agents ?? AGENTS, filled: [] }
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: 'brain-x' }))
   on('session.root', () => ({ value: HOME }))
@@ -63,7 +66,7 @@ function world(on: On, opts: { answer?: string; policy?: unknown } = {}): World 
   on('process.run', ($, e) => {
     const argv = e.argv as string[]
     w.argv.push(argv)
-    if (argv[0] === 'claude' && argv[1] === 'agents') return { value: { exitCode: 0, stdout: JSON.stringify(AGENTS), stderr: '' } } as never
+    if (argv[0] === 'claude' && argv[1] === 'agents') return { value: { exitCode: 0, stdout: JSON.stringify(w.agents), stderr: '' } } as never
     if (argv[0] === 'claude' && (argv[1] === 'stop' || argv[1] === 'rm')) return { value: { exitCode: 0, stdout: 'ok', stderr: '' } } as never
     return { value: { exitCode: 1, stdout: '', stderr: '' } } as never
   })
@@ -80,6 +83,10 @@ function world(on: On, opts: { answer?: string; policy?: unknown } = {}): World 
   on('tool.register', () => ({ value: { tool: 'x' } }) as never)
   on('command.register', () => ({ value: { command: 'fleet' } }) as never)
   on('ui.open', () => ({ value: { isPlaced: true } }) as never)
+  on('prompt.fill', ($, e) => {
+    w.filled.push((e as { text: string }).text)
+    return { isFilled: true } as never
+  })
   on('session.send', ($, e) => {
     w.sent.push(e)
     return { isDelivered: true } as never
@@ -240,6 +247,135 @@ test('the pane fits 110, 144 and 200 columns without cutting names', async ($, o
     expect(texts.some(t => t.text.startsWith('Fleet · 3 · 1 needs you'))).toBe(true)
     await ui.unmount()
   }
+})
+
+// --- the pane: layout and click targets (DECISIONS "pane rows") -----------------------------
+
+const MORE = [
+  ['dddd4444', 'REDCap upgrade 15.2', 'working', 'redcap'],
+  ['eeee5555', 'EM security review', 'working', 'em-autonotify'],
+  ['ffff6666', 'Data dictionary diff', 'working', 'dd-tools'],
+  ['abab7777', 'Survey invite bounce', 'blocked', 'redcap-mailer'],
+  ['acac8888', 'SSO renewal', 'idle', 'redcapcloud'],
+  ['adad9999', 'MLM Lexie questions', 'idle', 'mlm'],
+  ['aeae0000', 'Alerts cron audit', 'idle', 'redcap-deploy-gcp'],
+  ['afaf1111', 'Helm chart bump', 'idle', 'redcap-helm'],
+  ['baba2222', 'Old export cleanup', 'idle', 'exports'],
+  ['bcbc3333', 'redcap-deploy-gcp-8e', 'idle', 'redcap-deploy-gcp'],
+  ['bdbd4444', 'PICD SOW', 'idle', 'picd'],
+].map(([id, name, state, folder], i) => ({ id, sessionId: `${id}-x`, name, kind: 'background', state, cwd: `/Users/me/php/${folder}`, startedAt: NOW - i * 60_000 }))
+const FLEET14 = [...AGENTS, ...MORE] // 14 sessions and the brain
+
+const paneAt = (columns: number) =>
+  ({
+    plugin: 'fleet',
+    component: 'Pane',
+    requestId: 'fleet',
+    surface: 'terminal',
+    props: { title: 'Fleet', isFocused: true, bodyColumns: columns, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
+  }) as never
+
+type Found = { key: string | undefined }
+const ACTION_KEY = /^(open|msg|hand|ren|stop)-(.+)$/
+/** The action bar's buttons, as [action, session id]. */
+const actions = (buttons: Found[]): string[][] =>
+  buttons.flatMap(b => {
+    const m = ACTION_KEY.exec(b.key ?? '')
+    return m === null ? [] : [[m[1] ?? '', m[2] ?? '']]
+  })
+/** Every string under an element's children, in order. */
+const allText = (children: unknown): string => {
+  if (typeof children === 'string') return children
+  if (Array.isArray(children)) return children.map(allText).join('')
+  if (children !== null && typeof children === 'object') {
+    const el = children as { children?: unknown; props?: { children?: unknown } }
+    return allText(el.children ?? el.props?.children ?? '')
+  }
+  return ''
+}
+const refreshPane = async (ui: { press: (t: { key: string }) => Promise<unknown> }) => {
+  await ui.press({ key: 'group' }) // to project, refreshed
+  await ui.press({ key: 'group' }) // back to status, refreshed
+}
+
+test('with 14 sessions the pane fits 24 to 200 columns: no line too wide, names whole, one row button each', async ($, on) => {
+  world(on, { agents: FLEET14 })
+  await $.session.start(START)
+  for (const columns of [24, 30, 42, 62, 82, 110, 144, 200]) {
+    const ui = await $.ui.mount(paneAt(columns))
+    const texts = await ui.findAll({ type: 'Text' })
+    for (const t of texts) for (const line of t.text.split('\n')) expect(line.length).toBeLessThanOrEqual(columns)
+    for (const b of await ui.findAll({ type: 'Box' })) {
+      if (typeof b.props['width'] === 'number') expect(b.props['width'] as number).toBeLessThanOrEqual(columns - 2)
+    }
+    if (columns >= 30) expect(texts.some(t => t.text.startsWith('Fleet · 14 · 2 need you'))).toBe(true)
+    if (columns >= 82) expect(texts.some(t => t.text.includes(LONG))).toBe(true)
+    const rowButtons = (await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('row-'))
+    expect(rowButtons.length).toBe(14)
+    expect(new Set(rowButtons.map(b => b.key)).size).toBe(14)
+    // Only the selected row is marked, and the bar's title carries the same mark.
+    const marked = rowButtons.map(b => allText(b.children).trimStart().startsWith('▶ '))
+    expect(marked.filter(Boolean).length).toBe(1)
+    expect(rowButtons.map(b => b.key).indexOf('row-aaaa1111-x')).toBe(marked.indexOf(true))
+    await ui.unmount()
+  }
+})
+
+test('the list only selects: the bar alone holds actions, all for the selected session, one Stop, last', async ($, on) => {
+  const w = world(on, { agents: FLEET14 })
+  await $.session.start(START)
+  const ui = await $.ui.mount(paneAt(110))
+  // Nothing picked yet: the top of "Needs you" is selected.
+  expect(actions(await ui.findAll({ type: 'Button' }))).toEqual([
+    ['open', 'aaaa1111-x'], ['msg', 'aaaa1111-x'], ['hand', 'aaaa1111-x'], ['ren', 'aaaa1111-x'], ['stop', 'aaaa1111-x'],
+  ])
+  // Picking a row moves the whole bar to it and does nothing else.
+  await ui.press({ key: 'row-bbbb2222-x' })
+  expect(w.filled).toEqual([])
+  const acts = actions(await ui.findAll({ type: 'Button' }))
+  expect(acts.map(a => a[1])).toEqual(Array(5).fill('bbbb2222-x'))
+  expect(acts.map(a => a[0])).toEqual(['open', 'msg', 'hand', 'ren', 'stop'])
+  expect((await ui.find({ key: 'stop-bbbb2222-x' }))?.text).toBe('Stop')
+  await ui.press({ key: 'msg-bbbb2222-x' })
+  await ui.press({ key: 'stop-bbbb2222-x' })
+  expect(w.filled).toEqual([`Tell "${LONG}": `, `Stop "${LONG}"`])
+  await ui.unmount()
+})
+
+test('a re-sort keeps the bar on its session; a closed session leaves no actions, never its neighbour', async ($, on) => {
+  const w = world(on, { agents: FLEET14 })
+  await $.session.start(START)
+  const ui = await $.ui.mount(paneAt(110))
+  await ui.press({ key: 'row-eeee5555-x' })
+  // EM security review starts waiting on a permission: it moves up into "Needs you".
+  w.agents = FLEET14.map(a => (a.sessionId === 'eeee5555-x' ? { ...a, state: 'blocked' } : a))
+  await refreshPane(ui)
+  expect(await ui.find({ type: 'Text', text: /^Needs you · 3/ })).toBeDefined()
+  expect(actions(await ui.findAll({ type: 'Button' })).every(a => a[1] === 'eeee5555-x')).toBe(true)
+  // It closes: the bar empties and says how to pick one.
+  w.agents = FLEET14.filter(a => a.sessionId !== 'eeee5555-x')
+  await refreshPane(ui)
+  expect(actions(await ui.findAll({ type: 'Button' }))).toEqual([])
+  expect(await ui.find({ type: 'Text', text: /No session picked/ })).toBeDefined()
+  // Still none after more refreshes, until the person picks.
+  await refreshPane(ui)
+  expect(actions(await ui.findAll({ type: 'Button' }))).toEqual([])
+  await ui.press({ key: 'row-ffff6666-x' })
+  expect(actions(await ui.findAll({ type: 'Button' })).every(a => a[1] === 'ffff6666-x')).toBe(true)
+  await ui.unmount()
+})
+
+test('a Terminal window gets no Stop button, a note in its place; project grouping keeps the selection', async ($, on) => {
+  world(on, { agents: FLEET14 })
+  await $.session.start(START)
+  const ui = await $.ui.mount(paneAt(82))
+  await ui.press({ key: 'row-cccc3333-x' }) // Jen request, interactive
+  expect(actions(await ui.findAll({ type: 'Button' })).map(a => a[0])).toEqual(['open', 'msg', 'hand', 'ren'])
+  expect(await ui.find({ type: 'Text', text: 'close its window to stop' })).toBeDefined()
+  await ui.press({ key: 'group' })
+  expect(await ui.find({ key: 'group' })).toMatchObject({ props: { label: 'Group: project' } })
+  expect(actions(await ui.findAll({ type: 'Button' })).every(a => a[1] === 'cccc3333-x')).toBe(true)
+  await ui.unmount()
 })
 
 test('helpers: launch output, marker, slugs, the shell pattern, worktree problems', () => {
