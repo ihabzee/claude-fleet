@@ -217,10 +217,13 @@ export const resultLabel = (r: Pick<PaneRow, 'needsReason'>): string => (r.needs
  * terminal switches to the session, and then left arrow and Esc come back to the brain. The longest wording that fits
  * wins; the shell command is added when it fits too. A window can't be attached.
  */
-export function openHint(r: Pick<PaneRow, 'kind' | 'shortId' | 'needsReason'>, room: number): string {
+export function openHint(r: Pick<PaneRow, 'kind' | 'shortId' | 'needsReason' | 'isStopped'>, room: number): string {
   if (r.kind === 'interactive') return clip('A Terminal window: switch to it to answer.', room)
-  const wordings =
-    r.needsReason === 'finished'
+  const wordings = r.isStopped
+    ? r.needsReason === 'finished'
+      ? ['Stopped: Read resumes it here and marks it seen; \u2190 then Esc comes back', 'Stopped: Read resumes it and marks it seen', 'Stopped: Read resumes it']
+      : ['Stopped: Open resumes it here; \u2190 then Esc comes back', 'Stopped: Open resumes it here', 'Stopped: Open resumes it']
+    : r.needsReason === 'finished'
       ? ['Read: this terminal switches to it and marks it seen; \u2190 then Esc comes back here',
           'Read: opens it here, marks it seen; \u2190 then Esc returns',
           'Read: opens it here and marks it seen']

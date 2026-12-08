@@ -113,6 +113,15 @@ export PLAYWRIGHT=~/.npm/_npx/<hash>/node_modules/playwright     # any playwrigh
   that session's id, name and messaging socket.
 - The rig session is interactive and real (it shows in `claude agents`). Stop it when done.
 
+### Run, 2026-12-08: stopped
+
+`make-fleet.mjs` now gives live background sessions a `pid` and `status` (as `agents --json --all` does) and adds an
+idled-out "Cloud Armor prod preview" (neither). Before (main): it showed idle. After: stopped, in the digest and the
+pane, with "Stopped: Open resumes it here". A real `test-stop1`, stopped with `claude stop`, added with
+`add-real.mjs` (which now reads `--all`): Read resumed it, and coming back marked it seen. The shim serves a fixed
+snapshot, so after a resume its record in `out/agents.json` has to be refreshed from the real list. test-stop1 was
+stopped and removed.
+
 ### Run, 2026-12-08: read
 
 A real throwaway session (`test-read1`, Haiku, a made-up report) put into the fake fleet as a Review item with

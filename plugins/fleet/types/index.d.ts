@@ -69,6 +69,8 @@ export type PaneRow = {
   group: string
   /** The card's latest state (or topic), whole: what the bar shows for the selected row. Privacy-checked on the card. */
   result: string
+  /** Its process is gone (stopped, or idled out): Open or Read resumes it. */
+  isStopped: boolean
 }
 
 declare module 'claude-code' {

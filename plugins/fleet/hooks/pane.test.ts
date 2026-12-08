@@ -37,7 +37,7 @@ import {
 
 const row = (id: string, group = 'Idle', kind: PaneRow['kind'] = 'background'): PaneRow => ({
   sessionId: id, shortId: id.slice(0, 8), name: `session ${id}`, kind, folder: 'redcap', branch: null,
-  status: 'idle', line: 'redcap', needsReason: null, group, result: '',
+  status: 'idle', line: 'redcap', needsReason: null, group, result: '', isStopped: false,
 })
 
 test('the bar keeps every line inside the pane, Stop apart, at every width, with or without Read', () => {
@@ -160,7 +160,7 @@ test('a finished row has Read in place of Open (never both); the hints say what 
   expect([READ.label, DISMISS.label]).toEqual(['Read', 'Dismiss'])
   expect(REVIEW_HINT).toBe('done: Read to open the result')
   expect([resultLabel({ needsReason: 'finished' }), resultLabel({ needsReason: null })]).toEqual(['Result', 'Latest'])
-  const bg = { kind: 'background' as const, shortId: '1ab7a221', needsReason: null }
+  const bg = { kind: 'background' as const, shortId: '1ab7a221', needsReason: null, isStopped: false }
   expect(openHint(bg, 104)).toBe('Open: this terminal switches to it; ← then Esc comes back here · or: claude attach 1ab7a221')
   expect(openHint(bg, 70)).toBe('Open: this terminal switches to it; ← then Esc comes back here')
   expect(openHint(bg, 50)).toBe('Open: switches this terminal to it')
@@ -170,7 +170,7 @@ test('a finished row has Read in place of Open (never both); the hints say what 
   expect(openHint(done, 76)).toBe('Read: opens it here, marks it seen; ← then Esc returns')
   expect(openHint(done, 52)).toBe('Read: opens it here and marks it seen') // a narrow dock: a whole sentence
   expect(openHint(done, 30).length).toBeLessThanOrEqual(30)
-  expect(openHint({ kind: 'interactive', shortId: 'x', needsReason: null }, 104)).toBe('A Terminal window: switch to it to answer.')
+  expect(openHint({ kind: 'interactive', shortId: 'x', needsReason: null, isStopped: false }, 104)).toBe('A Terminal window: switch to it to answer.')
 })
 
 test("a can't-open toast fits the 34 x 3 box whole, with the command intact on one line", () => {
@@ -187,4 +187,15 @@ test("a can't-open toast fits the 34 x 3 box whole, with the command intact on o
   expect(reachToast({ kind: 'copied', shortId: '1ab7a221', stays: true })).toBe(
     "Couldn't open it here. It stays in Review. Copied, paste in a shell: claude\u00a0attach\u00a01ab7a221",
   )
+})
+
+test('a stopped session says Open (or Read) resumes it, at every width', () => {
+  const stopped = { kind: 'background' as const, shortId: 'ee211aa1', needsReason: null, isStopped: true }
+  expect(openHint(stopped, 104)).toBe('Stopped: Open resumes it here; \u2190 then Esc comes back \u00b7 or: claude attach ee211aa1')
+  expect(openHint(stopped, 56)).toBe('Stopped: Open resumes it here; \u2190 then Esc comes back')
+  expect(openHint(stopped, 40)).toBe('Stopped: Open resumes it here')
+  const review = { ...stopped, needsReason: 'finished' as const }
+  expect(openHint(review, 76)).toBe('Stopped: Read resumes it here and marks it seen; \u2190 then Esc comes back')
+  expect(openHint(review, 50)).toBe('Stopped: Read resumes it and marks it seen')
+  for (const w of [22, 30, 50, 80, 120]) expect(openHint(review, w).length).toBeLessThanOrEqual(w)
 })

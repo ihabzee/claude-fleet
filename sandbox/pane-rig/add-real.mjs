@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 
 const RIG = dirname(fileURLToPath(import.meta.url))
 const id = readFileSync(join(RIG, 'out/attach-ok'), 'utf8').trim()
-const all = JSON.parse(execFileSync(`${process.env.HOME}/.local/bin/claude`, ['agents', '--json'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString())
+const all = JSON.parse(execFileSync(`${process.env.HOME}/.local/bin/claude`, ['agents', '--json', '--all'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString())
 const agent = all.find(a => a.id === id || a.sessionId?.startsWith(id))
 if (!agent || !/^test-/.test(agent.name)) throw new Error(`no test-* session ${id}`)
 

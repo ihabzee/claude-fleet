@@ -28,6 +28,8 @@ const FLEET = [
   ['redcap-deploy-gcp-8e', 'php/redcap-deploy-gcp', 'background', 'idle', null],
   ['Helm chart bump', 'php/redcap-helm', 'background', 'idle', ['idle', null, undefined, 0, 'chart-4.1', 'Chart 4.1 ready, waiting for the window']],
   ['Old export cleanup', 'scratch/exports', 'interactive', 'idle', ['idle', null, undefined, 0, null, 'Deleted 14 stale export folders']],
+  // Idled out (state "done", no pid, no status, as agents --all shows it); its card still says idle.
+  ['Cloud Armor prod preview', 'php/redcap-deploy-gcp', 'background', 'done', ['idle', null, undefined, 0, 'main', 'Preview policy staged on prod; waiting for the go-ahead'], 'gone'],
 ]
 
 // SCENARIO=review: what the person saw on 2026-12-08: two finished sessions with long results, the rest idle.
@@ -43,13 +45,16 @@ if (process.env.SCENARIO === 'review') {
 const hex = i => (0x1ab7a221 + i * 0x01f3c5d7).toString(16).slice(-8)
 const agents = []
 const cards = {}
-FLEET.forEach(([name, folder, kind, state, c], i) => {
+FLEET.forEach(([name, folder, kind, state, c, gone], i) => {
   const shortId = hex(i)
   const sessionId = `${shortId}-0000-4000-8000-00000000000${i % 10}`
   const cwd = `${HOME}/${folder}`
   const startedAt = now - (i + 1) * 47 * min
+  // A live background session has its process: pid and status. One that idled out has neither.
   agents.push(kind === 'background'
-    ? { id: shortId, sessionId, name, kind, state, cwd, startedAt }
+    ? gone === 'gone'
+      ? { id: shortId, sessionId, name, kind, state, cwd, startedAt }
+      : { id: shortId, sessionId, name, kind, state, status: state === 'working' ? 'busy' : 'idle', pid: 5000 + i, cwd, startedAt }
     : { sessionId, name, kind, status: state, pid: 4000 + i, cwd, startedAt })
   if (c === null) return
   const [activity, reason, tool, waited, branch, line] = c

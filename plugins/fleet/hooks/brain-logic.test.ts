@@ -70,10 +70,10 @@ test('payload hash is stable, hex, and differs by text', () => {
 
 const NOW = Date.parse('2026-12-07T22:00:00Z')
 const AGENTS_JSON = JSON.stringify([
-  { id: 'aaaa1111', sessionId: 'aaaa1111-x', name: 'test-a', kind: 'background', state: 'blocked', cwd: '/s/plain', startedAt: NOW - 60_000 },
+  { id: 'aaaa1111', sessionId: 'aaaa1111-x', name: 'test-a', kind: 'background', state: 'blocked', status: 'idle', pid: 1, cwd: '/s/plain', startedAt: NOW - 60_000 },
   { sessionId: 'bbbb2222-x', name: 'Jen request', kind: 'interactive', status: 'idle', pid: 5, cwd: '/s/redcap', startedAt: NOW - 9 * 86_400_000 },
-  { id: 'cccc3333', sessionId: 'cccc3333-x', name: 'test-c', kind: 'background', state: 'working', cwd: '/s/plain', startedAt: NOW },
-  { id: 'brai0000', sessionId: 'brain-x', name: 'brain', kind: 'background', state: 'working', cwd: '/brain', startedAt: NOW },
+  { id: 'cccc3333', sessionId: 'cccc3333-x', name: 'test-c', kind: 'background', state: 'working', status: 'busy', pid: 3, cwd: '/s/plain', startedAt: NOW },
+  { id: 'brai0000', sessionId: 'brain-x', name: 'brain', kind: 'background', state: 'working', status: 'busy', pid: 9, cwd: '/brain', startedAt: NOW },
   { name: 'no id' },
 ])
 const agents: Agent[] = parseAgents(AGENTS_JSON)
@@ -105,7 +105,7 @@ test("an auto name (folder + 2 hex) gives way to the session's own card title; a
   expect(isAutoName('redca-7d', '/u/DataGripProjects/REDCa')).toBe(true)
   expect(isAutoName('Jen request', '/u/php/redcap')).toBe(false)
   expect(isAutoName('fix-oom-2a', '/u/php/redcap-deploy-gcp')).toBe(false)
-  const auto: Agent = { sessionId: 's1', shortId: 's1', name: 'redcap-deploy-gcp-8e', kind: 'interactive', state: 'idle', cwd: '/u/php/redcap-deploy-gcp', startedAt: NOW }
+  const auto: Agent = { sessionId: 's1', shortId: 's1', name: 'redcap-deploy-gcp-8e', kind: 'interactive', state: 'idle', isLive: true, cwd: '/u/php/redcap-deploy-gcp', startedAt: NOW }
   const titled = cardFor('s1', { title: 'OOM restarts', source: 'self' })
   expect(joinFleet([titled], [auto], {}, 'brain-x')[0]?.name).toBe('OOM restarts')
   expect(joinFleet([{ ...titled, source: 'fallback' }], [auto], {}, 'brain-x')[0]?.name).toBe('redcap-deploy-gcp-8e')
@@ -230,4 +230,31 @@ test("the brain's own line shows a question, permission or error, never a finish
   expect(at({ reason: 'finished', since: '2026-12-07T21:58:00Z' })).toBe('')
   expect(at(null)).toBe('')
   expect(selfLine(null, NOW)).toBe('')
+})
+
+test('a background session is live only while its process runs: no pid and no status means stopped', () => {
+  const parsed = parseAgents(
+    JSON.stringify([
+      { id: 'a', sessionId: 'a-x', name: 'a', cwd: '/s/plain', kind: 'background', state: 'working', status: 'busy', pid: 7 }, // live
+      { id: 'b', sessionId: 'b-x', name: 'b', cwd: '/s/plain', kind: 'background', state: 'blocked', status: 'idle', pid: 8 }, // live, idle
+      { id: 'c', sessionId: 'c-x', name: 'c', cwd: '/s/plain', kind: 'background', state: 'done' }, // idled out (seen: ee211aa1)
+      { id: 'd', sessionId: 'd-x', name: 'd', cwd: '/s/plain', kind: 'background', state: 'blocked' }, // idled out while blocked
+      { id: 'e', sessionId: 'e-x', name: 'e', cwd: '/s/plain', kind: 'background', state: 'stopped' }, // claude stop
+      { sessionId: 'f-x', name: 'f', cwd: '/s/plain', kind: 'interactive', status: 'idle', pid: 4 }, // a window
+    ]),
+  )
+  expect(parsed.map(a => [a.shortId, a.isLive])).toEqual([['a', true], ['b', true], ['c', false], ['d', false], ['e', false], ['f-x', true]])
+  // Whatever its card says, a stopped one is stopped; a cardless blocked one is no permission wait once its process is gone.
+  const rows = joinFleet([cardFor('c-x', { activity: 'idle' })], parsed, {}, 'brain-x')
+  const by = (id: string) => rows.find(r => r.sessionId === id)!
+  expect(by('c-x').activity).toBe('ended')
+  expect(by('d-x').needsMe).toBe(null)
+  expect(by('b-x').needsMe?.reason).toBe('permission')
+  expect(digest(rows, NOW)).toContain('c (stopped)')
+  expect(paneRows(rows, 'status', NOW).find(r => r.sessionId === 'c-x')).toMatchObject({ status: 'stopped', isStopped: true })
+  // A finished one that then idled out stays to review, and says it is stopped.
+  const done = joinFleet([cardFor('c-x', { needsMe: { reason: 'finished', since: '2026-12-07T21:30:00Z' } })], parsed, {}, 'brain-x')
+  const row = done.find(r => r.sessionId === 'c-x')!
+  expect(needsLine(row, NOW)).toBe('c (stopped) (finished, 30m) · plain')
+  expect(paneRows(done, 'status', NOW).find(r => r.sessionId === 'c-x')?.line).toContain('stopped')
 })
