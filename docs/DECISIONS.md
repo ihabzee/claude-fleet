@@ -524,3 +524,35 @@ them through the brain first, and they approved it as written.
   docked pane.
   After the review fixes: a long list in a 30-row window, wheel-scrolled and a row picked, with the preview still in
   place ([shot](pane/focus-scrolled.png)); the stacked view keeps the pick in view after a resize.
+
+## Focus from a docked click (2026-12-08)
+
+The person, after #6: "Nothing changed on the left pane. What I asked for is: when I click a session in the right
+pane, display it on the left." They hadn't found `[ Focus ]`. Told the host limit (no live view of another session),
+they chose this behaviour, relayed by the brain.
+
+**Reproduced** (main 5edfa40, rig, a real click): clicking SSO renewal in the docked pane only selected it, and the
+left stayed the brain's chat ([before](pane/click-before.png)).
+
+**Decision.**
+- **A row's press in the docked pane selects it and opens the focus view**, with its card-only preview on the
+  left and the list on the right. A row's press is a click on it, or Enter while it holds the focus ring; the arrows
+  and Tab only move the ring, so moving through the list doesn't jump to the full window. In the focus view a press
+  only changes the preview, as before. Esc returns.
+- **The bar's buttons are separate Buttons**: Open/Read, Message, Hand off, Rename, Stop and Dismiss act as before
+  and never open the focus view.
+- **Discoverable:** under the docked header, `Click a session (or Enter on it) to preview it on the left · Esc
+  returns`, shorter when narrow (`dockHint`). `[ Focus ]` and `/fleet focus` stay.
+- **This changes "rows only select"** ("Pane rows"): a misclick on a row now opens the preview. That is harmless (a
+  preview acts on nothing, and Esc goes back), and the bar keeps every action one deliberate click away.
+- Card only, as in "Focus".
+
+**Verified.** Mounted test:
+- a bar button (Message) fills the prompt and opens nothing;
+- a row press opens `placement: "full"`, focused, with that row selected;
+- the focus view previews it, and another pick there opens nothing new;
+- the docked hint shows in the dock only.
+
+Rig, with real clicks: at 200 and 110 columns, a docked row click opened the focus view with that session
+([wide](pane/click-focus-wide.png), [narrow](pane/click-focus-narrow.png)). A click on `[ Message ]` only filled the
+prompt. The docked hint: [wide](pane/click-dock-wide.png), [narrow](pane/click-dock-narrow.png).
