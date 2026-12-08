@@ -194,8 +194,17 @@ const PERMISSION_WAITS = new Set(['permission prompt', 'sandbox request', 'worke
 
 export type StateEvent = { status: 'busy' | 'waiting' | 'idle'; waitingFor?: string }
 
-/** `session.state` → activity and needs-me. `tool` is the main loop's call in flight, if any. */
-export function applyState(card: Card, e: StateEvent, tool: string | undefined, now: string): Card {
+/**
+ * A question the session's last reply asked the person (not a dialog: that one is a live wait). A peer's message
+ * doesn't answer it, so a turn a peer starts keeps it (applyPrompt, applyState busy, applyTurnComplete).
+ */
+const isAskedQuestion = (card: Card): boolean => card.needsMe?.reason === 'question' && card.activity !== 'waiting'
+
+/**
+ * `session.state` → activity and needs-me. `tool` is the main loop's call in flight, if any; `isPeerTurn`, that a
+ * peer's message started the turn.
+ */
+export function applyState(card: Card, e: StateEvent, tool: string | undefined, now: string, isPeerTurn = false): Card {
   let needsMe: NeedsMe | null = card.needsMe
   let activity: Activity = e.status
   if (e.status === 'waiting') {
@@ -205,7 +214,7 @@ export function applyState(card: Card, e: StateEvent, tool: string | undefined, 
         ? card.needsMe
         : { reason, since: now, ...(tool === undefined ? {} : { tool }) }
   } else if (e.status === 'busy') {
-    needsMe = null
+    needsMe = isPeerTurn && isAskedQuestion(card) ? card.needsMe : null
   } else if (card.activity === 'waiting' && (needsMe?.reason === 'permission' || needsMe?.reason === 'question')) {
     // Back to idle from a wait: the prompt was answered or dismissed. Only from a wait: a question the turn's
     // last words asked is set at turn.complete, which comes just before this idle, and must survive it.
@@ -234,6 +243,8 @@ export function applyTurnComplete(
     const needsMe = card.needsMe?.reason === 'question' ? card.needsMe : { reason: 'question' as const, since: now }
     return { ...card, needsMe, updatedAt: now }
   }
+  // A peer's turn ending plainly leaves the person's question waiting, not "finished".
+  if (reason === 'answer' && isFromPeer && isAskedQuestion(card)) return { ...card, updatedAt: now }
   if (reason === 'answer' && card.kind !== 'background' && !isFromPeer) return { ...card, needsMe: null, updatedAt: now }
   const needs: NeedsReason = reason === 'answer' ? 'finished' : 'error'
   return { ...card, needsMe: { reason: needs, since: now }, updatedAt: now }
@@ -242,8 +253,15 @@ export function applyTurnComplete(
 /** Whether a prompt came from another session (the SendMessage envelope), not the person. */
 export const isPeerPrompt = (prompt: string): boolean => /^\s*<cross-session-message\b/.test(prompt)
 
-/** A prompt arrived (the person, or a peer): whatever the session waited for is being handled. */
-export const applyPrompt = (card: Card, now: string): Card => ({ ...card, needsMe: null, updatedAt: now })
+/**
+ * A prompt arrived: whatever the session waited for is being handled. Except that a peer's message doesn't answer a
+ * question the session asked the person (`isFromPeer`): that one stays until the person writes.
+ */
+export const applyPrompt = (card: Card, now: string, isFromPeer = false): Card => ({
+  ...card,
+  needsMe: isFromPeer && isAskedQuestion(card) ? card.needsMe : null,
+  updatedAt: now,
+})
 
 export const endCard = (card: Card, now: string, reason: string): Card => ({
   ...card,

@@ -228,6 +228,19 @@ test('a turn that ends asking the person is a question, in any session, and surv
   expect(again.needsMe?.since).toBe(T0)
 })
 
+test("a peer's turn keeps an asked question; a dialog answered in a peer's turn still clears", () => {
+  const asked = applyTurnComplete(applyState(fresh(), { status: 'busy' }, undefined, T0), 'answer', T0, false, true)
+  expect(applyPrompt(asked, T1, true).needsMe?.reason).toBe('question') // a peer wrote
+  expect(applyPrompt(asked, T1).needsMe).toBe(null) // the person wrote
+  const busy = applyState(asked, { status: 'busy' }, undefined, T1, true)
+  expect(busy.needsMe?.reason).toBe('question')
+  expect(applyTurnComplete(busy, 'answer', T1, true).needsMe?.reason).toBe('question') // not "finished"
+  expect(applyTurnComplete(busy, 'error', T1, true).needsMe?.reason).toBe('error')
+  // A dialog is a live wait: when it ends in busy, it was answered, peer turn or not.
+  const dialog = applyState(fresh(), { status: 'waiting', waitingFor: 'dialog open' }, undefined, T0, true)
+  expect(applyState(dialog, { status: 'busy' }, undefined, T1, true).needsMe).toBe(null)
+})
+
 test('banner text names the session and reason, folder when untitled', () => {
   expect(notification(fresh(), { reason: 'permission', since: T0, tool: 'Bash' })).toEqual({
     title: 'redcap-deploy-gcp',

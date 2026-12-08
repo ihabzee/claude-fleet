@@ -282,6 +282,14 @@ it. The brain never lists itself (`joinFleet` drops `selfId`), so its own questi
 - **It outlasts the idle that follows.** The probe logs (`sandbox/out/*.jsonl`) show `turn.complete` and then
   `session.state idle`. The idle branch used to clear any question, so it would have wiped this one at once. It now
   clears a permission or question only when the card was `waiting`, meaning a dialog's wait has ended.
+- **A peer's message doesn't answer it.** Sessions message the brain all the time. A prompt, `busy` and a plain
+  `turn.complete` used to clear the question, so one ping from another session hid it while it was still unanswered.
+  Now a question asked in a reply (not a live dialog) stays through a turn a peer started, and only a prompt from the
+  person clears it. A dialog that ends in `busy` was answered, so it still clears, peer turn or not.
+- **Privacy.** Only the yes/no from `endsWithQuestion` is new on the card. The "what it said" shown for needs-you
+  rows and digest lines is the card's existing `state`: the session's own `card` report (refused if it holds PHI or
+  a secret), or the fallback's first prose line of the reply, replaced by `(hidden…)` when it looks sensitive. Both
+  are clipped to 160 characters. No other reply text reaches the card.
 - **Banner: yes, interactive too** (the person's call). It goes through the same `shouldNotify`, so the same reason
   doesn't ping twice in a row, and it is debounced 30 s. The trade-off: a reply ending "Want me to…?" now raises a
   banner in an interactive window, which it didn't before.

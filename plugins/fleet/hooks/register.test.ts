@@ -117,6 +117,28 @@ test('an answer ending in a question is needs-me question with one banner, inter
   expect(stored(w).needsMe).toBe(null)
 })
 
+test("a peer's message doesn't wipe a question still waiting on the person; the person's answer does", async ($, on) => {
+  const w = world(on, { kind: 'bg' })
+  await $.session.start(START)
+  await $.prompt.submit({ text: 'Check the alerts cron', wait: false, origin: { kind: 'composer' } } as never)
+  await $.session.state({ status: 'busy' } as never)
+  await $.turn.complete(turnDone('answer', 'Found it.\n\nShould I deploy the fix?'))
+  await $.session.state({ status: 'idle' } as never)
+  const since = stored(w).needsMe?.since
+  expect(stored(w).needsMe?.reason).toBe('question')
+  // Another session messages this one before the person answers: a turn the peer started, ending plainly.
+  await $.prompt.submit({ text: '<cross-session-message from="uds:x" from-name="test-b">\nstatus?', wait: false, origin: { kind: 'composer' } } as never)
+  await $.session.state({ status: 'busy' } as never)
+  expect(stored(w).needsMe?.reason).toBe('question')
+  await $.turn.complete(turnDone('answer', 'Replied to test-b.'))
+  await $.session.state({ status: 'idle' } as never)
+  expect(stored(w).needsMe).toEqual({ reason: 'question', since })
+  expect(w.banners.length).toBe(1) // still the one question
+  // The person answers: cleared.
+  await $.prompt.submit({ text: 'yes, deploy it', wait: false, origin: { kind: 'composer' } } as never)
+  expect(stored(w).needsMe).toBe(null)
+})
+
 test('a subagent finishing does not touch the card', async ($, on) => {
   const w = world(on, { kind: 'bg' })
   await $.session.start(START)
