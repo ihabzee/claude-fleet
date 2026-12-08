@@ -36,15 +36,17 @@ Each step is skipped when it's already done.
 | --- | --- |
 | See who needs you | `brain` (attaches the brain), or ask it "what needs me?" |
 | The pane | `/fleet` in the brain (opens at any width). `/fleet digest` prints the digest; `/fleet gc` drops stale cards |
-| Switch to a session | Pane **Open** (attaches it, or copies `claude attach <id>`), or ← in agent view |
+| Switch to a session | Pane **Open** (attaches it, or copies `claude attach <id>`; ⏳ unverified), or ← in agent view |
 | Start one | "start a session in ~/php/redcap-deploy-gcp about the OOM restarts", or pane **New** |
 | Message one | "tell OOM restarts to rerun the tests", or pane **Message** |
 | Hand off | "hand off OOM restarts to a new session": the brain asks it for a brief, you review it, it's delivered |
-| Stop one | "stop test-a", or pane **Stop**. Always confirmed; refused if its worktree has unsaved work |
-| Move your Terminal windows to the background | "migrate my sessions": one at a time, you close each window when asked |
+| Stop one | "stop test-a", or pane **Stop**. Always confirmed; refused if its worktree has unsaved work (worktrees: ⏳ S8) |
+| Move your Terminal windows to the background | "migrate my sessions": one at a time, you close each window when asked (⏳ rehearsal pending) |
 
 Pane buttons fill the brain's prompt (e.g. `Stop "test-a"`) so that every action takes the same confirmed path.
 **Rename** changes the name the fleet shows; the session's own name changes only if you `/rename` in it.
+
+⏳ marks behaviour not yet verified end to end; see [docs/TESTING.md](docs/TESTING.md).
 
 ## Policy
 
@@ -54,8 +56,10 @@ Pane buttons fill the brain's prompt (e.g. `Stop "test-a"`) so that every action
 - `alwaysConfirm`: `stop` and anything matching `prodPatterns` are confirmed in any mode.
 - `targetPattern`: optional; limits which session names the brain may act on.
 
-A missing or broken policy confirms everything. The confirmation dialog lists **Cancel** first, so a dialog that
-resolves while you are away does nothing.
+A missing or broken policy confirms everything. The confirmation dialog lists **Cancel** first and only the exact
+**Do it** counts as yes. AskUserQuestion can resolve by itself when you are away (`afkTimeoutMs`); which option it
+then picks is unverified, so Cancel is first to be safe. An unattended background dialog was seen waiting 2 h
+without resolving.
 
 ## Develop
 

@@ -181,6 +181,7 @@ export const register: Register = on => {
       ledgerOpen: open,
       activity: card.activity === 'ended' ? 'idle' : card.activity,
       endedAt: null,
+      endReason: undefined,
       updatedAt: now,
     }))
     await brainStart($).catch(err => $.ui.log(`fleet: brain mode failed to start: ${String(err)}`))
@@ -250,7 +251,7 @@ export const register: Register = on => {
     const run = queue.then(async () => {
       const stored = (await $.store.get(cardKey(e.sessionId))) as Card | undefined
       if (stored?.v !== 1) return
-      const ended = endCard(stored, await iso($))
+      const ended = endCard(stored, await iso($), e.reason)
       await $.store.set(cardKey(e.sessionId), ended)
       lastCard = ended
     })

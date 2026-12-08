@@ -44,6 +44,13 @@ function world(on: On, opts: { answer?: string; policy?: unknown } = {}): World 
   on('session.cwd', () => ({ value: HOME }))
   on('env.get', () => ({ value: 'bg' }))
   on('fs.exists', ($, e) => ({ value: files.has(e.path as string) }) as never)
+  on('fs.stat', ($, e) => ({ value: { kind: 'file', size: (files.get(e.path as string) ?? '').length, mtimeMs: 0, isLink: false } }) as never)
+  on('fs.rename', ($, e) => {
+    const from = (e as { from: string }).from
+    files.set((e as { to: string }).to, files.get(from) ?? '')
+    files.delete(from)
+    return { value: undefined } as never
+  })
   on('fs.read', ($, e) => {
     const text = files.get(e.path as string)
     if (text === undefined) throw new Error('ENOENT')
@@ -107,7 +114,7 @@ test('a confirmed send asks the exact question, delivers, and logs a hash, not t
   const w = world(on, { answer: 'Do it' })
   await $.session.start(START)
   const r = await $.tool.call(fleetTool('fleet_send', { target: 'test-a', text: 'run the unit tests' }))
-  expect(String(r.result)).toContain('Sent to "test-a"')
+  expect(String(r.result)).toContain('Queued for "test-a"')
   expect(w.asked).toEqual(['Send this to "test-a" (aaaa1111, plain, background): "run the unit tests"?'])
   expect(w.options).toEqual([['Cancel', 'Do it']])
   expect(w.sent.length).toBe(1)
@@ -182,6 +189,26 @@ test('a hand-off brief with PHI is refused; a clean one is sent and saved', asyn
   const ok = await $.tool.call(fleetTool('fleet_handoff', { action: 'deliver', brief: 'Goal: finish OOM fix\nNext step: roll out', target: 'test-a' }))
   expect(String(ok.result)).toContain('Brief sent to "test-a" and saved to')
   expect([...w.files.keys()].some(k => k.startsWith(`${HOME}/handoffs/`) && k.endsWith('-test-a.md'))).toBe(true)
+})
+
+test('a hand-off into a new folder is decided and logged as handoff, not start', async ($, on) => {
+  const w = world(on, { answer: 'Do it', policy: { ...POLICY, mode: 'orchestrator', actions: { start: 'auto', handoff: 'deny' } } })
+  w.files.set('/Users/me/sandbox/new', '') // the folder exists
+  await $.session.start(START)
+  const r = await $.tool.call(fleetTool('fleet_handoff', { action: 'deliver', brief: 'Goal: x', folder: '/Users/me/sandbox/new', title: 'test-new' }))
+  expect(String(r.result)).toContain('Refused by policy: policy denies handoff')
+  expect(auditLines(w)[0]).toMatchObject({ action: 'handoff', outcome: 'denied' })
+})
+
+test('the audit log moves a large file aside instead of losing it', async ($, on) => {
+  const w = world(on, { answer: 'Do it' })
+  w.files.set(`${HOME}/log/actions.jsonl`, 'x'.repeat(1024 * 1024 + 1))
+  await $.session.start(START)
+  await $.tool.call(fleetTool('fleet_send', { target: 'test-a', text: 'hi' }))
+  const aside = [...w.files.keys()].filter(k => /\/log\/actions-.+\.jsonl$/.test(k))
+  expect(aside.length).toBe(1)
+  expect(w.files.get(aside[0]!)?.length).toBe(1024 * 1024 + 1)
+  expect(auditLines(w).length).toBe(1)
 })
 
 test('migrate run refuses while the window is still open', async ($, on) => {

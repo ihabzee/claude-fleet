@@ -48,6 +48,11 @@ export type Card = {
   updatedAt: string
   selfReportedAt: string | null
   endedAt: string | null
+  /**
+   * Why it ended: `clear` (that id never comes back) or the session end's reason (`exit`, `other`, …: a closed
+   * window or a stop, which resume under the same id). Absent while live and on cards written before it existed.
+   */
+  endReason?: string
 }
 
 /** One pane row as the brain draws it: a live session joined with its card. */

@@ -128,12 +128,14 @@ test('pane groups by status or by project folder', () => {
   expect(groupRows(rows, 'project').map(g => g.label)).toEqual(['plain', 'redcap'])
 })
 
-test('GC drops cards of unknown sessions once ended or a week quiet, never a known session', () => {
+test('GC: a /clear card goes at once, a closed window stays a week, a known session always stays', () => {
   const cards = [
-    cardFor('aaaa1111-x', { activity: 'ended', endedAt: '2026-11-01T00:00:00Z' }), // known: stays
-    cardFor('gone-1', { activity: 'ended', endedAt: '2026-12-07T21:00:00Z' }), // unknown + ended: goes
-    cardFor('gone-2', { updatedAt: '2026-11-20T00:00:00Z' }), // unknown + quiet 17d: goes
-    cardFor('gone-3', { updatedAt: '2026-12-07T21:00:00Z' }), // unknown but fresh: stays (e.g. not yet listed)
+    cardFor('aaaa1111-x', { activity: 'ended', endedAt: '2026-11-01T00:00:00Z', endReason: 'other' }), // known: stays
+    cardFor('cleared', { activity: 'ended', endedAt: '2026-12-07T21:59:00Z', endReason: 'clear' }), // goes now
+    cardFor('closed-window', { activity: 'ended', endedAt: '2026-12-07T21:00:00Z', endReason: 'exit' }), // stays: migration
+    cardFor('closed-long-ago', { activity: 'ended', endedAt: '2026-11-20T00:00:00Z', endReason: 'exit' }), // 17d: goes
+    cardFor('quiet', { updatedAt: '2026-11-20T00:00:00Z' }), // unknown + quiet 17d: goes
+    cardFor('fresh', { updatedAt: '2026-12-07T21:00:00Z' }), // unknown but fresh: stays
   ]
-  expect(gcKeys(cards, agents, NOW)).toEqual(['card:gone-1', 'card:gone-2'])
+  expect(gcKeys(cards, agents, NOW)).toEqual(['card:cleared', 'card:closed-long-ago', 'card:quiet'])
 })

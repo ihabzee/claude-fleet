@@ -188,10 +188,13 @@ edits `~/.claude.json` itself. The install script trusts `~/claude-brain` and `s
 
 | Finding | Consequence |
 | --- | --- |
-| AskUserQuestion can **resolve by itself** when the person is away (`afkTimeoutMs` in its result) | Fleet confirmations list **Cancel first** and accept only the exact "Do it" label |
+| AskUserQuestion can **resolve by itself** when the person is away (`afkTimeoutMs` in its result). Which option it picks is unknown; test-d's unattended background ask was still waiting after 2 h | Fleet confirmations list **Cancel first** and accept only the exact "Do it" label |
 | `claude logs/attach <name>` also match **task text**: `claude logs test-s3` was ambiguous because another session's prompt mentioned test-s3 | The brain calls the CLI with **short ids** only. The `brain` shell command looks up the exact name `brain` with `jq`, not `claude attach brain` |
 | Claude in the brain **refuses approval relayed by a peer** ("approved by me" in a SendMessage) | Good: confirmations come from the person, through the tool's own dialog or a typed prompt |
 | A mod may hook each event **once without a matcher**; `$` is followed across files only into function declarations | `register.ts` owns each event and calls into `brain-hooks.tsx`. Helpers taking `$` are `function` declarations |
 | `claude plugin validate` type-checks without `allowImportingTsExtensions` | Imports between the mod's files are extensionless |
 | `$.process.run` has `terminal: true` (hands the terminal to the child, as an editor gets it) | Pane **Open** tries `claude attach <id>` that way, and copies the command when it can't. ⏳ Your check |
+| `agents --json --all` lists live sessions and stopped background ones, **never a closed window** | GC keeps an `exit`/`other`-ended card 7 days (migration resumes it under the same id) and drops a `/clear`-ended one at once (`Card.endReason`) |
+| The audit log has no append call: it is read and rewritten | A file over 1 MiB, or one that can't be read, is moved to `actions-<time>.jsonl` first. No line is lost |
+| The pane refresh runs `claude agents --json` | Every 5 s **only while the pane is open** (stated default); `/fleet`, `fleet_list` and the digest read fresh |
 | A brain-launched session loads only what is installed | `.fleet-brain` (JSON) can name `pluginDirs` for children. Empty for an installed fleet; the sandbox brain names `plugins/fleet` |

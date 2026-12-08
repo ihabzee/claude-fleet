@@ -101,11 +101,26 @@ async function readPolicy($: EngineInterface, brain: Brain): Promise<Policy | st
 
 let auditQueue: Promise<unknown> = Promise.resolve()
 
+export const AUDIT_ROTATE_BYTES = 1024 * 1024
+
+/**
+ * Appends one line. There is no append call, so the file is read and rewritten; when it is large, or exists but
+ * can't be read, it is first moved aside to actions-<time>.jsonl so that no earlier line is ever lost.
+ */
 export function audit($: EngineInterface, brain: Brain, entry: AuditEntry): Promise<void> {
   const file = `${brain.home}/log/actions.jsonl`
   const run = auditQueue.then(async () => {
-    const before: unknown = await $.fs.read(file).catch(() => '')
-    await $.fs.write(file, `${typeof before === 'string' ? before : ''}${JSON.stringify(entry)}\n`)
+    let before = ''
+    if (await $.fs.exists(file)) {
+      const size = (await $.fs.stat(file).catch(() => null))?.size ?? Infinity
+      const read: unknown = size < AUDIT_ROTATE_BYTES ? await $.fs.read(file).catch(() => null) : null
+      if (typeof read === 'string') {
+        before = read
+      } else {
+        await $.fs.rename(file, `${brain.home}/log/actions-${entry.t.replace(/[:.]/g, '-')}.jsonl`)
+      }
+    }
+    await $.fs.write(file, `${before}${JSON.stringify(entry)}\n`)
   })
   auditQueue = run.catch(() => undefined)
   return run
@@ -189,7 +204,7 @@ export async function send($: EngineInterface, brain: Brain, target: string, tex
     run: async () => {
       const r = await $.session.send({ to: { sessionId: row.sessionId }, text })
       if (!r.isDelivered) throw new Error(r.reason)
-      return `Sent to "${row.name}". It runs at that session's next step; its card shows the result.`
+      return `Queued for "${row.name}". It runs at that session's next step (a session in another permission mode may hold it for its person); its card shows the result.`
     },
   })
 }
@@ -221,7 +236,16 @@ async function expandHome($: EngineInterface, path: string): Promise<string> {
   return path.startsWith('~') ? `${(await $.env.get('HOME')) ?? ''}${path.slice(1)}` : path
 }
 
-export type StartArgs = { folder: string; title: string; prompt: string; place?: 'share' | 'worktree' }
+export type StartArgs = {
+  folder: string
+  title: string
+  prompt: string
+  place?: 'share' | 'worktree'
+  /** A hand-off into a new session is decided and logged as `handoff`, with its own question. */
+  as?: 'start' | 'handoff'
+  question?: string
+  after?: () => Promise<string>
+}
 
 export async function start($: EngineInterface, brain: Brain, args: StartArgs): Promise<string> {
   const folder = (await expandHome($, args.folder.trim())).replace(/\/+$/, '')
@@ -244,21 +268,28 @@ export async function start($: EngineInterface, brain: Brain, args: StartArgs): 
   }
 
   return act($, brain, {
-    action: 'start',
+    action: args.as ?? 'start',
     targetName: title,
     payload: `${folder}\n${args.prompt}`,
-    question: `Start a background session "${title}" in ${folder}${busy.length > 0 ? ' (shared with a live session)' : ''}, first prompt: "${clip(args.prompt, 300)}"?`,
+    question:
+      args.question ??
+      `Start a background session "${title}" in ${folder}${busy.length > 0 ? ' (shared with a live session)' : ''}, first prompt: "${clip(args.prompt, 300)}"?`,
     run: async () => {
-      const r = await claudeCli($, ['--bg', '--name', title, ...pluginArgs(brain), args.prompt], folder, 60_000)
-      const out = `${r.stdout}\n${r.stderr}`
-      if (/Workspace not trusted/i.test(out)) {
-        throw new Error(`${folder} is not trusted yet. Ask the person to run "cd ${folder} && claude" once, accept the trust prompt, then /exit, and try again.`)
-      }
-      const id = launchedId(out)
-      if (r.exitCode !== 0 || id === null) throw new Error(`claude --bg did not start it: ${clip(out, 300)}`)
-      return `Started "${title}" (${id}) in ${folder}. Open it with: claude attach ${id}`
+      const started = await launch($, brain, folder, title, args.prompt)
+      return args.after === undefined ? started : `${started}\n${await args.after()}`
     },
   })
+}
+
+async function launch($: EngineInterface, brain: Brain, folder: string, title: string, prompt: string): Promise<string> {
+  const r = await claudeCli($, ['--bg', '--name', title, ...pluginArgs(brain), prompt], folder, 60_000)
+  const out = `${r.stdout}\n${r.stderr}`
+  if (/Workspace not trusted/i.test(out)) {
+    throw new Error(`${folder} is not trusted yet. Ask the person to run "cd ${folder} && claude" once, accept the trust prompt, then /exit, and try again.`)
+  }
+  const id = launchedId(out)
+  if (r.exitCode !== 0 || id === null) throw new Error(`claude --bg did not start it: ${clip(out, 300)}`)
+  return `Started "${title}" (${id}) in ${folder}. Open it with: claude attach ${id}`
 }
 
 export async function stop($: EngineInterface, brain: Brain, target: string): Promise<string> {
@@ -359,9 +390,16 @@ export async function handoffDeliver(
     })
   }
   if (args.folder !== undefined && args.title !== undefined) {
-    const started = await start($, brain, { folder: args.folder, title: args.title, prompt: text, place: 'share' })
-    if (started.startsWith('Started')) return `${started}\nBrief saved to ${await save(args.title)}.`
-    return started
+    const title = args.title
+    return start($, brain, {
+      folder: args.folder,
+      title,
+      prompt: text,
+      place: 'share',
+      as: 'handoff',
+      question: `Start a new background session "${clip(title, 40)}" in ${args.folder} with the hand-off brief (${brief.split('\n').length} lines) as its first prompt?`,
+      after: async () => `Brief saved to ${await save(title)}.`,
+    })
   }
   return 'Say where it goes: target (a live session), or folder and title (a new session).'
 }

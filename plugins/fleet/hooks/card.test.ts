@@ -155,10 +155,11 @@ test('a finished turn stays needs-me through idle until a prompt arrives', () =>
 })
 
 test('ending keeps the card, marked ended; /clear starts a fresh card in the same place', () => {
-  const ended = endCard(applyTurnComplete(fresh(), 'answer', T0), T1)
+  const ended = endCard(applyTurnComplete(fresh(), 'answer', T0), T1, 'exit')
   expect(ended.activity).toBe('ended')
   expect(ended.endedAt).toBe(T1)
   expect(ended.needsMe).toBe(null)
+  expect(ended.endReason).toBe('exit')
   const cleared = cardAfterClear({ ...fresh(), title: 'Old', source: 'self', ledgerOpen: 2 }, 'sid-2', T1)
   expect(cleared.sessionId).toBe('sid-2')
   expect(cleared.title).toBe('')

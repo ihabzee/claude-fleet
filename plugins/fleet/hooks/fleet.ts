@@ -186,16 +186,18 @@ export function groupRows(rows: readonly Row[], by: 'status' | 'project'): Group
 }
 
 /**
- * Store keys to delete: cards of sessions `agents --json --all` no longer knows, once ended or quiet for 7 days.
- * A card whose session is still known (live, or a stopped background session) always stays.
+ * Store keys to delete, for sessions `agents --json --all` doesn't know (it lists live sessions and stopped
+ * background ones, never a closed window): a card ended by `/clear` at once (that id never comes back); any other
+ * card once it has been ended or quiet for 7 days. A closed window's card stays that long so that migration
+ * (`--bg --resume`, same id) finds it. A known session's card always stays.
  */
 export function gcKeys(cards: readonly Card[], known: readonly Agent[], nowMs: number): string[] {
   const ids = new Set(known.map(a => a.sessionId))
   return cards
     .filter(c => {
-      const ended = c.activity === 'ended'
-      const old = nowMs - (Date.parse(c.endedAt ?? c.updatedAt) || 0) > IDLE_LONG_MS
-      return ids.has(c.sessionId) ? false : ended || old
+      if (ids.has(c.sessionId)) return false
+      if (c.activity === 'ended' && c.endReason === 'clear') return true
+      return nowMs - (Date.parse(c.endedAt ?? c.updatedAt) || 0) > IDLE_LONG_MS
     })
     .map(c => `card:${c.sessionId}`)
 }

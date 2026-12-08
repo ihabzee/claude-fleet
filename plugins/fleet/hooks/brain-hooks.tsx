@@ -192,8 +192,9 @@ export async function brainStart($: EngineInterface): Promise<void> {
   for (const t of TOOLS) await $.tool.register({ ...t, isDeferred: false })
   await $.command.register({ name: 'fleet', description: 'The fleet pane (args: digest | gc)', argumentHint: '[digest | gc]' })
   await refresh($).catch(() => undefined)
+  // Every 5 s, only while the pane is open: each refresh runs `claude agents --json`.
   $.clock.every(5000, async () => {
-    await refresh($).catch(() => undefined)
+    if ((await $.ui.panes()).some(p => p.id === PANE)) await refresh($).catch(() => undefined)
   })
   // Opened unasked only where the window is wide enough; /fleet opens it at any width.
   void $.ui.open({ id: PANE, title: 'Fleet' })
@@ -251,7 +252,10 @@ export function registerBrain(on: On): void {
     if (arg === 'gc') return { text: `Removed ${await collectGarbage($)} stale card(s).` }
     const text = await digestText($, brain)
     lastDigestAt = await $.clock.now()
-    if (arg !== 'digest') await $.ui.open({ id: PANE, title: 'Fleet', focus: true })
+    if (arg !== 'digest') {
+      await refresh($).catch(() => undefined)
+      await $.ui.open({ id: PANE, title: 'Fleet', focus: true })
+    }
     return { text }
   })
 

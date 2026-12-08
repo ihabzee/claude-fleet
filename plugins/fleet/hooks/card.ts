@@ -210,11 +210,12 @@ export const isPeerPrompt = (prompt: string): boolean => /^\s*<cross-session-mes
 /** A prompt arrived (the person, or a peer): whatever the session waited for is being handled. */
 export const applyPrompt = (card: Card, now: string): Card => ({ ...card, needsMe: null, updatedAt: now })
 
-export const endCard = (card: Card, now: string): Card => ({
+export const endCard = (card: Card, now: string, reason: string): Card => ({
   ...card,
   activity: 'ended',
   needsMe: null,
   endedAt: now,
+  endReason: reason,
   updatedAt: now,
 })
 
