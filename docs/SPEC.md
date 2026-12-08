@@ -89,7 +89,7 @@ per-folder model presets · archive/revive · fuzzy switcher · relay questions 
 | --- | --- |
 | **Card tool** `mcp__fleet__card` | Model tool the session calls when its topic or state changes. Its description says when and states the no-PHI rule; a short reminder rides on `prompt.submit` while the card is a guess or an hour stale. (`prompt.compose` is skipped by sec-default: DECISIONS S7.) |
 | **Heuristic fallback** | Until the session reports: last prompt (envelope stripped, cut) + first prose line of the last reply. Text that fails the privacy check becomes a placeholder. |
-| **State tracking** | `session.state` (`busy` / `waiting` + `waitingFor` / `idle`) and main-loop `turn.complete` (`answer` / `error` / `aborted`) → `needsMe`. **Default:** `finished` is set only for delegated work (a background session, or a turn the brain started by message); an interactive session answering you is just idle, so open windows don't all "need you". `claude agents --json` is a cross-check (DECISIONS S3). |
+| **State tracking** | `session.state` (`busy` / `waiting` + `waitingFor` / `idle`) and main-loop `turn.complete` (`answer` / `error` / `aborted`) → `needsMe`. **Default:** `finished` is set only for delegated work (a background session, or a turn the brain started by message); an interactive session answering you is just idle, so open windows don't all "need you". An answer whose last prose paragraph ends with `?` is `question` in any session, and outlasts the idle that follows (DECISIONS "Needs you"). `claude agents --json` is a cross-check (DECISIONS S3). |
 | **Naming** | The card's `title` (≤ 40 chars) is the proposed name. A mod can't set the native name (S2), so the brain sets it with `--name` at launch and migration; later re-titles show on the card. After `/clear` the card starts fresh under the new id. |
 | **Where** | cwd, repo root, git branch, linked-worktree folder (from `git rev-parse`). |
 | **Notifications** | On entering a needs-me reason: `$.ui.notify`, else a macOS banner through `osascript` (`fleet · <name>` / `needs permission (Bash)`). Once per new reason, 30 s debounce. Not yet: skipping the session you are attached to (waits on the attach signal, DECISIONS §Spec changes 5). |
@@ -129,8 +129,11 @@ finished, then longest wait first. `needsMe` never carries command text (it can 
   brain loses nothing.
 - The `fleet` mod turns on **brain mode** when the session's root holds a `.fleet-brain` marker (JSON; `~/claude-brain`
   has one, and so does the sandbox brain):
-  - **Pane**: header `Fleet · 13 · 3 need you  [New] [Group: status|project]`; one card per session; buttons
-    **Open · Message · Hand off · Rename · Stop**. A pane opened automatically only appears when the terminal is at
+  - **Pane**: header `Fleet · 13 · 3 need you  [New] [Group: status|project]`; a scrolling list of sessions (name and
+    status, then folder · branch · state), grouped, that **only selects**; under it one fixed **action bar** for the
+    selected session: **Open · Message · Hand off · Rename**, and **Stop** apart at the right, in red (none for a
+    Terminal window), with a line on getting there (`claude attach <id>`). A needs-you row leads its detail line with
+    what the session said. When the brain itself waits on you (question, permission, error), a line at the top says so. The bar is bound to the session id (DECISIONS "Pane rows"). A pane opened automatically only appears when the terminal is at
     least 110–144 columns wide, and Terminal.app defaults to 80. So **`/fleet` is the reliable way in** (it opens at
     any width). The brain auto-opens the pane only when the window is wide enough.
   - **Digest** on `session.attach`: needs-me queue first, then working, then idle, then an info line
@@ -255,8 +258,10 @@ Each one is a short experiment in `sandbox/` using throwaway sessions only. Your
 - `claude plugin validate`, `tsc -p`, and `claude plugin test` green; pure logic (policy, prod patterns, sorting,
   naming, card validation) in its own modules with unit tests.
 - E2E per milestone in `sandbox/` with throwaway sessions, run as you would use it: attach, wait, read the pane.
-- Pane checked at 110, 144 and 200 columns and in light/dark themes. No truncated names, no wrapping cards, no
-  misaligned buttons. (No web UI, so Playwright isn't needed. If a web dashboard comes later, Playwright tests it.)
+- Pane checked with 14 sessions at 24–200 columns (tests), in the rig at 44–200 columns, inline and in the fullscreen
+  dock, and in light/dark themes, with real mouse clicks in fullscreen. No line wider than the pane, no name cut
+  where it fits, no misaligned buttons, Stop never next to another button. (The rig renders its terminal captures
+  to PNG with Playwright's Chromium; see TESTING.)
 - Docs updated with every milestone; split `docs/` files when one grows large.
 
 ## 11. Risks

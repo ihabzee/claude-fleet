@@ -202,3 +202,111 @@ edits `~/.claude.json` itself. The install script trusts `~/claude-brain` and `s
 | **`claude --bg` takes stdin as a prompt when stdin isn't a terminal** | Seen in the real migration (2026-12-08). A `while read … done < list` loop resumed 12 sessions with `--bg --resume`, and each of them got the rest of the list as a prompt and answered it. One started reading files and was stopped. Nothing was written, and the one prod command was a read-only status. **Any script that runs `claude` must pass `< /dev/null`.** The brain is unaffected, because `$.process.run` gives no stdin unless asked |
 | A freshly resumed background session that has had no turn shows `status: "idle"`, `state: "blocked"` in `agents --json` (not `done`) | The S3 table's `blocked` is not only a permission prompt. The join's "cardless + `blocked` = needs you (permission)" rule would misfire for a session without a card. Every migrated session has a card, so this is latent. **⏳ Open:** check `status` during a real permission wait before narrowing the rule |
 | A brain-launched session loads only what is installed | `.fleet-brain` (JSON) can name `pluginDirs` for children. Empty for an installed fleet; the sandbox brain names `plugins/fleet` |
+
+## Pane rows: the list selects, one bar acts (2026-12-08)
+
+**Problem.** With 14 sessions, the person often pressed a button on the wrong session. Reproduced in the pane rig
+(below, `docs/TESTING.md`) as they see it, in the fullscreen dock and inline:
+
+![before, fullscreen dock](pane/before-dock-140.png)
+
+Every session drew `[ Open ][ Message ][ Hand off ][ Rename ][ Stop ]` under its name with no gap, so each bar sat
+directly above the **next** session's name and read as belonging to it. The buttons touched (`][`), Stop was one
+cell from Rename, and 14 identical bars made a wall with nothing to aim at. The header ran into `[ New ]`.
+
+**Options weighed.**
+
+| Option | Verdict |
+| --- | --- |
+| More space plus a border per session, buttons inside | Clear, but about 5 rows per session: 3 sessions in a 15-row pane. And the 5 s refresh **re-sorts** rows (a session starts waiting and moves up), so a bar under its row can move between aiming and clicking. Spacing doesn't fix that |
+| Reveal a row's buttons on hover | A reveal moves what is under the pointer. Worse |
+| **List selects; one fixed bar acts on the selected session** | Chosen |
+
+**Decision.**
+- **Rows only select.** Each session is one card Button: name and status on the first line, folder, branch and state
+  dim on the second, a blank line between sessions. The whole 2-line block is the click target. A misclick there
+  picks a row and does nothing else, and the pick shows at once (`▶` on the row and in the bar).
+- **One action bar**, fixed under a scrolling list (`overflowY="scroll"`), so a re-sort never moves it. It is framed
+  and titled with the selected session: `▶ name · status · folder`, its border coloured like the name (red:
+  permission or error, yellow: question or finished). Buttons have 2 cells between them.
+- **Stop** is last, pushed to the far right (at least 4 cells from Rename, its own line when that doesn't fit) and
+  red. A Terminal window gets no Stop, because the brain can't stop one: `close its window to stop` takes its place.
+  Stop still only fills the prompt, and that action is always confirmed.
+- **Bound to the session id, never a position.** The bar's buttons are keyed `open-<sessionId>` and so on, and act
+  on the row they were drawn for. If the selected session closes, the bar empties ("No session picked…") rather than
+  sliding to a neighbour, and stays empty until the person picks. Before any pick, the top row (the first
+  needs-you session when grouped by status) is selected.
+- **Width.** It draws in `min(120, body − 2)` columns, at least 22. The cap keeps a row's status near its name on a
+  wide pane. The floor is the dock's narrowest body (24). The old floor of 40 cut the right edge off in the
+  fullscreen dock, which is often under 40 wide. Under about 64 columns the bar wraps (Stop on its own line), and the
+  header puts its buttons under the count instead of cutting it. A row keeps 12+ cells of name and moves its status
+  to the detail line when it can't fit both.
+- **Size asked for.** `ui.open` asks for `rows` (the list, inline) and `columns: 76` (the dock: the bar on one line).
+  The surface caps both.
+
+![after, fullscreen dock, a row clicked then Message](pane/after-dock-clicked.png)
+
+**Verified.** Unit tests cover the layout helpers (`hooks/pane.test.ts`). The mounted pane has 14 sessions at 24–200
+columns (`hooks/brain.test.tsx`): no line over the width, one row button per session, one marked row, the bar's keys
+all on the selected id, one Stop and last, a re-sort keeping the bar, a closed session leaving none, a window with
+no Stop. In the rig, with **real mouse clicks** in fullscreen: a row click selects it, a click on the gap between
+rows does nothing, and the bar's Message fills `Tell "<that session>": `. Keyboard: Tab to a row (the focus bar
+draws at its left), Enter picks it. More shots: [80 columns](pane/after-80.png), [44](pane/after-44.png),
+[selected session closed](pane/after-110-closed.png), [light theme](pane/after-110-light.png),
+[keyboard focus](pane/after-110-focus.png), [before at 80](pane/before-80.png).
+
+**Found on the way.**
+
+| Finding | Consequence |
+| --- | --- |
+| The classic renderer turns on **no mouse reporting** (tmux shows no mouse flags); `tui: fullscreen` does, with the dock | Clicks are tested in fullscreen. The rig passes `tui` with `--settings`, because **`/tui fullscreen` writes `~/.claude/settings.json`** (seen; restored at once) |
+| A tmux server started from inside a Claude session hands its `CLAUDE_CODE_*` variables (session id, messaging socket and token) to what runs in it: the rig session showed up under this session's name | `rig.sh` starts tmux with those unset |
+| The dock gives `columns` up to 45% of the terminal: at 140 columns that is about 61, so the bar wraps there | Accepted: Stop on its own line, still far right |
+
+## Needs you: a reply that asks, the brain's own wait, the why (2026-12-08)
+
+The brain asked for this on the person's behalf: questions were missed because nothing showed that something was
+waiting on them. Two calls are the person's, relayed by the brain: a banner for interactive questions too, and the
+brain's own line never for "finished".
+
+**Reproduced.** A Haiku background session (`test-q1`) was told to end its reply by asking "Should I rename it?". Its
+card said `finished`. An interactive session's card would have said nothing, because `applyTurnComplete` cleared
+it. The brain never lists itself (`joinFleet` drops `selfId`), so its own questions showed nowhere in its pane.
+
+**Decision.**
+- **A reply that asks is a question.** `endsWithQuestion` (card.ts) reads the reply's last paragraph of prose. It
+  removes fenced code, quoted lines, inline code and URLs, trims closing markup, then checks for a `?` at the end. A
+  question followed by more text doesn't count, and neither does a `?` only in code or a URL. Only the yes/no is
+  used: the reply's text never reaches the card for this. At `turn.complete`, an answer that asks becomes needs-me
+  `question` in **any** session, interactive ones included. An error or abort still wins.
+- **It outlasts the idle that follows.** The probe logs (`sandbox/out/*.jsonl`) show `turn.complete` and then
+  `session.state idle`. The idle branch used to clear any question, so it would have wiped this one at once. It now
+  clears a permission or question only when the card was `waiting`, meaning a dialog's wait has ended.
+- **A peer's message doesn't answer it.** Sessions message the brain all the time. A prompt, `busy` and a plain
+  `turn.complete` used to clear the question, so one ping from another session hid it while it was still unanswered.
+  Now a question asked in a reply (not a live dialog) stays through a turn a peer started, and only a prompt from the
+  person clears it. A dialog that ends in `busy` was answered, so it still clears, peer turn or not.
+- **Privacy.** Only the yes/no from `endsWithQuestion` is new on the card. The "what it said" shown for needs-you
+  rows and digest lines is the card's existing `state`: the session's own `card` report (refused if it holds PHI or
+  a secret), or the fallback's first prose line of the reply, replaced by `(hidden…)` when it looks sensitive. Both
+  are clipped to 160 characters. No other reply text reaches the card.
+- **Banner: yes, interactive too** (the person's call). It goes through the same `shouldNotify`, so the same reason
+  doesn't ping twice in a row, and it is debounced 30 s. The trade-off: a reply ending "Want me to…?" now raises a
+  banner in an interactive window, which it didn't before.
+- **The brain's own wait** is a line at the top of its pane (`selfLine`), framed in the warning colour:
+  `This brain needs you (question, 3m): answer below.` It shows only for a question, a permission or an error.
+  Every brain answer ends `finished`, so showing that would mean a line after every reply.
+- **The why.** A needs-you row's detail line leads with what the session said (its card state), then where it is.
+  In the digest, a finished or errored line ends with what it reported:
+  `SSO renewal (finished, 2h) · redcapcloud — New SAML cert installed…`. The action bar has a line on how to reach
+  the session: `Open attaches it · or: claude attach <id>` (Open itself is still ⏳, see S5), or for a window,
+  `A Terminal window: switch to it to answer.`
+
+**Verified.**
+- Unit tests: the detector's cases, the turn rule in both kinds, the question surviving idle, a dialog's question
+  still clearing.
+- Hooks test: an interactive turn ending in a question gives `question` and one banner, the text isn't on the card,
+  asking again doesn't banner again, and a prompt clears it.
+- Mounted pane: the brain's line for a question and none for a finish, and the hint for both kinds.
+- End to end: `test-q2` (same prompt as `test-q1`, fixed code) gave card `question`, still there after idle. The rig
+  brain ending a reply with a question made its pane show the line ([shot](pane/needs-brain-question.png)).

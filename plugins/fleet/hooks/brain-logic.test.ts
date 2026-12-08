@@ -2,7 +2,20 @@ import { expect, test } from 'claude-code/testing'
 
 import type { Card } from '../types'
 import { newCard } from './card'
-import { age, digest, gcKeys, groupRows, isAutoName, joinFleet, paneRows, parseAgents, resolveTarget, type Agent } from './fleet'
+import {
+  age,
+  digest,
+  gcKeys,
+  groupRows,
+  isAutoName,
+  joinFleet,
+  needsLine,
+  paneRows,
+  parseAgents,
+  resolveTarget,
+  selfLine,
+  type Agent,
+} from './fleet'
 import { decide, parsePolicy, payloadHash, type Policy } from './policy'
 
 // --- policy --------------------------------------------------------------------------------
@@ -158,4 +171,34 @@ test('GC: a /clear card goes at once, a closed window stays a week, a known sess
     cardFor('fresh', { updatedAt: '2026-12-07T21:00:00Z' }), // unknown but fresh: stays
   ]
   expect(gcKeys(cards, agents, NOW)).toEqual(['card:cleared', 'card:closed-long-ago', 'card:quiet'])
+})
+
+test('a needs line says why: the tool for a permission, what it reported for a finish or an error', () => {
+  const rows = joinFleet(
+    [
+      cardFor('aaaa1111-x', { needsMe: { reason: 'finished', since: '2026-12-07T21:48:00Z' }, state: 'Cloud Armor rule rolled out to staging' }),
+      cardFor('cccc3333-x', { needsMe: { reason: 'question', since: '2026-12-07T21:58:00Z' }, state: 'Found the bad schedule.' }),
+    ],
+    agents,
+    {},
+    'brain-x',
+  )
+  const byId = (id: string) => rows.find(r => r.sessionId === id)!
+  expect(needsLine(byId('aaaa1111-x'), NOW)).toBe('test-a (finished, 12m) · plain — Cloud Armor rule rolled out to staging')
+  expect(needsLine(byId('cccc3333-x'), NOW)).toBe('test-c (question, 2m) · plain')
+  // In the pane, a session that needs you leads its detail line with what it said.
+  const pane = paneRows(rows, 'status', NOW)
+  expect(pane.find(r => r.sessionId === 'aaaa1111-x')?.line).toBe('Cloud Armor rule rolled out to staging · plain')
+})
+
+test("the brain's own line shows a question, permission or error, never a finish", () => {
+  const at = (needsMe: Card['needsMe']) => selfLine(cardFor('brain-x', { needsMe }), NOW)
+  expect(at({ reason: 'question', since: '2026-12-07T21:58:00Z' })).toBe('This brain needs you (question, 2m): answer below.')
+  expect(at({ reason: 'permission', since: '2026-12-07T21:59:30Z', tool: 'Bash' })).toBe(
+    'This brain needs you (permission: Bash, <1m): see the dialog.',
+  )
+  expect(at({ reason: 'error', since: '2026-12-07T21:58:00Z' })).toContain('(error, 2m): see the chat.')
+  expect(at({ reason: 'finished', since: '2026-12-07T21:58:00Z' })).toBe('')
+  expect(at(null)).toBe('')
+  expect(selfLine(null, NOW)).toBe('')
 })

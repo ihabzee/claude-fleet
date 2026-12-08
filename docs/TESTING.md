@@ -14,8 +14,11 @@ claude plugin test plugins/fleet          # hooks/*.test.ts against the engine's
 - `hooks/brain.test.tsx` runs brain mode with stubbed engine calls: list, confirmed send (exact question, Cancel
   first, audit with a hash), declined/dismissed, PROD label, ambiguous targets, stop (interactive refused, stop + rm,
   confirmed even in orchestrator mode), the SendMessage/shell guard, hand-off PHI refusal and saving, migrate refused
-  while the window is open, and the **pane at 110, 144 and 200 columns** (no line wider than the pane, long names
-  whole).
+  while the window is open, and the **pane** with 14 sessions at 24–200 columns: no line wider than the pane, one
+  row button per session, the action bar's buttons all keyed to the selected session, one Stop and last, the bar
+  kept on its session through a re-sort and emptied (not moved) when that session closes, no Stop for a window.
+- `hooks/pane.test.ts` covers the pane's pure layout: the bar's line breaks at every width, Stop's own line, the
+  selection rules, the bar title and row head at narrow widths, the width clamp and the rows the pane asks for.
 - `hooks/register.test.ts` runs the hooks module with every engine call stubbed: the card written at start, a
   permission wait (one banner, tool name only), finished/error banners by kind, subagent turns ignored, PHI refused
   without being stored, the prompt reminder, `session.end` and `/clear`.
@@ -80,3 +83,47 @@ had become test-s2's title).
 
 Not run end to end yet: the **confirm dialog** with you at it (manual), **migration** of a real interactive window
 (manual: test-m), **worktree** start/stop (S8, blocked on trust), the install script (dry run only).
+
+## Pane rig: the pane as the person sees it (screenshots, clicks)
+
+`sandbox/pane-rig/` runs a throwaway brain named `test-pane-rig` in a private tmux server (`tmux -L panerig`). It
+shows a fake fleet of 14 sessions: `make-fleet.mjs` writes `out/agents.json`, and `bin/claude`, first on the rig's
+PATH, answers `claude agents --json` from it and refuses stop/rm/attach/--bg. `brain/policy.json` denies every
+action. The cards go into the `--plugin-dir` store (`~/.claude/plugins/store/fleet_inline-*.json`, shared with the
+sandbox brain), so **back that file up first and put it back after**.
+
+```
+cd sandbox/pane-rig
+cp ~/.claude/plugins/store/fleet_inline-*.json /somewhere/safe/   # restore it when done
+node make-fleet.mjs ~/.claude/plugins/store/fleet_inline-<hash>.json   # rig brain stopped
+./rig.sh start [light] [fullscreen]       # PLUGIN=~/claude-fleet/plugins/fleet ./rig.sh start … runs main (before shots)
+./rig.sh keys "/fleet" ; ./rig.sh keys Enter
+export PLAYWRIGHT=~/.npm/_npx/<hash>/node_modules/playwright     # any playwright package; its Chromium renders
+./rig.sh shot 110 50 after-110 "After · 110 columns"   # resize, wait a refresh, out/after-110.{ansi,html,png}
+./rig.sh find "Survey invite bounce"     # row col of that text in the pane
+./rig.sh click <col> <row>               # a real left click (fullscreen only)
+./rig.sh stop
+```
+
+- `shot.mjs` turns the `capture-pane -e` dump into HTML and a PNG (`LIGHT=1` for a light terminal). Glyphs a
+  browser font draws wider than one cell (`⎇`, `▶`) are pinned to one cell, so the frame lines up as in the terminal.
+- `fullscreen` passes `"tui": "fullscreen"` with `--settings`. Don't type `/tui fullscreen` in the rig: it writes
+  your `~/.claude/settings.json`. Only the fullscreen renderer reports the mouse, so clicks need it.
+- `rig.sh start` unsets `CLAUDE_CODE_*` before starting tmux. Otherwise a rig started from a Claude session takes
+  that session's id, name and messaging socket.
+- The rig session is interactive and real (it shows in `claude agents`). Stop it when done.
+
+### Run, 2026-12-08: needs you
+
+`test-q1` (Haiku, `sandbox/plain`, `--plugin-dir` this worktree, `< /dev/null`) was told to end its reply by asking
+whether to rename NOTE.txt. Before the fix its card said `finished`. `test-q2`, the same prompt on the fixed code,
+said `question` and kept it through the idle that followed. Both were stopped and removed. In the rig, the brain
+asked to end its reply with a question showed `This brain needs you (question, <1m): answer below.` at the top of
+its pane.
+
+### Run, 2026-12-08: pane rows
+
+Before and after shots and what they showed: DECISIONS "Pane rows". Checked at 44, 62, 80, 110, 144 and 200
+columns, inline and in the fullscreen dock, in dark and light themes. In fullscreen, real clicks: a row selects it,
+the gap between rows does nothing, and the bar's Message fills the prompt for the selected session. Keyboard: Tab to
+a row, then Enter. Closing the selected session (dropped from the fake fleet) emptied the bar.

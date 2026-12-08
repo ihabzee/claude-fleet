@@ -3,7 +3,7 @@
 import { read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
-import type { PaneRow } from '../types'
+import type { Card, PaneRow } from '../types'
 import { clip } from './card'
 import {
   collectGarbage,
@@ -21,12 +21,15 @@ import {
   stop,
   type Brain,
 } from './brain'
-import { paneHeader, paneRows } from './fleet'
+import { paneHeader, paneRows, selfLine } from './fleet'
+import { ACTIONS, BAR_CHROME, BUTTON_GAP, HEADER_BUTTONS, STOP, STOP_GAP, WINDOW_NOTE, barLayout, barTail, barTitle, contentWidth, nextSelection, rowHead, selectedRow, WANTED_COLUMNS, wantedRows } from './pane'
 
 export const PANE = 'fleet'
 const rowsRef = { plugin: 'fleet', key: 'rows' } as const
 const headerRef = { plugin: 'fleet', key: 'header' } as const
 const groupRef = { plugin: 'fleet', key: 'group' } as const
+const selectedRef = { plugin: 'fleet', key: 'selected' } as const
+const selfRef = { plugin: 'fleet', key: 'self' } as const
 
 const DIGEST_AGAIN_MS = 10 * 60 * 1000
 const GC_EVERY_MS = 10 * 60 * 1000
@@ -117,8 +120,15 @@ async function refresh($: EngineInterface): Promise<void> {
   const rows = await fleetRows($, brain)
   const group = await read($, groupRef)
   const nowMs = await $.clock.now()
-  await update($, rowsRef, () => paneRows(rows, group ?? 'status', nowMs))
+  const drawn = paneRows(rows, group ?? 'status', nowMs)
+  await update($, rowsRef, () => drawn)
   await update($, headerRef, () => paneHeader(rows))
+  const own = (await $.store.get(`card:${brain.selfId}`).catch(() => undefined)) as Card | undefined
+  const self = selfLine(own?.v === 1 ? own : null, nowMs)
+  if ((await read($, selfRef)) !== self) await update($, selfRef, () => self)
+  const selected = await read($, selectedRef)
+  const next = nextSelection(drawn, selected)
+  if (next !== undefined && next !== selected) await update($, selectedRef, () => next)
   if (nowMs - lastGcAt > GC_EVERY_MS) {
     lastGcAt = nowMs
     await collectGarbage($).catch(() => 0)
@@ -197,7 +207,13 @@ export async function brainStart($: EngineInterface): Promise<void> {
     if ((await $.ui.panes()).some(p => p.id === PANE)) await refresh($).catch(() => undefined)
   })
   // Opened unasked only where the window is wide enough; /fleet opens it at any width.
-  void $.ui.open({ id: PANE, title: 'Fleet' })
+  void openPane($, false)
+}
+
+/** Opens the pane as tall as its rows want inline, and wide enough docked for the bar on one line (the surface caps both). */
+async function openPane($: EngineInterface, focus: boolean) {
+  const rows = (await read($, rowsRef)) ?? []
+  return $.ui.open({ id: PANE, title: 'Fleet', rows: wantedRows(rows, 80), columns: WANTED_COLUMNS, ...(focus ? { focus: true as const } : {}) })
 }
 
 export type ToolAnswer = { result: string } | { deny: string }
@@ -254,62 +270,172 @@ export function registerBrain(on: On): void {
     lastDigestAt = await $.clock.now()
     if (arg !== 'digest') {
       await refresh($).catch(() => undefined)
-      await $.ui.open({ id: PANE, title: 'Fleet', focus: true })
+      await openPane($, true)
     }
     return { text }
   })
 
+  // The pane (SPEC §4, DECISIONS "pane rows"): a list of sessions that only selects, and one action bar under it
+  // for the selected session, bound to its id. A misclick on the list picks a row, never acts.
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button } = $.ui.resolve(e)
     const rows = (await read($, rowsRef)) ?? []
     const header = (await read($, headerRef)) ?? 'Fleet'
     const group = (await read($, groupRef)) ?? 'status'
-    const width = Math.max(40, (e.props.bodyColumns ?? 80) - 2)
+    const self = (await read($, selfRef)) ?? ''
+    const target = selectedRow(rows, nextSelection(rows, await read($, selectedRef)))
+    const width = contentWidth(e.props.bodyColumns ?? 80)
     const groups = [...new Set(rows.map(r => r.group))]
 
-    return (
-      <Box flexDirection="column">
-        <Box>
-          <Text bold>{clip(header, width - 34)}</Text>
-          <Button key="new" label="New" onPress={() => fill($, 'Start a session in ~/ about ')} />
-          <Button
-            key="group"
-            label={`Group: ${group}`}
-            onPress={async () => {
-              await update($, groupRef, g => (g === 'project' ? 'status' : 'project'))
-              await refresh($)
-            }}
-          />
-        </Box>
-        {rows.length === 0 && <Text dimColor>No other live sessions.</Text>}
-        {groups.map(label => (
-          <Box key={`group-${label}`} flexDirection="column" marginTop={1}>
-            <Text bold dimColor>
-              {clip(label, width)}
+    // A card Button keeps its left column for the hover/focus bar, so a row has width - 1 to draw in.
+    const rowView = (r: PaneRow) => {
+      const isSelected = target?.sessionId === r.sessionId
+      const inner = width - 1
+      const head = rowHead(r.name, r.status, inner)
+      const detail = head.statusBelow ? `${r.status} · ${r.line}` : r.line
+      return (
+        <Button key={`row-${r.sessionId}`} label={`${r.name}: ${r.status}`} onPress={() => update($, selectedRef, () => r.sessionId)}>
+          <Box flexDirection="column" width={inner}>
+            <Box justifyContent="space-between" columnGap={2}>
+              <Text bold color={needsColor(r)}>
+                {isSelected ? '▶ ' : '  '}
+                {head.name}
+              </Text>
+              {!head.statusBelow && <Text dimColor={!isSelected}>{head.status}</Text>}
+            </Box>
+            <Text dimColor={!isSelected}>
+              {'    '}
+              {clip(detail, inner - 4)}
             </Text>
-            {rows
-              .filter(r => r.group === label)
-              .map(r => (
-                <Box key={`row-${r.sessionId}`} flexDirection="column">
-                  <Text>
-                    <Text color={r.needsReason === 'permission' || r.needsReason === 'error' ? 'red' : r.needsReason !== null ? 'yellow' : undefined} bold>
-                      {clip(r.name, Math.max(10, width - r.status.length - 3))}
-                    </Text>
-                    <Text dimColor> {r.status}</Text>
-                  </Text>
-                  <Text dimColor>  {clip(r.line, width - 2)}</Text>
-                  <Box>
-                    <Button key={`open-${r.sessionId}`} label="Open" variant="primary" onPress={() => openSession($, r)} />
-                    <Button key={`msg-${r.sessionId}`} label="Message" onPress={() => fill($, `Tell "${r.name}": `)} />
-                    <Button key={`hand-${r.sessionId}`} label="Hand off" onPress={() => fill($, `Hand off from "${r.name}" to `)} />
-                    <Button key={`ren-${r.sessionId}`} label="Rename" onPress={() => fill($, `Rename "${r.name}" to `)} />
-                    <Button key={`stop-${r.sessionId}`} label="Stop" onPress={() => fill($, `Stop "${r.name}"`)} />
-                  </Box>
-                </Box>
-              ))}
           </Box>
-        ))}
+        </Button>
+      )
+    }
+
+    const bar = (r: PaneRow | null) => {
+      if (r === null) {
+        return (
+          <Box key="bar" flexDirection="column" borderStyle="round" borderDimColor paddingX={1}>
+            <Text dimColor>{clip('No session picked. Click one above, or Tab to it and press Enter.', width - 4)}</Text>
+          </Box>
+        )
+      }
+      const isWindow = r.kind === 'interactive'
+      const layout = barLayout(width, barTail(r.kind))
+      const press: Record<string, () => Promise<void>> = {
+        open: () => openSession($, r),
+        msg: () => fill($, `Tell "${r.name}": `),
+        hand: () => fill($, `Hand off from "${r.name}" to `),
+        ren: () => fill($, `Rename "${r.name}" to `),
+      }
+      const button = (id: string) => (
+        <Button
+          key={`${id}-${r.sessionId}`}
+          label={ACTIONS.find(a => a.id === id)?.label ?? id}
+          {...(id === 'open' ? { variant: 'primary' as const } : {})}
+          onPress={press[id] ?? (() => undefined)}
+        />
+      )
+      const tail = isWindow ? (
+        <Text key="window-note" dimColor>
+          {clip(WINDOW_NOTE, width - BAR_CHROME)}
+        </Text>
+      ) : (
+        <Button key={`${STOP.id}-${r.sessionId}`} label={STOP.label} onPress={() => fill($, `Stop "${r.name}"`)}>
+          <Text color="error">{STOP.label}</Text>
+        </Button>
+      )
+      const title = barTitle(r, width)
+      return (
+        <Box key="bar" flexDirection="column" borderStyle="round" borderColor={needsColor(r) ?? 'claude'} paddingX={1}>
+          <Text>
+            <Text bold color={needsColor(r)}>
+              ▶ {title.name}
+            </Text>
+            {title.suffix !== '' && <Text dimColor> {title.suffix}</Text>}
+          </Text>
+          <Text dimColor>{clip(openHint(r), width - BAR_CHROME)}</Text>
+          {layout.lines.map((ids, i) => {
+            const line = (
+              <Box key={`bar-line-${i}`} columnGap={BUTTON_GAP}>
+                {ids.map(button)}
+              </Box>
+            )
+            if (i < layout.lines.length - 1 || layout.stopOwnLine) return line
+            return (
+              <Box key={`bar-last-${i}`} justifyContent="space-between" columnGap={STOP_GAP}>
+                {line}
+                {tail}
+              </Box>
+            )
+          })}
+          {layout.stopOwnLine && (
+            <Box key="bar-stop" justifyContent="flex-end">
+              {tail}
+            </Box>
+          )}
+        </Box>
+      )
+    }
+
+    return (
+      <Box flexDirection="column" width={width}>
+        <Box
+          flexDirection={header.length + HEADER_BUTTONS <= width ? 'row' : 'column'}
+          justifyContent="space-between"
+          columnGap={2}
+        >
+          <Text bold>{clip(header, width)}</Text>
+          <Box columnGap={BUTTON_GAP}>
+            <Button key="new" label="New" onPress={() => fill($, 'Start a session in ~/ about ')} />
+            <Button
+              key="group"
+              label={`Group: ${group}`}
+              onPress={async () => {
+                await update($, groupRef, g => (g === 'project' ? 'status' : 'project'))
+                await refresh($)
+              }}
+            />
+          </Box>
+        </Box>
+        {self !== '' && (
+          <Box key="self" borderStyle="round" borderColor="warning" paddingX={1}>
+            <Text bold color="warning">
+              {clip(self, width - 4)}
+            </Text>
+          </Box>
+        )}
+        <Box overflowY="scroll" flexDirection="column">
+          {rows.length === 0 && <Text dimColor>No other live sessions.</Text>}
+          {groups.map(label => {
+            const inGroup = rows.filter(r => r.group === label)
+            return (
+              <Box key={`group-${label}`} flexDirection="column" marginTop={1}>
+                <Text bold dimColor>
+                  {clip(`${label} · ${inGroup.length}`, width)}
+                </Text>
+                <Box flexDirection="column" rowGap={1}>
+                  {inGroup.map(rowView)}
+                </Box>
+              </Box>
+            )
+          })}
+        </Box>
+        {rows.length > 0 && bar(target)}
       </Box>
     )
   })
+}
+
+/** How to get to the session, under the bar's title: what Open does, and the shell command for a background one. */
+function openHint(r: PaneRow): string {
+  return r.kind === 'interactive'
+    ? 'A Terminal window: switch to it to answer.'
+    : `Open attaches it · or: claude attach ${r.shortId}`
+}
+
+/** A name's color: red when it blocks on you (permission, error), yellow for a question or a finish. */
+function needsColor(r: PaneRow): 'error' | 'warning' | undefined {
+  if (r.needsReason === 'permission' || r.needsReason === 'error') return 'error'
+  return r.needsReason === null ? undefined : 'warning'
 }

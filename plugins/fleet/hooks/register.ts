@@ -9,6 +9,7 @@ import {
   applySelfReport,
   applyState,
   applyTurnComplete,
+  endsWithQuestion,
   cardAfterClear,
   endCard,
   isPeerPrompt,
@@ -190,13 +191,13 @@ export const register: Register = on => {
 
   on('session.state', async ($, e, next) => {
     const tool = [...toolsInFlight.values()].at(-1)
-    await changeAndNotify($, (card, now) => applyState(card, e, tool, now)).catch(() => undefined)
+    await changeAndNotify($, (card, now) => applyState(card, e, tool, now, isTurnFromPeer)).catch(() => undefined)
     return next(e)
   })
 
   on('prompt.submit', async ($, e, next) => {
     isTurnFromPeer = isPeerPrompt(e.text)
-    const card = await change($, (c, now) => applyFallback(applyPrompt(c, now), { prompt: e.text }, now))
+    const card = await change($, (c, now) => applyFallback(applyPrompt(c, now, isTurnFromPeer), { prompt: e.text }, now))
     const text = stripEnvelope(e.text)
     const nowMs = await $.clock.now()
     const isStale = card.selfReportedAt === null || nowMs - Date.parse(card.selfReportedAt) > STALE_MS
@@ -236,7 +237,11 @@ export const register: Register = on => {
     if (e.agentId !== undefined) return next(e)
     const open = await ledgerOpen($)
     await changeAndNotify($, (card, now) =>
-      applyFallback({ ...applyTurnComplete(card, e.reason, now, isTurnFromPeer), ledgerOpen: open }, { reply: e.answer }, now),
+      applyFallback(
+        { ...applyTurnComplete(card, e.reason, now, isTurnFromPeer, endsWithQuestion(e.answer)), ledgerOpen: open },
+        { reply: e.answer },
+        now,
+      ),
     ).catch(() => undefined)
     return next(e)
   })

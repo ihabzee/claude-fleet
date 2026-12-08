@@ -163,12 +163,48 @@ export function applyFallback(card: Card, seen: { prompt?: string; reply?: strin
   return next
 }
 
+/**
+ * Whether a reply ends by asking the person something: its last paragraph of prose ends with `?`. Code (fenced or
+ * inline), URLs and quoted lines don't count, nor does a question followed by more text. Only the yes/no leaves
+ * here: the reply's text never reaches the card.
+ */
+export function endsWithQuestion(reply: string | undefined): boolean {
+  if (reply === undefined) return false
+  // Each line as prose or a break: fenced blocks and quotes break the prose, as a blank line does.
+  let inFence = false
+  const lines: string[] = []
+  for (const raw of reply.split('\n')) {
+    const line = raw.trim()
+    if (line.startsWith('```') || line.startsWith('~~~')) {
+      inFence = !inFence
+      lines.push('')
+      continue
+    }
+    lines.push(inFence || line.startsWith('>') ? '' : line)
+  }
+  const paragraphs = lines.join('\n').split(/\n\s*\n/)
+  const last = paragraphs
+    .map(p => p.replace(/`[^`\n]*`/g, '').replace(/\bhttps?:\/\/\S+/g, '').trim())
+    .filter(p => p !== '')
+    .at(-1)
+  return (last ?? '').replace(/[\s*_)"'”’\]]+$/u, '').endsWith('?')
+}
+
 const PERMISSION_WAITS = new Set(['permission prompt', 'sandbox request', 'worker request'])
 
 export type StateEvent = { status: 'busy' | 'waiting' | 'idle'; waitingFor?: string }
 
-/** `session.state` → activity and needs-me. `tool` is the main loop's call in flight, if any. */
-export function applyState(card: Card, e: StateEvent, tool: string | undefined, now: string): Card {
+/**
+ * A question the session's last reply asked the person (not a dialog: that one is a live wait). A peer's message
+ * doesn't answer it, so a turn a peer starts keeps it (applyPrompt, applyState busy, applyTurnComplete).
+ */
+const isAskedQuestion = (card: Card): boolean => card.needsMe?.reason === 'question' && card.activity !== 'waiting'
+
+/**
+ * `session.state` → activity and needs-me. `tool` is the main loop's call in flight, if any; `isPeerTurn`, that a
+ * peer's message started the turn.
+ */
+export function applyState(card: Card, e: StateEvent, tool: string | undefined, now: string, isPeerTurn = false): Card {
   let needsMe: NeedsMe | null = card.needsMe
   let activity: Activity = e.status
   if (e.status === 'waiting') {
@@ -178,9 +214,10 @@ export function applyState(card: Card, e: StateEvent, tool: string | undefined, 
         ? card.needsMe
         : { reason, since: now, ...(tool === undefined ? {} : { tool }) }
   } else if (e.status === 'busy') {
-    needsMe = null
-  } else if (needsMe?.reason === 'permission' || needsMe?.reason === 'question') {
-    // Back to idle from a wait: the prompt was answered or dismissed.
+    needsMe = isPeerTurn && isAskedQuestion(card) ? card.needsMe : null
+  } else if (card.activity === 'waiting' && (needsMe?.reason === 'permission' || needsMe?.reason === 'question')) {
+    // Back to idle from a wait: the prompt was answered or dismissed. Only from a wait: a question the turn's
+    // last words asked is set at turn.complete, which comes just before this idle, and must survive it.
     needsMe = null
   }
   if (card.activity === 'ended') activity = e.status
@@ -188,17 +225,26 @@ export function applyState(card: Card, e: StateEvent, tool: string | undefined, 
 }
 
 /**
- * A main-loop turn ended. Error or refusal → `error`; aborted by the person → nothing. An answer is `finished`
- * only for delegated work: a background session, or a turn a peer (the brain) started. An interactive session
- * answering its own person is just idle; flagging it would make every open window "need you".
+ * A main-loop turn ended. Error or refusal → `error`; aborted by the person → nothing. An answer that ends by asking
+ * the person something (`asksPerson`, from endsWithQuestion) → `question`, in any kind of session: the turn is
+ * waiting on them. Any other answer is `finished` only for delegated work: a background session, or a turn a peer
+ * (the brain) started. An interactive session answering its own person is just idle; flagging every answer would make
+ * every open window "need you".
  */
 export function applyTurnComplete(
   card: Card,
   reason: 'answer' | 'aborted' | 'refusal' | 'error',
   now: string,
   isFromPeer = false,
+  asksPerson = false,
 ): Card {
   if (reason === 'aborted') return { ...card, needsMe: null, updatedAt: now }
+  if (reason === 'answer' && asksPerson) {
+    const needsMe = card.needsMe?.reason === 'question' ? card.needsMe : { reason: 'question' as const, since: now }
+    return { ...card, needsMe, updatedAt: now }
+  }
+  // A peer's turn ending plainly leaves the person's question waiting, not "finished".
+  if (reason === 'answer' && isFromPeer && isAskedQuestion(card)) return { ...card, updatedAt: now }
   if (reason === 'answer' && card.kind !== 'background' && !isFromPeer) return { ...card, needsMe: null, updatedAt: now }
   const needs: NeedsReason = reason === 'answer' ? 'finished' : 'error'
   return { ...card, needsMe: { reason: needs, since: now }, updatedAt: now }
@@ -207,8 +253,15 @@ export function applyTurnComplete(
 /** Whether a prompt came from another session (the SendMessage envelope), not the person. */
 export const isPeerPrompt = (prompt: string): boolean => /^\s*<cross-session-message\b/.test(prompt)
 
-/** A prompt arrived (the person, or a peer): whatever the session waited for is being handled. */
-export const applyPrompt = (card: Card, now: string): Card => ({ ...card, needsMe: null, updatedAt: now })
+/**
+ * A prompt arrived: whatever the session waited for is being handled. Except that a peer's message doesn't answer a
+ * question the session asked the person (`isFromPeer`): that one stays until the person writes.
+ */
+export const applyPrompt = (card: Card, now: string, isFromPeer = false): Card => ({
+  ...card,
+  needsMe: isFromPeer && isAskedQuestion(card) ? card.needsMe : null,
+  updatedAt: now,
+})
 
 export const endCard = (card: Card, now: string, reason: string): Card => ({
   ...card,

@@ -13,6 +13,7 @@ import {
   firstProseLine,
   isPeerPrompt,
   displayName,
+  endsWithQuestion,
   endCard,
   ledgerOpenCount,
   newCard,
@@ -188,6 +189,56 @@ test('finished is only for delegated work: background, or a turn a peer started'
   expect(applyTurnComplete(fresh('interactive'), 'error', T1).needsMe?.reason).toBe('error')
   expect(isPeerPrompt('<cross-session-message from="x">\nhi')).toBe(true)
   expect(isPeerPrompt('hi <cross-session-message>')).toBe(false)
+})
+
+test('a reply ends with a question only when its last prose paragraph does', () => {
+  expect(endsWithQuestion("I haven't opened NOTE.txt. Should I rename it?")).toBe(true)
+  expect(endsWithQuestion('Done.\n\nWant me to open a PR?\n')).toBe(true)
+  expect(endsWithQuestion('Two options:\n- A\n- B\n\n**Which one do you want?**')).toBe(true)
+  expect(endsWithQuestion('Should I apply it? (y/n)?')).toBe(true)
+  expect(endsWithQuestion('Should I apply this?\n\n```diff\n- a\n+ b\n```')).toBe(true) // asks about the code below
+  // Not questions to the person:
+  expect(endsWithQuestion('Is it the cache? It was: fixed and tested.')).toBe(false)
+  expect(endsWithQuestion('Why did it fail?\n\nThe pod ran out of memory. Raised the limit.')).toBe(false)
+  expect(endsWithQuestion('Ran it:\n```\nrm -i old?\n```')).toBe(false)
+  expect(endsWithQuestion('Use `x ?? y`')).toBe(false)
+  expect(endsWithQuestion('Logged in at https://example.org/a?b=1')).toBe(false)
+  expect(endsWithQuestion('Done.\n\n> did you mean this?')).toBe(false)
+  expect(endsWithQuestion('')).toBe(false)
+  expect(endsWithQuestion(undefined)).toBe(false)
+})
+
+test('a turn that ends asking the person is a question, in any session, and survives the idle that follows', () => {
+  for (const kind of ['background', 'interactive'] as const) {
+    const busy = applyState(fresh(kind), { status: 'busy' }, undefined, T0)
+    const asked = applyTurnComplete(busy, 'answer', T1, false, true)
+    expect(asked.needsMe).toEqual({ reason: 'question', since: T1 })
+    // turn.complete comes just before session.state idle (sandbox/out probe logs): the question stays.
+    expect(applyState(asked, { status: 'idle' }, undefined, T1).needsMe?.reason).toBe('question')
+    expect(applyPrompt(asked, T1).needsMe).toBe(null) // answered
+  }
+  // A dialog's question still clears when its wait ends.
+  const dialog = applyState(fresh(), { status: 'waiting', waitingFor: 'dialog open' }, undefined, T0)
+  expect(applyState(dialog, { status: 'idle' }, undefined, T1).needsMe).toBe(null)
+  // An error or abort wins over the text.
+  expect(applyTurnComplete(fresh(), 'error', T1, false, true).needsMe?.reason).toBe('error')
+  expect(applyTurnComplete(fresh(), 'aborted', T1, false, true).needsMe).toBe(null)
+  // A question asked again keeps its first time, so the wait shows how long it has waited.
+  const again = applyTurnComplete({ ...fresh(), needsMe: { reason: 'question', since: T0 } }, 'answer', T1, false, true)
+  expect(again.needsMe?.since).toBe(T0)
+})
+
+test("a peer's turn keeps an asked question; a dialog answered in a peer's turn still clears", () => {
+  const asked = applyTurnComplete(applyState(fresh(), { status: 'busy' }, undefined, T0), 'answer', T0, false, true)
+  expect(applyPrompt(asked, T1, true).needsMe?.reason).toBe('question') // a peer wrote
+  expect(applyPrompt(asked, T1).needsMe).toBe(null) // the person wrote
+  const busy = applyState(asked, { status: 'busy' }, undefined, T1, true)
+  expect(busy.needsMe?.reason).toBe('question')
+  expect(applyTurnComplete(busy, 'answer', T1, true).needsMe?.reason).toBe('question') // not "finished"
+  expect(applyTurnComplete(busy, 'error', T1, true).needsMe?.reason).toBe('error')
+  // A dialog is a live wait: when it ends in busy, it was answered, peer turn or not.
+  const dialog = applyState(fresh(), { status: 'waiting', waitingFor: 'dialog open' }, undefined, T0, true)
+  expect(applyState(dialog, { status: 'busy' }, undefined, T1, true).needsMe).toBe(null)
 })
 
 test('banner text names the session and reason, folder when untitled', () => {
