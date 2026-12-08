@@ -635,6 +635,34 @@ test('focus view: one go-back hint (the host\'s), the title once, and a list win
   await narrow.unmount()
 })
 
+test('a click (or Enter) on a docked row opens the focus view on it; bar buttons and focus-view picks do not', async ($, on) => {
+  const w = world(on, { agents: FLEET14 })
+  await $.session.start(START)
+  const dock = await $.ui.mount(paneAt(110))
+  // The docked pane says how.
+  expect(await dock.find({ type: 'Text', text: /^Click a session \(or Enter on it\) to preview it on the left/ })).toBeDefined()
+  const opens = () => w.opened.filter(o => o['placement'] === 'full').length
+  const before = opens()
+  // A bar button acts as before and never opens the focus view.
+  await dock.press({ key: 'msg-aaaa1111-x' })
+  expect(w.filled.at(-1)).toBe('Tell "test-a": ')
+  expect(opens()).toBe(before)
+  // A row press: that row is selected and the focus view opens (full window, focused).
+  await dock.press({ key: 'row-eeee5555-x' })
+  expect(opens()).toBe(before + 1)
+  expect(w.opened.at(-1)).toMatchObject({ id: 'fleet', placement: 'full', focus: true })
+  expect(actions(await dock.findAll({ type: 'Button' })).every(a => a[1] === 'eeee5555-x')).toBe(true)
+  await dock.unmount()
+  // In the focus view the preview is that row; picking another only changes the preview, no new open.
+  const ui = await $.ui.mount(focusAt(200))
+  expect(await ui.find({ type: 'Text', text: 'EM security review' })).toBeDefined()
+  await ui.press({ key: 'row-ffff6666-x' })
+  expect(await ui.find({ type: 'Text', text: 'Data dictionary diff' })).toBeDefined()
+  expect(opens()).toBe(before + 1)
+  expect(await ui.find({ type: 'Text', text: /^Click a session/ })).toBeUndefined() // the docked hint only
+  await ui.unmount()
+})
+
 test('helpers: launch output, marker, slugs, the shell pattern, worktree problems', () => {
   expect(launchedId('Starting background service…\nbackgrounded · e2181fcb · test-a\n')).toBe('e2181fcb')
   expect(launchedId('Workspace not trusted.')).toBe(null)

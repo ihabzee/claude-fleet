@@ -23,7 +23,7 @@ import {
   type Brain,
 } from './brain'
 import { paneHeader, paneRows, selfLine } from './fleet'
-import { BAR_BORDER, BAR_CHROME, BUTTON_GAP, DISMISS, FOCUS_GAP, FOCUS_HEADER_BUTTONS, PREVIEW_HEADING, PREVIEW_LABEL, SCROLL_MARKS, ensureVisible, focusLayout, itemHeight, listItems, maxOffset, previewLines, previewRows, scrollStep, windowCount, STOPPED_STYLE, disabledActions, HEADER_BUTTONS, REVIEW_HINT, STOP, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, reachToast, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
+import { BAR_BORDER, BAR_CHROME, BUTTON_GAP, DISMISS, dockHint, FOCUS_GAP, FOCUS_HEADER_BUTTONS, PREVIEW_HEADING, PREVIEW_LABEL, SCROLL_MARKS, ensureVisible, focusLayout, itemHeight, listItems, maxOffset, previewLines, previewRows, scrollStep, windowCount, STOPPED_STYLE, disabledActions, HEADER_BUTTONS, REVIEW_HINT, STOP, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, reachToast, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
 
 export const PANE = 'fleet'
 const rowsRef = { plugin: 'fleet', key: 'rows' } as const
@@ -223,9 +223,17 @@ async function dismissSession($: EngineInterface, row: PaneRow): Promise<void> {
   await refresh($)
 }
 
-/** A row picked: select it, and in the focus view move the list window as little as it takes to show it. */
-async function selectRow($: EngineInterface, sessionId: string): Promise<void> {
+/**
+ * A row picked: select it. From the docked pane (`openFocus`), also open the focus view with it in the preview (the
+ * person's call, DECISIONS "Focus"): a row's press is a click or Enter on it, never an arrow, so moving through the
+ * list with the arrows doesn't jump to the full window. In the focus view a pick only changes the preview.
+ */
+async function selectRow($: EngineInterface, sessionId: string, openIt = false): Promise<void> {
   await update($, selectedRef, () => sessionId)
+  if (openIt) {
+    await openFocus($)
+    return
+  }
   followSelection = true
   const win = focusWin
   if (win === null) return
@@ -367,7 +375,7 @@ export function registerBrain(on: On): void {
       const head = rowHead(r.name, r.status, inner)
       const detail = head.statusBelow ? `${r.status} · ${r.line}` : r.line
       return (
-        <Button key={`row-${r.sessionId}`} label={`${r.name}: ${r.status}`} onPress={() => selectRow($, r.sessionId)}>
+        <Button key={`row-${r.sessionId}`} label={`${r.name}: ${r.status}`} onPress={() => selectRow($, r.sessionId, !isFocus)}>
           <Box flexDirection="column" width={inner}>
             <Box justifyContent="space-between" columnGap={2}>
               <Text bold color={needsColor(r)}>
@@ -628,6 +636,7 @@ export function registerBrain(on: On): void {
     return (
       <Box flexDirection="column" width={width}>
         {headerView(width)}
+        {rows.length > 0 && <Text dimColor>{dockHint(width)}</Text>}
         {selfView(width)}
         {listView(width, true)}
         {rows.length > 0 && bar(target, width)}

@@ -113,6 +113,12 @@ export PLAYWRIGHT=~/.npm/_npx/<hash>/node_modules/playwright     # any playwrigh
   that session's id, name and messaging socket.
 - The rig session is interactive and real (it shows in `claude agents`). Stop it when done.
 
+### Run, 2026-12-08: focus from a docked click
+
+On main (5edfa40) a docked row click only selected the row. After the change, at 200 and 110 columns, a real click on
+a docked row opened the focus view with that session on the left. A click on the bar's `[ Message ]` only filled the
+prompt. Esc went back.
+
 ### Run, 2026-12-08: focus
 
 Review fixes: in a 30-row window the list showed `↓ 8 more`. Six wheel ticks over it moved only the list (`↑ 4 more`) while

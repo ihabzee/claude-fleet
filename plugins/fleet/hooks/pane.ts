@@ -387,3 +387,11 @@ export function previewRows(r: PaneRow | null, width: number): number {
   const bar = 2 + (r.needsReason === 'finished' ? 1 : 0) + result + 1 + layout.lines.length + (layout.stopOwnLine ? 1 : 0)
   return 1 + 1 + 1 + 1 + fields + 1 + bar
 }
+
+/** The docked pane's line under its header, how to see a session's card in the main area: the longest that fits. */
+export const DOCK_HINTS = [
+  'Click a session (or Enter on it) to preview it on the left \u00b7 Esc returns',
+  'Click a session to preview it on the left',
+  'Click a session to preview it',
+] as const
+export const dockHint = (room: number): string => clip(DOCK_HINTS.find(h => h.length <= room) ?? DOCK_HINTS[2], room)
