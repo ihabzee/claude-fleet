@@ -4,6 +4,9 @@
 RIG="$(cd "$(dirname "$0")/.." && pwd)"
 case "$1" in
   agents) cat "$RIG/out/agents.json"; exit 0 ;;
+  # out/attach-ok names the one real test-* session Open may attach (to try Open from the pane for real).
+  attach) if [ -n "$2" ] && [ "$2" = "$(cat "$RIG/out/attach-ok" 2>/dev/null)" ]; then exec "$HOME/.local/bin/claude" "$@"; fi
+    echo "pane rig: refused claude attach $2" >&2; exit 1 ;;
   stop|rm|attach|respawn|kill|--bg|--background) echo "pane rig: refused claude $1" >&2; exit 1 ;;
 esac
 exec "$HOME/.local/bin/claude" "$@"

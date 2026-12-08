@@ -30,6 +30,8 @@ function toHtml(ansi) {
       st.italic ? 'font-style:italic' : '', st.underline ? 'text-decoration:underline' : ''].filter(Boolean).join(';')
     return `<span style="${css}">`
   }
+  // OSC sequences (hyperlinks: ESC ] 8 ; … ST) carry no text: drop them whole, ended by BEL or by ESC \.
+  ansi = ansi.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
   for (const part of ansi.split(/(\x1b\[[0-9;:]*m)/)) {
     const m = /^\x1b\[([0-9;:]*)m$/.exec(part)
     if (!m) { out += open() + esc(part.replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07/g, '')) + '</span>'; continue }

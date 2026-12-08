@@ -11,6 +11,8 @@ import { checkWorktree, type WorktreeCheck } from './worktree'
 
 export const MARKER = '.fleet-brain'
 const RENAMES = 'renames'
+/** The brain's own map of finishes the person marked seen: session id → that finish's `since`. */
+const SEEN = 'seen'
 const MIGRATIONS = 'migrations'
 const CONFIRM = 'Do it'
 const CANCEL = 'Cancel'
@@ -71,15 +73,34 @@ async function renames($: EngineInterface): Promise<Record<string, string>> {
   return ((await $.store.get(RENAMES)) as Record<string, string> | undefined) ?? {}
 }
 
+async function seenMap($: EngineInterface): Promise<Record<string, string>> {
+  return ((await $.store.get(SEEN)) as Record<string, string> | undefined) ?? {}
+}
+
+/**
+ * The person looked at a finished session's result (Seen in the pane): that finish needs nobody now. Kept in the
+ * brain's own key, not on the card (each card has one writer, its session). A later finish has a new `since`, so it
+ * shows again. Entries for sessions no longer listed are dropped on the way.
+ */
+export async function markSeen($: EngineInterface, brain: Brain, sessionId: string): Promise<boolean> {
+  const rows = await fleetRows($, brain)
+  const finish = rows.find(r => r.sessionId === sessionId)?.needsMe
+  if (finish?.reason !== 'finished') return false
+  const known = new Set(rows.map(r => r.sessionId))
+  const kept = Object.fromEntries(Object.entries(await seenMap($)).filter(([id]) => known.has(id)))
+  await $.store.set(SEEN, { ...kept, [sessionId]: finish.since })
+  return true
+}
+
 /**
  * Every session the fleet knows: live ones, and background ones that stopped (idle background sessions stop after
  * about an hour; `claude attach <id>` resumes them). `--all` lists both; a live row wins over a stopped one.
  */
 export async function fleetRows($: EngineInterface, brain: Brain): Promise<Row[]> {
-  const [cards, all, names] = await Promise.all([readCards($), listAgents($, true), renames($)])
-  const seen = new Set<string>()
-  const agents = all.filter(a => (seen.has(a.sessionId) ? false : (seen.add(a.sessionId), true)))
-  return joinFleet(cards, agents, names, brain.selfId)
+  const [cards, all, names, seen] = await Promise.all([readCards($), listAgents($, true), renames($), seenMap($)])
+  const listed = new Set<string>()
+  const agents = all.filter(a => (listed.has(a.sessionId) ? false : (listed.add(a.sessionId), true)))
+  return joinFleet(cards, agents, names, brain.selfId, seen)
 }
 
 /** Drops cards of sessions that are gone (DECISIONS S1: entries outlive their sessions). */

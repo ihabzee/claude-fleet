@@ -276,7 +276,7 @@ const paneAt = (columns: number) =>
   }) as never
 
 type Found = { key: string | undefined }
-const ACTION_KEY = /^(open|msg|hand|ren|stop)-(.+)$/
+const ACTION_KEY = /^(seen|open|msg|hand|ren|stop)-(.+)$/
 /** The action bar's buttons, as [action, session id]. */
 const actions = (buttons: Found[]): string[][] =>
   buttons.flatMap(b => {
@@ -376,13 +376,59 @@ test("the brain's own question shows at the top of its pane; a finish doesn't; t
   const ui = await $.ui.mount(paneAt(110))
   expect((await ui.find({ key: 'self' }))?.text).toBe('This brain needs you (question, 3m): answer below.')
   // The bar says how to get to the selected session.
-  expect(await ui.find({ type: 'Text', text: 'Open attaches it · or: claude attach aaaa1111' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Open: this terminal switches to it; ← then Esc comes back here · or: claude attach aaaa1111' })).toBeDefined()
   await ui.press({ key: 'row-cccc3333-x' })
   expect(await ui.find({ type: 'Text', text: 'A Terminal window: switch to it to answer.' })).toBeDefined()
   // The brain finished (every brain answer does): no line.
   w.store.set('card:brain-x', own({ reason: 'finished', since: '2026-12-07T21:59:00Z' }))
   await refreshPane(ui)
   expect(await ui.find({ key: 'self' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a finished session is under Review with its whole result in the bar; Seen clears it without stopping it', async ($, on) => {
+  const w = world(on, { agents: FLEET14 })
+  const result = 'Log audit done: no legit traffic blocked in 24h; 3 bot IPs denied; frontend flipped at 11:40 and the 403 rate is flat'
+  w.store.set('card:dddd4444-x', {
+    ...newCard('dddd4444-x', 'background', { cwd: '/Users/me/php/redcap', repoRoot: null, branch: null, worktree: null }, '2026-12-07T21:00:00Z'),
+    title: 'REDCap upgrade 15.2',
+    state: result,
+    needsMe: { reason: 'finished', since: '2026-12-07T21:15:00Z' },
+  })
+  await $.session.start(START)
+  const ui = await $.ui.mount(paneAt(82))
+  expect(await ui.find({ type: 'Text', text: 'Fleet · 14 · 2 need you · 1 to review' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Review · 1 · done: read the result, then Seen' })).toBeDefined()
+  await ui.press({ key: 'row-dddd4444-x' })
+  // The whole result, wrapped inside the bar; Seen first.
+  const box = await ui.find({ key: 'result' })
+  const lines = ((box?.children ?? []) as unknown[]).map(allText)
+  expect(lines.length).toBe(2)
+  expect(lines.join(' ')).toBe(`Result: ${result}`)
+  for (const l of lines) expect(l.length).toBeLessThanOrEqual(80 - 4)
+  expect(actions(await ui.findAll({ type: 'Button' })).map(a => a[0])).toEqual(['seen', 'open', 'msg', 'hand', 'ren', 'stop'])
+  // Seen is the primary button for a Review item; Open is not.
+  expect((await ui.find({ key: 'seen-dddd4444-x' }))?.props['variant']).toBe('primary')
+  expect((await ui.find({ key: 'open-dddd4444-x' }))?.props['variant']).toBeUndefined()
+  // One row at 82 columns: Seen, the four and Stop.
+  expect(await ui.find({ key: 'bar-stop' })).toBeUndefined()
+  const frame = async () => (await ui.find({ key: 'bar' }))?.props['borderColor']
+  expect(await frame()).toBe('suggestion')
+  await ui.press({ key: 'seen-dddd4444-x' })
+  expect(w.store.get('seen')).toEqual({ 'dddd4444-x': '2026-12-07T21:15:00Z' })
+  // Now idle: the frame stays the neutral selection colour (it used to turn the red-pink accent).
+  expect(await frame()).toBe('suggestion')
+  for (const key of ['row-aaaa1111-x', 'row-bbbb2222-x', 'row-cccc3333-x']) {
+    await ui.press({ key }) // permission, working, a window
+    expect(await frame()).toBe('suggestion')
+  }
+  await ui.press({ key: 'row-dddd4444-x' })
+  expect(await ui.find({ type: 'Text', text: /^Review/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: 'Fleet · 14 · 2 need you' })).toBeDefined()
+  // Still selected and still live: nothing was stopped or sent.
+  expect(actions(await ui.findAll({ type: 'Button' })).every(a => a[1] === 'dddd4444-x')).toBe(true)
+  expect(w.argv.some(a => a[1] === 'stop' || a[1] === 'rm')).toBe(false)
+  expect(w.filled).toEqual([])
   await ui.unmount()
 })
 

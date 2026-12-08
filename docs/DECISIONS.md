@@ -16,7 +16,7 @@ removed by recorded id.
 | S2 | Can a mod set the session name? Native re-titles? | **No** and **no** | `--name` at launch and migration; card title separate |
 | S3 | Which events say "needs me"? | **`session.state`** `waiting` + `waitingFor` | Native hook; `agents --json` as a cross-check |
 | S4 | Native notification from a bg session? | **`$.ui.notify` no**, `osascript` exits 0 | `osascript` via `$.process.run` (banner: ⏳ your check) |
-| S5 | Can a pane trigger an attach? | No API for it (types) | ⏳ your check; plan: **Open** copies `claude attach <name>` |
+| S5 | Can a pane trigger an attach? | **Yes**: `$.process.run(['claude','attach',id], { terminal: true })` (verified in the pane rig, 2026-12-08) | **Open** switches the terminal to the session; ← then Esc returns. Copies the command when it can't |
 | S6 | Does a bg session act on SendMessage? `--bg --resume --name`? | **Yes** and **yes** | SendMessage for tasks; migration command confirmed |
 | S7 | Hooks, tools, prompt sections in bg sessions? | Native hooks and tools **yes**. `classic.*` and `prompt.compose` **skipped** (everywhere) | No `classic.*` and no `prompt.compose`; rules go in the tool description |
 | S8 | `--bg --worktree`, `claude rm` and worktrees? | ⏳ blocked on trust of `sandbox/repo` | See S11 |
@@ -227,8 +227,8 @@ cell from Rename, and 14 identical bars made a wall with nothing to aim at. The 
   dim on the second, a blank line between sessions. The whole 2-line block is the click target. A misclick there
   picks a row and does nothing else, and the pick shows at once (`▶` on the row and in the bar).
 - **One action bar**, fixed under a scrolling list (`overflowY="scroll"`), so a re-sort never moves it. It is framed
-  and titled with the selected session: `▶ name · status · folder`, its border coloured like the name (red:
-  permission or error, yellow: question or finished). Buttons have 2 cells between them.
+  and titled with the selected session: `▶ name · status · folder`. Buttons have 2 cells between them. (Superseded
+  in "Review": the frame is one neutral colour, and the gap tightens to 1 to keep one row.)
 - **Stop** is last, pushed to the far right (at least 4 cells from Rename, its own line when that doesn't fit) and
   red. A Terminal window gets no Stop, because the brain can't stop one: `close its window to stop` takes its place.
   Stop still only fills the prompt, and that action is always confirmed.
@@ -299,7 +299,7 @@ it. The brain never lists itself (`joinFleet` drops `selfId`), so its own questi
 - **The why.** A needs-you row's detail line leads with what the session said (its card state), then where it is.
   In the digest, a finished or errored line ends with what it reported:
   `SSO renewal (finished, 2h) · redcapcloud — New SAML cert installed…`. The action bar has a line on how to reach
-  the session: `Open attaches it · or: claude attach <id>` (Open itself is still ⏳, see S5), or for a window,
+  the session: `Open attaches it · or: claude attach <id>` (since spelled out further and verified: see "Review"), or for a window,
   `A Terminal window: switch to it to answer.`
 
 **Verified.**
@@ -310,3 +310,59 @@ it. The brain never lists itself (`joinFleet` drops `selfId`), so its own questi
 - Mounted pane: the brain's line for a question and none for a finish, and the hint for both kinds.
 - End to end: `test-q2` (same prompt as `test-q1`, fixed code) gave card `question`, still there after idle. The rig
   brain ending a reply with a question made its pane show the line ([shot](pane/needs-brain-question.png)).
+
+## Review: a finished session is not an ask (2026-12-08)
+
+Asked for by the brain after the person used the merged pane: "i am still confused about needs you and i still
+[can't] see or do action on it". The direction (Review apart from the asks, the whole result, Seen, Open spelled out)
+was approved by the person through the brain.
+
+**Reproduced** in the rig (`SCENARIO=review node make-fleet.mjs`): two finished sessions sat under "Needs you" in alarm
+yellow, their results cut at one line, the bar showing no result, and nothing to clear them.
+
+![before](pane/review-before.png)
+
+Found while reproducing: the results go **stale** because `applyFallback` returned early for a self-reported card,
+so a turn's final answer never replaced a report made mid-turn. r2p2's card still said "waiting on DNS owner…"
+after it had gone on to finish a log audit.
+
+**Decision.**
+- **Two groups.** "Needs you" holds only the asks: permission, question, error, in red or yellow. "Review" holds the
+  finished ones, in blue, with the status `done · 45m` and the heading `Review · 2 · done: read the result, then
+  Seen`. Header and digest count them apart: `Fleet · 14 · 1 needs you · 2 to review`, with `Review (done):` as its
+  own digest section.
+- **The whole result.** The bar shows the selected session's latest state in full: the card's `state`, at most 160
+  characters, wrapped to at most 3 lines (`wrapText`). It is labelled `Result:` for a finished session and `Latest:`
+  otherwise. It is the same privacy-checked line as before: no new reply text reaches the card or the pane.
+- **A fresh result.** At turn end, a self-reported card takes the final answer's first substantive prose line as its
+  state (`withResult`): lines ending in ":" are skipped, under 20 characters ("Done.") leaves the state as it was, and
+  it is privacy-checked and clipped like every state. Title and topic stay the session's own.
+- **Seen**, first in the bar for a finished session, clears it from Review **without touching the session**. It is
+  kept in the brain's own store key `seen` (session id → that finish's `since`), not on the card, because each card
+  has one writer, its session. A later finish has a new `since`, so it shows again. Seen applies to a finish only,
+  never to an ask. It is view state like Group, so it isn't a policy action and isn't confirmed or audited.
+- **Open, spelled out.** The bar says `Open: this terminal switches to it; ← then Esc comes back here · or: claude
+  attach <id>`. **S5 is now verified**: in the rig (fullscreen), Open on a real `test-*` session handed the terminal
+  to `claude attach` and that session filled the screen ([shot](pane/open-attached.png)). ← opened Claude Code's
+  agent view, and Esc came back to the brain.
+
+![after](pane/review-after.png)
+
+**Nits from the person's review of the screenshots (same PR).**
+- **The frame is one neutral colour** (`suggestion`, blue) in every state. It used to follow the name's colour, or
+  fall back to `claude`, the red-pink accent, for an idle selection: after Seen the frame turned red. Red now means
+  Stop or danger only. How much a session needs you shows on its name (red permission/error, yellow question, blue
+  review).
+- **One button row at the usual widths.** With Seen, the five buttons and Stop need 73 columns at the old spacing, so
+  Stop wrapped in a 160-column terminal's dock. The bar now keeps 2 cells between buttons when the whole row fits,
+  tightens to 1 to keep one row (never `][`), and wraps only below that. Stop keeps at least 3 cells and the right
+  edge. A Review row fits one row from 68 columns (roomy from 72), others from 59 (roomy from 62). The dock asks for
+  80 columns. At a 110-column terminal it wraps to two rows, with Stop at the right of the last
+  ([narrow](pane/review-narrow.png), [wide](pane/review-wide.png)).
+- **Seen is the primary button** on a Review item (Open is on every other row).
+
+**Verified.** Unit tests cover the groups, header, digest, the seen filter (this finish only; a new one shows again;
+never an ask), wrapping, the hint, Seen first in the bar, and the result at turn end. Mounted pane: the Review
+heading, the whole result in 2 lines at 82 columns, Seen storing the finish's `since`, the row leaving Review while
+staying selected, and nothing stopped or sent. In the rig, a **real click** on Seen moved r2p2 out of Review
+(`1 to review`) and kept it selected as idle ([shot](pane/review-seen.png)).

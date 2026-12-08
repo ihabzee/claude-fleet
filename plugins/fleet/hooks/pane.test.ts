@@ -3,11 +3,14 @@ import { expect, test } from 'claude-code/testing'
 import type { PaneRow } from '../types'
 import {
   ACTIONS,
+  BAR_BORDER,
   BAR_CHROME,
   MAX_WIDTH,
   MIN_WIDTH,
   STOP,
+  SEEN,
   WINDOW_NOTE,
+  actionsFor,
   barLayout,
   barLineWidth,
   barRows,
@@ -17,38 +20,67 @@ import {
   contentWidth,
   listRows,
   nextSelection,
+  openHint,
+  primaryAction,
+  resultLabel,
   rowHead,
   selectedRow,
+  WANTED_COLUMNS,
   wantedRows,
+  wrapText,
 } from './pane'
 
 const row = (id: string, group = 'Idle', kind: PaneRow['kind'] = 'background'): PaneRow => ({
   sessionId: id, shortId: id.slice(0, 8), name: `session ${id}`, kind, folder: 'redcap', branch: null,
-  status: 'idle', line: 'redcap', needsReason: null, group,
+  status: 'idle', line: 'redcap', needsReason: null, group, result: '',
 })
 
-test('the bar keeps every line inside the pane, Stop apart from the four, at every width', () => {
-  for (const width of [MIN_WIDTH, 28, 34, 40, 45, 50, 55, 60, 62, 64, 70, 80, 110, MAX_WIDTH]) {
+test('the bar keeps every line inside the pane, Stop apart, at every width, with or without Seen', () => {
+  for (const width of [MIN_WIDTH, 28, 34, 40, 45, 50, 55, 56, 59, 60, 62, 64, 67, 68, 70, 72, 80, 110, MAX_WIDTH]) {
     for (const tail of [buttonWidth(STOP.label), WINDOW_NOTE.length]) {
-      const b = barLayout(width, tail)
-      expect(b.lines.flat()).toEqual(ACTIONS.map(a => a.id)) // all four, in order, once
-      b.lines.forEach((ids, i) => {
-        const withTail = i === b.lines.length - 1 && !b.stopOwnLine
-        expect(barLineWidth(ids, withTail ? tail : 0)).toBeLessThanOrEqual(width - BAR_CHROME)
-      })
+      for (const actions of [ACTIONS, actionsFor({ needsReason: 'finished' })]) {
+        const b = barLayout(width, tail, actions)
+        expect(b.lines.flat()).toEqual(actions.map(a => a.id)) // all of them, in order, once
+        b.lines.forEach((ids, i) => {
+          const withTail = i === b.lines.length - 1 && !b.stopOwnLine
+          expect(barLineWidth(ids, withTail ? Math.min(tail, width - BAR_CHROME) : 0, b.gap)).toBeLessThanOrEqual(width - BAR_CHROME)
+        })
+        expect(b.gap).toBeGreaterThanOrEqual(1) // never `][`
+      }
     }
   }
 })
 
-test('the bar is one line from 64 columns, Stop drops to its own line below, the four split at 40', () => {
-  expect(barLayout(80, buttonWidth(STOP.label))).toEqual({ lines: [['open', 'msg', 'hand', 'ren']], stopOwnLine: false })
-  expect(barLayout(64, buttonWidth(STOP.label)).stopOwnLine).toBe(false)
-  expect(barLayout(62, buttonWidth(STOP.label))).toEqual({ lines: [['open', 'msg', 'hand', 'ren']], stopOwnLine: true })
-  expect(barLayout(40, buttonWidth(STOP.label)).lines).toEqual([['open', 'msg', 'hand'], ['ren']])
+test('the bar is one row at the usual widths: roomy when it fits, tight before it wraps, Stop apart', () => {
+  const stop = buttonWidth(STOP.label)
+  const one = (ids: string[], gap: number) => ({ lines: [ids], stopOwnLine: false, gap })
+  const four = ['open', 'msg', 'hand', 'ren']
+  expect(barLayout(80, stop)).toEqual(one(four, 2))
+  expect(barLayout(62, stop)).toEqual(one(four, 2))
+  expect(barLayout(61, stop)).toEqual(one(four, 1))
+  expect(barLayout(59, stop)).toEqual(one(four, 1))
+  expect(barLayout(58, stop)).toEqual({ lines: [four], stopOwnLine: true, gap: 2 }) // narrow: Stop on its own line
+  expect(barLayout(40, stop).lines).toEqual([['open', 'msg', 'hand'], ['ren']])
+  // A Review row (Seen first): one row from 68, roomy from 72; the dock asks for 80.
+  const review = actionsFor({ needsReason: 'finished' })
+  const five = ['seen', ...four]
+  expect(barLayout(80, stop, review)).toEqual(one(five, 2))
+  expect(barLayout(72, stop, review)).toEqual(one(five, 2))
+  expect(barLayout(71, stop, review)).toEqual(one(five, 1))
+  expect(barLayout(68, stop, review)).toEqual(one(five, 1))
+  expect(barLayout(67, stop, review).lines.length + (barLayout(67, stop, review).stopOwnLine ? 1 : 0)).toBeGreaterThan(1)
+  expect(WANTED_COLUMNS - 2).toBeGreaterThanOrEqual(72)
   expect(barTail('background')).toBe(8)
   expect(barTail('interactive')).toBe(WINDOW_NOTE.length)
-  expect(barRows(80)).toBe(5)
-  expect(barRows(62)).toBe(6)
+  expect(barRows(80)).toBe(8)
+  expect(barRows(58)).toBe(9)
+})
+
+test('the bar frame is one neutral colour in every state; the primary button is Seen for Review, else Open', () => {
+  expect(BAR_BORDER).not.toBe('error')
+  expect(BAR_BORDER).not.toBe('claude')
+  expect(primaryAction({ needsReason: 'finished' })).toBe('seen')
+  for (const needsReason of [null, 'permission', 'question', 'error'] as const) expect(primaryAction({ needsReason })).toBe('open')
 })
 
 test('the selection follows the session id, never a position, and never slides to a neighbour', () => {
@@ -83,7 +115,7 @@ test('content width is clamped to 22..120; the pane asks for its rows, capped', 
   expect(listRows(fourteen)).toBe(3 * 2 + 14 * 2 + 11)
   expect(listRows([])).toBe(1)
   expect(wantedRows(fourteen, 80)).toBe(48)
-  expect(wantedRows(fourteen.slice(0, 2), 80)).toBe(1 + (2 + 4 + 1) + 5)
+  expect(wantedRows(fourteen.slice(0, 2), 80)).toBe(1 + (2 + 4 + 1) + 8)
 })
 
 test('a row head fits its width: name first, then status, else the status moves to the detail line', () => {
@@ -99,4 +131,36 @@ test('a row head fits its width: name first, then status, else the status moves 
   }
   expect(rowHead(name, status, 21).statusBelow).toBe(true)
   expect(rowHead('Jen request', 'question · 40m', 37)).toEqual({ name: 'Jen request', status: 'question · 40m', statusBelow: false })
+})
+
+test('a result wraps into at most 3 lines of the bar, each inside its width, cut with … when longer', () => {
+  const text = 'Policy + LB built and tested; waiting on DNS owner for cert CNAMEs, then flip the frontend and watch the 403 rate'
+  for (const width of [18, 30, 56, 104]) {
+    const lines = wrapText(text, width)
+    expect(lines.length).toBeLessThanOrEqual(3)
+    for (const l of lines) expect(l.length).toBeLessThanOrEqual(width)
+  }
+  expect(wrapText(text, 104)).toEqual([
+    'Policy + LB built and tested; waiting on DNS owner for cert CNAMEs, then flip the frontend and watch the',
+    '403 rate',
+  ])
+  expect(wrapText(text, 30).at(-1)?.endsWith('…')).toBe(true)
+  expect(wrapText('a'.repeat(25), 10)).toEqual(['aaaaaaaaaa', 'aaaaaaaaaa', 'aaaaa'])
+  expect(wrapText('', 20)).toEqual([])
+})
+
+test('a finished row gets Seen first; Open says what it does, with the shell command when it fits', () => {
+  expect(actionsFor({ needsReason: 'finished' }).map(a => a.id)).toEqual(['seen', 'open', 'msg', 'hand', 'ren'])
+  expect(actionsFor({ needsReason: 'question' })).toEqual(ACTIONS)
+  expect(actionsFor({ needsReason: null })).toEqual(ACTIONS)
+  const b = barLayout(62, buttonWidth(STOP.label), actionsFor({ needsReason: 'finished' }))
+  expect(b.lines.flat()).toEqual(['seen', 'open', 'msg', 'hand', 'ren'])
+  b.lines.forEach(ids => expect(barLineWidth(ids)).toBeLessThanOrEqual(62 - BAR_CHROME))
+  expect(SEEN.label).toBe('Seen')
+  expect([resultLabel({ needsReason: 'finished' }), resultLabel({ needsReason: null })]).toEqual(['Result', 'Latest'])
+  const bg = { kind: 'background' as const, shortId: '1ab7a221' }
+  expect(openHint(bg, 104)).toBe('Open: this terminal switches to it; ← then Esc comes back here · or: claude attach 1ab7a221')
+  expect(openHint(bg, 70)).toBe('Open: this terminal switches to it; ← then Esc comes back here')
+  expect(openHint(bg, 30).length).toBeLessThanOrEqual(30)
+  expect(openHint({ kind: 'interactive', shortId: 'x' }, 104)).toBe('A Terminal window: switch to it to answer.')
 })
