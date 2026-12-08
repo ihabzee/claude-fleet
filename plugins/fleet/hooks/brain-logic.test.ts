@@ -1,0 +1,139 @@
+import { expect, test } from 'claude-code/testing'
+
+import type { Card } from '../types'
+import { newCard } from './card'
+import { age, digest, gcKeys, groupRows, joinFleet, parseAgents, resolveTarget, type Agent } from './fleet'
+import { decide, parsePolicy, payloadHash, type Policy } from './policy'
+
+// --- policy --------------------------------------------------------------------------------
+
+const POLICY: Policy = {
+  mode: 'dispatcher',
+  actions: { start: 'confirm', send: 'confirm', handoff: 'confirm', rename: 'confirm', stop: 'confirm', migrate: 'confirm' },
+  alwaysConfirm: ['prod', 'stop'],
+  prodPatterns: ['kubectl', 'gcloud', 'helm', 'docker push', 'terraform apply', 'deploy', 'production', '\\bprod\\b', 'som-prod'],
+}
+const target = (name: string, payload = '') => ({ name, payload })
+
+test('dispatcher confirms every action; prod payloads are labelled', () => {
+  expect(decide(POLICY, 'send', target('test-a', 'run the tests'))).toEqual({ verdict: 'confirm', isProd: false, reason: 'policy confirms send' })
+  expect(decide(POLICY, 'send', target('test-a', 'kubectl rollout restart')).isProd).toBe(true)
+  expect(decide(POLICY, 'send', target('OOM on som-prod', 'check it')).isProd).toBe(true)
+  expect(decide(POLICY, 'send', target('test-a', 'reproduce it')).isProd).toBe(false)
+})
+
+test('orchestrator auto-runs, but stop and prod stay confirmed', () => {
+  const auto: Policy = { ...POLICY, mode: 'orchestrator', actions: { send: 'auto', stop: 'auto', start: 'auto' } }
+  expect(decide(auto, 'send', target('test-a', 'run tests')).verdict).toBe('auto')
+  expect(decide(auto, 'stop', target('test-a')).verdict).toBe('confirm')
+  expect(decide(auto, 'send', target('test-a', 'helm upgrade')).verdict).toBe('confirm')
+  expect(decide(auto, 'rename', target('test-a')).verdict).toBe('confirm') // unset → confirm
+  expect(decide({ ...auto, actions: { send: 'deny' } }, 'send', target('test-a')).verdict).toBe('deny')
+})
+
+test('a missing or invalid policy confirms everything; targetPattern denies outsiders', () => {
+  expect(decide('policy.json is not valid JSON', 'send', target('x')).verdict).toBe('confirm')
+  const sandbox: Policy = { ...POLICY, actions: { send: 'auto' }, alwaysConfirm: [], targetPattern: '^test-' }
+  expect(decide(sandbox, 'send', target('Jen request')).verdict).toBe('deny')
+  expect(decide(sandbox, 'send', target('test-a')).verdict).toBe('auto')
+})
+
+test('policy.json is validated', () => {
+  expect(parsePolicy('{')).toBe('policy.json is not valid JSON')
+  expect(parsePolicy(JSON.stringify({ ...POLICY, mode: 'yolo' }))).toBe('mode must be dispatcher or orchestrator')
+  expect(parsePolicy(JSON.stringify({ ...POLICY, actions: { nuke: 'auto' } }))).toBe('unknown action: nuke')
+  expect(parsePolicy(JSON.stringify({ ...POLICY, prodPatterns: ['('] }))).toBe('prodPatterns: not a valid pattern: (')
+  expect(parsePolicy(JSON.stringify(POLICY))).toEqual(POLICY)
+})
+
+test('payload hash is stable, hex, and differs by text', () => {
+  expect(payloadHash('abc')).toBe(payloadHash('abc'))
+  expect(payloadHash('abc')).toMatch(/^[0-9a-f]{16}$/)
+  expect(payloadHash('abc')).not.toBe(payloadHash('abd'))
+})
+
+// --- fleet view ----------------------------------------------------------------------------
+
+const NOW = Date.parse('2026-12-07T22:00:00Z')
+const AGENTS_JSON = JSON.stringify([
+  { id: 'aaaa1111', sessionId: 'aaaa1111-x', name: 'test-a', kind: 'background', state: 'blocked', cwd: '/s/plain', startedAt: NOW - 60_000 },
+  { sessionId: 'bbbb2222-x', name: 'Jen request', kind: 'interactive', status: 'idle', pid: 5, cwd: '/s/redcap', startedAt: NOW - 9 * 86_400_000 },
+  { id: 'cccc3333', sessionId: 'cccc3333-x', name: 'test-c', kind: 'background', state: 'working', cwd: '/s/plain', startedAt: NOW },
+  { id: 'brai0000', sessionId: 'brain-x', name: 'brain', kind: 'background', state: 'working', cwd: '/brain', startedAt: NOW },
+  { name: 'no id' },
+])
+const agents: Agent[] = parseAgents(AGENTS_JSON)
+const cardFor = (sessionId: string, patch: Partial<Card> = {}): Card => ({
+  ...newCard(sessionId, 'background', { cwd: '/s/plain', repoRoot: null, branch: null, worktree: null }, '2026-12-07T21:00:00Z'),
+  ...patch,
+})
+
+test('agents JSON of both kinds parses; rows without a session id are dropped', () => {
+  expect(agents.map(a => [a.shortId, a.kind, a.state])).toEqual([
+    ['aaaa1111', 'background', 'blocked'],
+    ['bbbb2222', 'interactive', 'idle'],
+    ['cccc3333', 'background', 'working'],
+    ['brai0000', 'background', 'working'],
+  ])
+  expect(parseAgents('not json')).toEqual([])
+})
+
+test('the join leaves out the brain, uses renames, and treats a cardless blocked session as needing you', () => {
+  const cards = [cardFor('cccc3333-x', { title: 'Card title', activity: 'busy', state: 'Running tests' })]
+  const rows = joinFleet(cards, agents, { 'bbbb2222-x': 'Jen survey queue' }, 'brain-x')
+  expect(rows.map(r => r.name)).toEqual(['test-a', 'Jen survey queue', 'test-c'])
+  expect(rows[0]?.needsMe?.reason).toBe('permission')
+  expect(rows[2]?.card?.state).toBe('Running tests')
+})
+
+test('targets resolve only by exact id or name; ambiguity is refused with candidates', () => {
+  const rows = joinFleet([], agents, {}, 'brain-x')
+  expect('row' in resolveTarget(rows, 'test-a')).toBe(true)
+  expect('row' in resolveTarget(rows, 'cccc3333')).toBe(true)
+  expect('row' in resolveTarget(rows, 'JEN REQUEST')).toBe(true)
+  const near = resolveTarget(rows, 'test')
+  expect('error' in near && near.error).toContain('Did you mean')
+  const twins = joinFleet([], [...agents, { ...agents[0]!, sessionId: 'dddd-x', shortId: 'dddd4444' }], {}, 'brain-x')
+  const amb = resolveTarget(twins, 'test-a')
+  expect('error' in amb && amb.error).toContain('matches 2 sessions')
+  expect('error' in resolveTarget(rows, 'nothing like it')).toBe(true)
+})
+
+test('the digest lists needs-you first with wait, then working, idle and the idle-7d+ line', () => {
+  const cards = [
+    cardFor('aaaa1111-x', { title: 'OOM', needsMe: { reason: 'permission', since: '2026-12-07T21:48:00Z', tool: 'Bash' } }),
+    cardFor('cccc3333-x', { activity: 'busy', state: 'Running tests' }),
+  ]
+  const text = digest(joinFleet(cards, agents, {}, 'brain-x'), NOW)
+  expect(text).toBe(
+    [
+      'Fleet · 3 sessions · 1 needs you',
+      '',
+      'Needs you:',
+      '  • test-a (permission: Bash, 12m) · plain',
+      '',
+      'Working:',
+      '  • test-c — Running tests',
+      'idle 7d+: 1 session (no action taken)',
+    ].join('\n'),
+  )
+  expect(age(45_000)).toBe('<1m')
+  expect(age(3 * 3_600_000)).toBe('3h')
+  expect(age(3 * 86_400_000)).toBe('3d')
+})
+
+test('pane groups by status or by project folder', () => {
+  const rows = joinFleet([cardFor('cccc3333-x', { activity: 'busy' })], agents, {}, 'brain-x')
+  expect(groupRows(rows, 'status').map(g => [g.label, g.rows.length])).toEqual([['Needs you', 1], ['Working', 1], ['Idle', 1]])
+  expect(groupRows(rows, 'project').map(g => g.label)).toEqual(['plain', 'redcap'])
+})
+
+test('GC drops cards of unknown sessions once ended or a week quiet, never a known session', () => {
+  const cards = [
+    cardFor('aaaa1111-x', { activity: 'ended', endedAt: '2026-11-01T00:00:00Z' }), // known: stays
+    cardFor('gone-1', { activity: 'ended', endedAt: '2026-12-07T21:00:00Z' }), // unknown + ended: goes
+    cardFor('gone-2', { updatedAt: '2026-11-20T00:00:00Z' }), // unknown + quiet 17d: goes
+    cardFor('gone-3', { updatedAt: '2026-12-07T21:00:00Z' }), // unknown but fresh: stays (e.g. not yet listed)
+  ]
+  expect(gcKeys(cards, agents, NOW)).toEqual(['card:gone-1', 'card:gone-2'])
+})

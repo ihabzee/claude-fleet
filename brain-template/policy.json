@@ -1,0 +1,13 @@
+{
+  "mode": "dispatcher",
+  "actions": {
+    "start": "confirm",
+    "send": "confirm",
+    "handoff": "confirm",
+    "rename": "confirm",
+    "stop": "confirm",
+    "migrate": "confirm"
+  },
+  "alwaysConfirm": ["prod", "stop"],
+  "prodPatterns": ["kubectl", "gcloud", "helm", "docker push", "terraform apply", "deploy", "production", "\\bprod\\b", "som-prod"]
+}

@@ -1,0 +1,24 @@
+{
+  "mode": "orchestrator",
+  "actions": {
+    "start": "auto",
+    "send": "auto",
+    "handoff": "auto",
+    "rename": "auto",
+    "stop": "auto",
+    "migrate": "auto"
+  },
+  "alwaysConfirm": [],
+  "prodPatterns": [
+    "kubectl",
+    "gcloud",
+    "helm",
+    "docker push",
+    "terraform apply",
+    "deploy",
+    "production",
+    "\\bprod\\b",
+    "som-prod"
+  ],
+  "targetPattern": "^test-"
+}

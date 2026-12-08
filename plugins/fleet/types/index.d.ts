@@ -50,8 +50,28 @@ export type Card = {
   endedAt: string | null
 }
 
+/** One pane row as the brain draws it: a live session joined with its card. */
+export type PaneRow = {
+  sessionId: string
+  shortId: string
+  name: string
+  kind: 'background' | 'interactive'
+  folder: string
+  branch: string | null
+  status: string
+  line: string
+  needsReason: NeedsReason | null
+  group: string
+}
+
 declare module 'claude-code' {
   interface PluginState {
+    fleet: {
+      /** The brain pane's rows, refreshed every few seconds in brain mode. */
+      rows: PaneRow[]
+      header: string
+      group: 'status' | 'project'
+    }
     'fix-ledger': { items: { stage: string }[]; root: string }
   }
 }

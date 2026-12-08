@@ -1,0 +1,238 @@
+// The brain's view of the fleet: cards joined with `claude agents --json`, the digest, GC and target lookup.
+// Pure: no engine calls.
+import type { Card, NeedsMe, PaneRow } from '../types'
+import { clip, compareForDigest, displayName } from './card'
+
+/** One row of `claude agents --json`: background rows carry `id` and `state`, interactive ones `pid` and `status`. */
+export type Agent = {
+  sessionId: string
+  shortId: string
+  name: string
+  kind: 'background' | 'interactive'
+  state: string
+  cwd: string
+  startedAt: number
+}
+
+export function parseAgents(json: string): Agent[] {
+  let raw: unknown
+  try {
+    raw = JSON.parse(json)
+  } catch {
+    return []
+  }
+  if (!Array.isArray(raw)) return []
+  const out: Agent[] = []
+  for (const r of raw as Record<string, unknown>[]) {
+    const sessionId = typeof r['sessionId'] === 'string' ? r['sessionId'] : ''
+    if (sessionId === '') continue
+    out.push({
+      sessionId,
+      shortId: typeof r['id'] === 'string' ? r['id'] : sessionId.slice(0, 8),
+      name: typeof r['name'] === 'string' ? r['name'] : '',
+      kind: r['kind'] === 'background' ? 'background' : 'interactive',
+      state: String(r['state'] ?? r['status'] ?? 'unknown'),
+      cwd: typeof r['cwd'] === 'string' ? r['cwd'] : '',
+      startedAt: typeof r['startedAt'] === 'number' ? r['startedAt'] : 0,
+    })
+  }
+  return out
+}
+
+export type Row = {
+  sessionId: string
+  shortId: string
+  /** What the brain calls it: your fleet rename, else the native name, else the card title, else the folder. */
+  name: string
+  nativeName: string
+  kind: Agent['kind']
+  agentState: string
+  card: Card | null
+  needsMe: NeedsMe | null
+  activity: Card['activity'] | 'unknown'
+  cwd: string
+  startedAt: number
+}
+
+const folderOf = (cwd: string): string => cwd.replace(/\/+$/, '').split('/').pop() ?? cwd
+
+/**
+ * Live sessions (those `agents --json` lists), each with its card when it has one. The brain's own session is left
+ * out. A session without a card (no fleet mod there yet) that `agents --json` shows `blocked` counts as needing you.
+ */
+export function joinFleet(
+  cards: readonly Card[],
+  agents: readonly Agent[],
+  renames: Readonly<Record<string, string>>,
+  selfId: string,
+): Row[] {
+  const bySession = new Map(cards.map(c => [c.sessionId, c]))
+  return agents
+    .filter(a => a.sessionId !== selfId)
+    .map(a => {
+      const card = bySession.get(a.sessionId) ?? null
+      const needsMe =
+        card?.needsMe ??
+        (card === null && a.state === 'blocked' ? { reason: 'permission' as const, since: new Date(a.startedAt).toISOString() } : null)
+      const name = renames[a.sessionId] ?? (a.name || (card === null ? folderOf(a.cwd) : displayName(card)))
+      return {
+        sessionId: a.sessionId,
+        shortId: a.shortId,
+        name,
+        nativeName: a.name,
+        kind: a.kind,
+        agentState: a.state,
+        card,
+        needsMe,
+        activity: card?.activity ?? (a.state === 'working' || a.state === 'busy' ? 'busy' : a.state === 'blocked' ? 'waiting' : 'unknown'),
+        cwd: card?.where.cwd ?? a.cwd,
+        startedAt: a.startedAt,
+      }
+    })
+}
+
+/** Cards as the digest orders them; a row without a card sorts by its agent state. */
+export function sortRows(rows: readonly Row[]): Row[] {
+  const asCard = (r: Row): Card =>
+    r.card ?? {
+      v: 1, sessionId: r.sessionId, kind: r.kind, title: '', source: 'fallback', topic: '', state: '',
+      needsMe: r.needsMe, activity: r.activity === 'unknown' ? 'idle' : r.activity,
+      where: { cwd: r.cwd, repoRoot: null, branch: null, worktree: null }, who: null, ticket: null, pids: [],
+      ledgerOpen: 0, startedAt: '', updatedAt: new Date(r.startedAt).toISOString(), selfReportedAt: null, endedAt: null,
+    }
+  return [...rows].sort((a, b) => compareForDigest({ ...asCard(a), needsMe: a.needsMe }, { ...asCard(b), needsMe: b.needsMe }))
+}
+
+export type Lookup = { row: Row } | { error: string }
+
+/**
+ * A target by exact session id, short id or exact name (case-insensitive), matching exactly one live session.
+ * Anything else is refused with the candidates: never a best guess.
+ */
+export function resolveTarget(rows: readonly Row[], query: string): Lookup {
+  const q = query.trim().toLowerCase()
+  if (q === '') return { error: 'no target given' }
+  const exact = rows.filter(
+    r => r.sessionId === q || r.shortId === q || r.name.toLowerCase() === q || r.nativeName.toLowerCase() === q,
+  )
+  if (exact.length === 1 && exact[0] !== undefined) return { row: exact[0] }
+  const near = exact.length > 1 ? exact : rows.filter(r => r.name.toLowerCase().includes(q) || r.nativeName.toLowerCase().includes(q))
+  const list = near.map(r => `"${r.name}" (${r.shortId}, ${folderOf(r.cwd)})`).join('; ')
+  if (exact.length > 1) return { error: `"${query}" matches ${exact.length} sessions: ${list}. Use the id.` }
+  return { error: near.length === 0 ? `no live session is called "${query}"` : `no exact match for "${query}". Did you mean: ${list}? Use the exact name or id.` }
+}
+
+/** 45s → "<1m", 12m, 3h, 2d. */
+export function age(ms: number): string {
+  const m = Math.floor(ms / 60_000)
+  if (m < 1) return '<1m'
+  if (m < 60) return `${m}m`
+  const h = Math.floor(m / 60)
+  return h < 48 ? `${h}h` : `${Math.floor(h / 24)}d`
+}
+
+const REASON: Record<NeedsMe['reason'], string> = {
+  permission: 'permission',
+  question: 'question',
+  error: 'error',
+  finished: 'finished',
+}
+
+export const IDLE_LONG_MS = 7 * 24 * 60 * 60 * 1000
+
+const lastSeen = (r: Row): number => Date.parse(r.card?.updatedAt ?? '') || r.startedAt
+
+/** One line per session that needs you, e.g. `OOM restarts (permission: Bash, 12m) · redcap-deploy-gcp`. */
+export function needsLine(r: Row, nowMs: number): string {
+  const n = r.needsMe
+  if (n === null) return r.name
+  const tool = n.tool === undefined ? '' : `: ${n.tool}`
+  const wait = age(nowMs - (Date.parse(n.since) || nowMs))
+  return `${r.name} (${REASON[n.reason]}${tool}, ${wait}) · ${folderOf(r.cwd)}`
+}
+
+/** The plain-text digest (SPEC flow 1): needs-you queue, then working, then idle, then the idle-7d+ info line. */
+export function digest(rows: readonly Row[], nowMs: number): string {
+  const sorted = sortRows(rows)
+  const needs = sorted.filter(r => r.needsMe !== null)
+  const busy = sorted.filter(r => r.needsMe === null && r.activity === 'busy')
+  const idle = sorted.filter(r => r.needsMe === null && r.activity !== 'busy')
+  const longIdle = idle.filter(r => nowMs - lastSeen(r) > IDLE_LONG_MS)
+  const lines = [`Fleet · ${rows.length} session${rows.length === 1 ? '' : 's'} · ${needs.length} need${needs.length === 1 ? 's' : ''} you`]
+  if (needs.length > 0) lines.push('', 'Needs you:', ...needs.map(r => `  • ${needsLine(r, nowMs)}`))
+  if (busy.length > 0) lines.push('', 'Working:', ...busy.map(r => `  • ${r.name}${r.card?.state ? ` — ${clip(r.card.state, 80)}` : ''}`))
+  const recent = idle.filter(r => !longIdle.includes(r))
+  if (recent.length > 0) lines.push('', `Idle: ${recent.map(r => r.name).join(' · ')}`)
+  if (longIdle.length > 0) lines.push(`idle 7d+: ${longIdle.length} session${longIdle.length === 1 ? '' : 's'} (no action taken)`)
+  return lines.join('\n')
+}
+
+export type Group = { label: string; rows: Row[] }
+
+/** Pane groups: by status (needs you / working / idle), or by project folder, each sorted as the digest is. */
+export function groupRows(rows: readonly Row[], by: 'status' | 'project'): Group[] {
+  const sorted = sortRows(rows)
+  if (by === 'project') {
+    const groups = new Map<string, Row[]>()
+    for (const r of sorted) groups.set(folderOf(r.cwd), [...(groups.get(folderOf(r.cwd)) ?? []), r])
+    return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([label, rs]) => ({ label, rows: rs }))
+  }
+  const out: Group[] = [
+    { label: 'Needs you', rows: sorted.filter(r => r.needsMe !== null) },
+    { label: 'Working', rows: sorted.filter(r => r.needsMe === null && r.activity === 'busy') },
+    { label: 'Idle', rows: sorted.filter(r => r.needsMe === null && r.activity !== 'busy') },
+  ]
+  return out.filter(g => g.rows.length > 0)
+}
+
+/**
+ * Store keys to delete: cards of sessions `agents --json --all` no longer knows, once ended or quiet for 7 days.
+ * A card whose session is still known (live, or a stopped background session) always stays.
+ */
+export function gcKeys(cards: readonly Card[], known: readonly Agent[], nowMs: number): string[] {
+  const ids = new Set(known.map(a => a.sessionId))
+  return cards
+    .filter(c => {
+      const ended = c.activity === 'ended'
+      const old = nowMs - (Date.parse(c.endedAt ?? c.updatedAt) || 0) > IDLE_LONG_MS
+      return ids.has(c.sessionId) ? false : ended || old
+    })
+    .map(c => `card:${c.sessionId}`)
+}
+
+/** Rows for the pane: one status word or wait, one detail line, the group they draw under. */
+export function paneRows(rows: readonly Row[], by: 'status' | 'project', nowMs: number): PaneRow[] {
+  return groupRows(rows, by).flatMap(g =>
+    g.rows.map(r => {
+      const n = r.needsMe
+      const status =
+        n !== null
+          ? `${REASON[n.reason]}${n.tool === undefined ? '' : `: ${n.tool}`} · ${age(nowMs - (Date.parse(n.since) || nowMs))}`
+          : r.activity === 'busy'
+            ? 'working'
+            : r.activity === 'unknown'
+              ? r.agentState
+              : 'idle'
+      const branch = r.card?.where.branch ?? null
+      const detail = r.card?.state || r.card?.topic || ''
+      const parts = [folderOf(r.cwd), branch === null ? '' : `⎇ ${branch}`, r.kind === 'interactive' ? 'window' : '', detail]
+      return {
+        sessionId: r.sessionId,
+        shortId: r.shortId,
+        name: r.name,
+        kind: r.kind,
+        folder: folderOf(r.cwd),
+        branch,
+        status,
+        line: parts.filter(Boolean).join(' · '),
+        needsReason: n?.reason ?? null,
+        group: g.label,
+      }
+    }),
+  )
+}
+
+export function paneHeader(rows: readonly Row[]): string {
+  const needs = rows.filter(r => r.needsMe !== null).length
+  return `Fleet · ${rows.length} · ${needs} need${needs === 1 ? 's' : ''} you`
+}

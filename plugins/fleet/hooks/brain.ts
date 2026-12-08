@@ -1,0 +1,427 @@
+// Brain mode (SPEC §4.3): the fleet tools, the policy layer, the audit log, the digest and the GC.
+// Active only in a session whose root folder holds a `.fleet-brain` marker (~/claude-brain, or a sandbox brain).
+import type { EngineInterface } from 'claude-code'
+
+import type { Card } from '../types'
+import { clip } from './card'
+import { digest, gcKeys, joinFleet, parseAgents, resolveTarget, type Agent, type Row } from './fleet'
+import { decide, parsePolicy, payloadHash, type Action, type AuditEntry, type Outcome, type Policy } from './policy'
+import { findSensitive } from './privacy'
+import { checkWorktree, type WorktreeCheck } from './worktree'
+
+export const MARKER = '.fleet-brain'
+const RENAMES = 'renames'
+const MIGRATIONS = 'migrations'
+const CONFIRM = 'Do it'
+const CANCEL = 'Cancel'
+
+/**
+ * `home`: the brain folder. `pluginDirs`: from the marker file (JSON), plugin folders every session the brain launches
+ * loads with --plugin-dir. Empty for an installed fleet; the sandbox brain names plugins/fleet so its children share
+ * the brain's store (DECISIONS S1).
+ */
+export type Brain = { home: string; selfId: string; pluginDirs: string[] }
+
+/** The marker's JSON: `{ "pluginDirs": [...] }`; anything else (an old plain-text marker) means none. */
+export function parseMarker(text: string): string[] {
+  try {
+    const raw = JSON.parse(text) as { pluginDirs?: unknown }
+    return Array.isArray(raw.pluginDirs) ? raw.pluginDirs.filter((d): d is string => typeof d === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+async function iso($: EngineInterface): Promise<string> {
+  return new Date(await $.clock.now()).toISOString()
+}
+
+export async function detectBrain($: EngineInterface): Promise<Brain | null> {
+  const home = await $.session.root()
+  if (!(await $.fs.exists(`${home}/${MARKER}`))) return null
+  const pluginDirs = parseMarker(await $.fs.read(`${home}/${MARKER}`).catch(() => ''))
+  return { home, selfId: await $.session.id(), pluginDirs }
+}
+
+// --- reading the fleet ---------------------------------------------------------------------
+
+/** Runs the claude CLI: from PATH, else the native install's own location. */
+export async function claudeCli($: EngineInterface, args: string[], cwd?: string, timeoutMs = 30_000) {
+  const init = { timeoutMs, ...(cwd === undefined ? {} : { cwd }) }
+  try {
+    return await $.process.run(['claude', ...args], init)
+  } catch {
+    const home = (await $.env.get('HOME')) ?? ''
+    return $.process.run([`${home}/.local/bin/claude`, ...args], init)
+  }
+}
+
+export async function listAgents($: EngineInterface, all = false): Promise<Agent[]> {
+  const r = await claudeCli($, ['agents', '--json', ...(all ? ['--all'] : [])])
+  return r.exitCode === 0 ? parseAgents(r.stdout) : []
+}
+
+export async function readCards($: EngineInterface): Promise<Card[]> {
+  const keys = (await $.store.keys()).filter(k => k.startsWith('card:'))
+  const cards = await Promise.all(keys.map(async k => (await $.store.get(k)) as Card | undefined))
+  return cards.filter((c): c is Card => c?.v === 1)
+}
+
+async function renames($: EngineInterface): Promise<Record<string, string>> {
+  return ((await $.store.get(RENAMES)) as Record<string, string> | undefined) ?? {}
+}
+
+export async function fleetRows($: EngineInterface, brain: Brain): Promise<Row[]> {
+  const [cards, agents, names] = await Promise.all([readCards($), listAgents($), renames($)])
+  return joinFleet(cards, agents, names, brain.selfId)
+}
+
+/** Drops cards of sessions that are gone (DECISIONS S1: entries outlive their sessions). */
+export async function collectGarbage($: EngineInterface): Promise<number> {
+  const [cards, known] = await Promise.all([readCards($), listAgents($, true)])
+  const live = await listAgents($)
+  const keys = gcKeys(cards, [...known, ...live], await $.clock.now())
+  for (const key of keys) await $.store.delete(key)
+  return keys.length
+}
+
+export async function digestText($: EngineInterface, brain: Brain): Promise<string> {
+  return digest(await fleetRows($, brain), await $.clock.now())
+}
+
+// --- policy, confirmation, audit -----------------------------------------------------------
+
+async function readPolicy($: EngineInterface, brain: Brain): Promise<Policy | string> {
+  try {
+    return parsePolicy(await $.fs.read(`${brain.home}/policy.json`))
+  } catch {
+    return 'policy.json is missing'
+  }
+}
+
+let auditQueue: Promise<unknown> = Promise.resolve()
+
+export function audit($: EngineInterface, brain: Brain, entry: AuditEntry): Promise<void> {
+  const file = `${brain.home}/log/actions.jsonl`
+  const run = auditQueue.then(async () => {
+    const before: unknown = await $.fs.read(file).catch(() => '')
+    await $.fs.write(file, `${typeof before === 'string' ? before : ''}${JSON.stringify(entry)}\n`)
+  })
+  auditQueue = run.catch(() => undefined)
+  return run
+}
+
+export type Act = {
+  action: Action
+  /** The target's name as the policy matches it (targetPattern, prod patterns). */
+  targetName: string
+  /** What the policy scans for prod patterns and the log hashes. */
+  payload: string
+  /** The confirmation question, exact: what will happen to whom. */
+  question: string
+  run: () => Promise<string>
+}
+
+/** Every fleet action goes through here: policy decision, the person's confirmation, then the log. */
+export async function act($: EngineInterface, brain: Brain, a: Act): Promise<string> {
+  const policy = await readPolicy($, brain)
+  const d = decide(policy, a.action, { name: a.targetName, payload: a.payload })
+  const base = { t: await iso($), action: a.action, target: a.targetName, payloadHash: payloadHash(a.payload), verdict: d.verdict, isProd: d.isProd }
+  const log = (outcome: Outcome, by: AuditEntry['by'], detail?: string) =>
+    audit($, brain, { ...base, outcome, by, ...(detail === undefined ? {} : { detail: clip(detail, 200) }) }).catch(() => undefined)
+
+  if (d.verdict === 'deny') {
+    await log('denied', 'policy', d.reason)
+    return `Refused by policy: ${d.reason}.`
+  }
+  if (d.verdict === 'confirm') {
+    let answer = ''
+    try {
+      // Cancel first: a dialog that resolves by itself while the person is away (AskUserQuestion `afkTimeoutMs`)
+      // must not pick the action. Only the exact label counts as yes; "Other" text is a no.
+      answer = await $.ui.ask(`${d.isProd ? 'PROD · ' : ''}${a.question}`, {
+        options: [CANCEL, CONFIRM],
+        header: d.isProd ? 'PROD' : 'Fleet',
+      })
+    } catch {
+      answer = ''
+    }
+    if (answer !== CONFIRM) {
+      await log('declined', 'user')
+      return 'The person declined. Nothing was done.'
+    }
+  }
+  try {
+    const result = await a.run()
+    await log(d.verdict === 'auto' ? 'auto' : 'approved', d.verdict === 'auto' ? 'policy' : 'user')
+    return result
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    await log('failed', d.verdict === 'auto' ? 'policy' : 'user', msg)
+    return `Failed: ${msg}`
+  }
+}
+
+// --- the actions ---------------------------------------------------------------------------
+
+const where = (r: Row): string => `"${r.name}" (${r.shortId}, ${r.cwd.split('/').pop() ?? r.cwd}, ${r.kind})`
+
+async function lookup($: EngineInterface, brain: Brain, target: string): Promise<Row | string> {
+  const found = resolveTarget(await fleetRows($, brain), target)
+  return 'row' in found ? found.row : found.error
+}
+
+export async function list($: EngineInterface, brain: Brain): Promise<string> {
+  const rows = await fleetRows($, brain)
+  const table = rows.map(r => `${r.name} | ${r.shortId} | ${r.kind} | ${r.cwd} | ${r.needsMe?.reason ?? r.activity}`)
+  return `${digest(rows, await $.clock.now())}\n\nname | id | kind | folder | status\n${table.join('\n')}`
+}
+
+export async function send($: EngineInterface, brain: Brain, target: string, text: string): Promise<string> {
+  const row = await lookup($, brain, target)
+  if (typeof row === 'string') return row
+  if (text.trim() === '') return 'Nothing to send.'
+  return act($, brain, {
+    action: 'send',
+    targetName: row.name,
+    payload: text,
+    question: `Send this to ${where(row)}: "${clip(text, 300)}"?`,
+    run: async () => {
+      const r = await $.session.send({ to: { sessionId: row.sessionId }, text })
+      if (!r.isDelivered) throw new Error(r.reason)
+      return `Sent to "${row.name}". It runs at that session's next step; its card shows the result.`
+    },
+  })
+}
+
+export async function rename($: EngineInterface, brain: Brain, target: string, name: string): Promise<string> {
+  const row = await lookup($, brain, target)
+  if (typeof row === 'string') return row
+  const clean = clip(name, 40)
+  if (clean === '') return 'Give the new name.'
+  if (findSensitive(clean).length > 0) return 'That name looks like it holds PHI or a secret. Pick another.'
+  return act($, brain, {
+    action: 'rename',
+    targetName: row.name,
+    payload: clean,
+    question: `Show ${where(row)} as "${clean}" in the fleet? (Its own name changes only if you /rename inside it.)`,
+    run: async () => {
+      await $.store.set(RENAMES, { ...(await renames($)), [row.sessionId]: clean })
+      return `Renamed in the fleet: "${row.name}" is now "${clean}".`
+    },
+  })
+}
+
+export const pluginArgs = (brain: Brain): string[] => brain.pluginDirs.flatMap(d => ['--plugin-dir', d])
+
+/** `backgrounded · e2181fcb · test-a` → the short id. */
+export const launchedId = (stdout: string): string | null => /backgrounded\s*·\s*([0-9a-f]{8})/.exec(stdout)?.[1] ?? null
+
+async function expandHome($: EngineInterface, path: string): Promise<string> {
+  return path.startsWith('~') ? `${(await $.env.get('HOME')) ?? ''}${path.slice(1)}` : path
+}
+
+export type StartArgs = { folder: string; title: string; prompt: string; place?: 'share' | 'worktree' }
+
+export async function start($: EngineInterface, brain: Brain, args: StartArgs): Promise<string> {
+  const folder = (await expandHome($, args.folder.trim())).replace(/\/+$/, '')
+  const title = clip(args.title, 40)
+  if (folder === '' || title === '' || args.prompt.trim() === '') return 'fleet_start needs folder, title and prompt.'
+  if (findSensitive(`${title}\n${args.prompt}`).length > 0) return 'The title or first prompt looks like it holds PHI or a secret. Rewrite it.'
+  if (!(await $.fs.exists(folder))) return `No folder at ${folder}.`
+
+  const rows = await fleetRows($, brain)
+  const busy = rows.filter(r => r.cwd === folder)
+  const isGit = (await $.process.run(['git', '-C', folder, 'rev-parse', '--is-inside-work-tree']).catch(() => null))?.exitCode === 0
+  if (busy.length > 0 && isGit && args.place === undefined) {
+    return (
+      `${busy.map(r => `"${r.name}"`).join(', ')} already work${busy.length === 1 ? 's' : ''} in ${folder}, a git repo. ` +
+      'Ask the person (AskUserQuestion): share the folder, or a new worktree? Then call fleet_start again with place.'
+    )
+  }
+  if (args.place === 'worktree') {
+    return 'A new worktree is not available yet: it waits on spike S8 (DECISIONS.md). Offer to share the folder instead.'
+  }
+
+  return act($, brain, {
+    action: 'start',
+    targetName: title,
+    payload: `${folder}\n${args.prompt}`,
+    question: `Start a background session "${title}" in ${folder}${busy.length > 0 ? ' (shared with a live session)' : ''}, first prompt: "${clip(args.prompt, 300)}"?`,
+    run: async () => {
+      const r = await claudeCli($, ['--bg', '--name', title, ...pluginArgs(brain), args.prompt], folder, 60_000)
+      const out = `${r.stdout}\n${r.stderr}`
+      if (/Workspace not trusted/i.test(out)) {
+        throw new Error(`${folder} is not trusted yet. Ask the person to run "cd ${folder} && claude" once, accept the trust prompt, then /exit, and try again.`)
+      }
+      const id = launchedId(out)
+      if (r.exitCode !== 0 || id === null) throw new Error(`claude --bg did not start it: ${clip(out, 300)}`)
+      return `Started "${title}" (${id}) in ${folder}. Open it with: claude attach ${id}`
+    },
+  })
+}
+
+export async function stop($: EngineInterface, brain: Brain, target: string): Promise<string> {
+  const row = await lookup($, brain, target)
+  if (typeof row === 'string') return row
+  if (row.kind !== 'background') {
+    return `"${row.name}" is an interactive session in its own window: the brain can't stop it. Ask the person to close that window.`
+  }
+  const tree = row.card?.where.worktree ?? null
+  let check: WorktreeCheck | null = null
+  if (tree !== null) {
+    check = await checkWorktree($, tree)
+    if (!check.isClean) {
+      return (
+        `Refused: stopping "${row.name}" would remove its worktree ${tree}, which has work that would be lost:\n` +
+        `${check.problems.map(p => `  • ${p}`).join('\n')}\n` +
+        'Ask the person: commit it (send the session that instruction), keep the worktree (stop later), or discard.'
+      )
+    }
+  }
+  return act($, brain, {
+    action: 'stop',
+    targetName: row.name,
+    payload: row.cwd,
+    question: `Stop and remove ${where(row)}${tree === null ? '' : `, and delete its clean worktree ${tree} (its branch is kept)`}? Its conversation stays on disk.`,
+    run: async () => {
+      const stopped = await claudeCli($, ['stop', row.shortId])
+      const removed = await claudeCli($, ['rm', row.shortId])
+      if (removed.exitCode !== 0) throw new Error(`claude rm refused: ${clip(`${removed.stdout} ${removed.stderr}`, 300)}`)
+      await $.store.delete(`card:${row.sessionId}`)
+      const names = await renames($)
+      if (row.sessionId in names) {
+        delete names[row.sessionId]
+        await $.store.set(RENAMES, names)
+      }
+      return `Stopped and removed "${row.name}" (${row.shortId}).${stopped.exitCode === 0 ? '' : ' (It had already exited.)'}`
+    },
+  })
+}
+
+// --- hand-off (SPEC flow 5) ----------------------------------------------------------------
+
+export const BRIEF_REQUEST = [
+  'The fleet brain asks for a hand-off brief of this session, for another session to continue the work.',
+  'Reply with SendMessage to the sender of this message (its `from` address), in this shape:',
+  'Goal: … / State: … / Key files: … / Open fix-ledger items: … / Next step: …',
+  'Keep it under 25 lines. No PHI, record values, participant details or secrets. Do not change anything else.',
+].join('\n')
+
+export async function handoffRequest($: EngineInterface, brain: Brain, source: string): Promise<string> {
+  const row = await lookup($, brain, source)
+  if (typeof row === 'string') return row
+  return act($, brain, {
+    action: 'handoff',
+    targetName: row.name,
+    payload: BRIEF_REQUEST,
+    question: `Ask ${where(row)} for a hand-off brief? It only writes a summary and sends it back here.`,
+    run: async () => {
+      const r = await $.session.send({ to: { sessionId: row.sessionId }, text: BRIEF_REQUEST })
+      if (!r.isDelivered) throw new Error(r.reason)
+      return `Asked "${row.name}" for a brief. It arrives here as a message: show it to the person, let them edit it, then call fleet_handoff with action "deliver".`
+    },
+  })
+}
+
+export const slug = (text: string): string =>
+  text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'handoff'
+
+export async function handoffDeliver(
+  $: EngineInterface,
+  brain: Brain,
+  args: { brief: string; target?: string; folder?: string; title?: string },
+): Promise<string> {
+  const brief = args.brief.trim()
+  if (brief === '') return 'No brief to deliver.'
+  const kinds = findSensitive(brief)
+  if (kinds.length > 0) return `The brief looks like it holds ${kinds.join(', ')}. Remove that, show the person the result, then deliver again.`
+  const save = async (to: string) => {
+    const stamp = (await iso($)).replace(/[:.]/g, '-')
+    const path = `${brain.home}/handoffs/${stamp}-${slug(to)}.md`
+    await $.fs.write(path, `# Hand-off to ${to}\n\n${brief}\n`)
+    return path
+  }
+  const text = `Hand-off brief from the fleet brain. Continue this work:\n\n${brief}`
+  if (args.target !== undefined && args.target.trim() !== '') {
+    const row = await lookup($, brain, args.target)
+    if (typeof row === 'string') return row
+    return act($, brain, {
+      action: 'handoff',
+      targetName: row.name,
+      payload: brief,
+      question: `Send the hand-off brief (${brief.split('\n').length} lines) to ${where(row)} for it to continue?`,
+      run: async () => {
+        const r = await $.session.send({ to: { sessionId: row.sessionId }, text })
+        if (!r.isDelivered) throw new Error(r.reason)
+        return `Brief sent to "${row.name}" and saved to ${await save(row.name)}.`
+      },
+    })
+  }
+  if (args.folder !== undefined && args.title !== undefined) {
+    const started = await start($, brain, { folder: args.folder, title: args.title, prompt: text, place: 'share' })
+    if (started.startsWith('Started')) return `${started}\nBrief saved to ${await save(args.title)}.`
+    return started
+  }
+  return 'Say where it goes: target (a live session), or folder and title (a new session).'
+}
+
+// --- migration (SPEC flow 7) ---------------------------------------------------------------
+
+type Plan = { sessionId: string; cwd: string; name: string }
+
+export async function migrateList($: EngineInterface, brain: Brain): Promise<string> {
+  const rows = await fleetRows($, brain)
+  const interactive = rows.filter(r => r.kind === 'interactive')
+  const plans: Record<string, Plan> = {}
+  for (const r of interactive) {
+    const proposed = r.card?.source === 'self' && r.card.title !== '' ? r.card.title : r.nativeName || r.name
+    plans[r.sessionId] = { sessionId: r.sessionId, cwd: r.cwd, name: proposed }
+  }
+  await $.store.set(MIGRATIONS, plans)
+  const nowMs = await $.clock.now()
+  const stale = rows.filter(r => r.kind === 'background' && r.agentState === 'blocked' && nowMs - r.startedAt > 30 * 86_400_000)
+  const lines = interactive.map(r => `• ${plans[r.sessionId]?.name} — ${r.sessionId} — ${r.cwd}`)
+  return [
+    `${interactive.length} interactive session(s) can move to the background. For each: agree the name with the person,`,
+    'have them close that window (or /exit), then call fleet_migrate with action "run", the sessionId and the name.',
+    ...lines,
+    stale.length === 0
+      ? ''
+      : `\nStale background sessions (blocked, 30d+), offer to stop each with fleet_stop: ${stale.map(r => `"${r.name}" (${r.shortId})`).join(', ')}`,
+  ].join('\n')
+}
+
+export async function migrateRun($: EngineInterface, brain: Brain, sessionId: string, name: string): Promise<string> {
+  const plans = ((await $.store.get(MIGRATIONS)) as Record<string, Plan> | undefined) ?? {}
+  const plan = plans[sessionId]
+  if (plan === undefined) return 'No migration plan for that session id: call fleet_migrate with action "list" first.'
+  const clean = clip(name || plan.name, 40)
+  if (findSensitive(clean).length > 0) return 'That name looks like it holds PHI or a secret. Pick another.'
+  // Resuming a session that is still running starts a copy (DECISIONS S6): its window must be closed first.
+  const live = (await listAgents($)).find(a => a.sessionId === sessionId)
+  if (live !== undefined && live.kind === 'interactive') {
+    return `"${live.name}" is still open in its window. Ask the person to close it (or /exit there), then run this again.`
+  }
+  if (live !== undefined) return `"${live.name}" already runs in the background.`
+  return act($, brain, {
+    action: 'migrate',
+    targetName: clean,
+    payload: plan.cwd,
+    question: `Resume session ${sessionId.slice(0, 8)} from ${plan.cwd} in the background as "${clean}", history kept?`,
+    run: async () => {
+      const r = await claudeCli($, ['--bg', '--resume', sessionId, '--name', clean, ...pluginArgs(brain)], plan.cwd, 60_000)
+      const out = `${r.stdout}\n${r.stderr}`
+      if (/Workspace not trusted/i.test(out)) throw new Error(`${plan.cwd} is not trusted: have the person run "cd ${plan.cwd} && claude" once.`)
+      const id = launchedId(out)
+      if (id === null) throw new Error(`claude --bg --resume did not start it: ${clip(out, 300)}`)
+      const now = (await listAgents($)).find(a => a.sessionId === sessionId)
+      if (now === undefined) {
+        throw new Error(`it started as ${id}, but under a new id: check claude agents (the copy keeps the history)`)
+      }
+      delete plans[sessionId]
+      await $.store.set(MIGRATIONS, plans)
+      return `Migrated: "${clean}" (${id}) runs in the background with its history. Open it with: claude attach ${id}`
+    },
+  })
+}

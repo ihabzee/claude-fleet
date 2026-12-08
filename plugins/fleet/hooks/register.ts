@@ -19,6 +19,7 @@ import {
   shouldNotify,
   stripEnvelope,
 } from './card'
+import { brainContext, brainStart, brainToolCall, isBrain, registerBrain } from './brain-hooks'
 
 export const TOOL = 'mcp__fleet__card'
 export const cardKey = (sessionId: string): string => `card:${sessionId}`
@@ -63,7 +64,9 @@ let isTurnFromPeer = false
 const clearedIds = new Set<string>()
 const toolsInFlight = new Map<string, string>()
 
-const iso = async ($: EngineInterface): Promise<string> => new Date(await $.clock.now()).toISOString()
+async function iso($: EngineInterface): Promise<string> {
+  return new Date(await $.clock.now()).toISOString()
+}
 
 async function git($: EngineInterface, cwd: string, args: string[]): Promise<string | null> {
   try {
@@ -180,6 +183,7 @@ export const register: Register = on => {
       endedAt: null,
       updatedAt: now,
     }))
+    await brainStart($).catch(err => $.ui.log(`fleet: brain mode failed to start: ${String(err)}`))
     return started
   })
 
@@ -195,11 +199,22 @@ export const register: Register = on => {
     const text = stripEnvelope(e.text)
     const nowMs = await $.clock.now()
     const isStale = card.selfReportedAt === null || nowMs - Date.parse(card.selfReportedAt) > STALE_MS
-    if (text === '' || text.startsWith('/') || !isStale) return next(e)
-    return next({ ...e, context: [...(e.context ?? []), REMINDER] })
+    const extra: string[] = []
+    const digest = await brainContext($).catch(() => null)
+    if (digest !== null) extra.push(digest)
+    if (text !== '' && !text.startsWith('/') && isStale && !isBrain()) extra.push(REMINDER)
+    return extra.length === 0 ? next(e) : next({ ...e, context: [...(e.context ?? []), ...extra] })
   }).catch(($, e, next) => next(e))
 
   on('tool.call', async ($, e, next) => {
+    // The brain's tools and guard first. A failure there refuses the call rather than let it through.
+    let answer: Awaited<ReturnType<typeof brainToolCall>>
+    try {
+      answer = await brainToolCall($, e as { tool: string; command?: unknown }, e as unknown as Record<string, unknown>, next.origin.plugin)
+    } catch {
+      answer = isBrain() ? { deny: 'fleet: the brain guard failed, so the call is refused.' } : undefined
+    }
+    if (answer !== undefined) return answer
     if (e.agentId !== undefined || e.tool === TOOL) return next(e)
     toolsInFlight.set(e.tool_use_id, String(e.tool))
     try {
@@ -224,6 +239,8 @@ export const register: Register = on => {
     ).catch(() => undefined)
     return next(e)
   })
+
+  registerBrain(on)
 
   // Kept, marked ended: a stopped session is resumed later, and a window closed for migration comes back
   // in the background under the same id. The brain removes cards (fleet_stop, or gone from agents --json).

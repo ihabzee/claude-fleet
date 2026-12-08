@@ -6,3 +6,5 @@ sandbox/out/
 sandbox/repo/
 sandbox/probe/tsconfig.json
 **/.claude-plugin/types/
+sandbox/brain/log/actions.jsonl
+sandbox/brain/handoffs/*.md
