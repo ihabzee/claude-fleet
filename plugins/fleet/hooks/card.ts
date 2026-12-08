@@ -144,7 +144,7 @@ export function firstProseLine(reply: string): string {
 
 /** The heuristic card before the session reports: last prompt and first reply line, each privacy-checked. */
 export function applyFallback(card: Card, seen: { prompt?: string; reply?: string }, now: string): Card {
-  if (card.source === 'self') return card
+  if (card.source === 'self') return seen.reply === undefined ? card : withResult(card, seen.reply)
   const next = { ...card, updatedAt: now }
   // A peer's message (the brain asking for a brief, a status ping) names the session only when nothing else has.
   const isPeerOnTitled = seen.prompt !== undefined && isPeerPrompt(seen.prompt) && card.title !== ''
@@ -161,6 +161,21 @@ export function applyFallback(card: Card, seen: { prompt?: string; reply?: strin
     if (first !== '') next.state = safeOrHidden(first) === first ? clip(first, STATE_MAX) : HIDDEN
   }
   return next
+}
+
+/** A result line shorter than this ("Done.", "All set") says less than the self report it would replace. */
+export const RESULT_MIN = 20
+
+/**
+ * A self-reported card at turn end: the final answer is the result, so its first substantive prose line becomes the
+ * state, replacing a report made mid-turn (seen: "waiting on DNS…" stayed after the session went on to finish a log
+ * audit). Title and topic stay the session's own. Lines ending in ":" are lead-ins and skipped. Privacy-checked and
+ * clipped as every state is; a line under RESULT_MIN characters leaves the state as it was.
+ */
+export function withResult(card: Card, reply: string): Card {
+  const line = firstProseLine(reply.split('\n').filter(l => !l.trim().endsWith(':')).join('\n'))
+  if (line.length < RESULT_MIN) return card
+  return { ...card, state: safeOrHidden(line) === line ? clip(line, STATE_MAX) : HIDDEN }
 }
 
 /**

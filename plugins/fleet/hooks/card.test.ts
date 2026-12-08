@@ -241,6 +241,19 @@ test("a peer's turn keeps an asked question; a dialog answered in a peer's turn 
   expect(applyState(dialog, { status: 'busy' }, undefined, T1, true).needsMe).toBe(null)
 })
 
+test("a self-reported card takes the final answer's first substantive line as its result; title and topic stay", () => {
+  const report = parseSelfReport({ title: 'r2p2 Cloud Armor rollout', topic: 'Cloud Armor', state: 'Policy + LB built; waiting on DNS owner' })
+  if (typeof report === 'string') throw new Error(report)
+  const self = applySelfReport(fresh(), report, T0)
+  const done = applyFallback(self, { reply: 'Summary:\n\nLog audit done: no blocked legit traffic in 24h, 3 bot IPs denied.\n\nDetails…' }, T1)
+  expect(done.state).toBe('Log audit done: no blocked legit traffic in 24h, 3 bot IPs denied.')
+  expect(done.title).toBe('r2p2 Cloud Armor rollout')
+  expect(done.topic).toBe('Cloud Armor')
+  expect(applyFallback(self, { reply: 'Done.' }, T1).state).toBe('Policy + LB built; waiting on DNS owner') // says less
+  expect(applyFallback(self, { reply: 'Checked the record for MRN 12345678 and fixed it.' }, T1).state).toBe(HIDDEN)
+  expect(applyFallback(self, { prompt: 'next thing' }, T1).state).toBe('Policy + LB built; waiting on DNS owner')
+})
+
 test('banner text names the session and reason, folder when untitled', () => {
   expect(notification(fresh(), { reason: 'permission', since: T0, tool: 'Bash' })).toEqual({
     title: 'redcap-deploy-gcp',
