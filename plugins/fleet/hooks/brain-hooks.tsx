@@ -23,7 +23,7 @@ import {
   type Brain,
 } from './brain'
 import { paneHeader, paneRows, selfLine } from './fleet'
-import { BAR_CHROME, BUTTON_GAP, HEADER_BUTTONS, STOP, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
+import { BAR_BORDER, BAR_CHROME, BUTTON_GAP, HEADER_BUTTONS, STOP, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
 
 export const PANE = 'fleet'
 const rowsRef = { plugin: 'fleet', key: 'rows' } as const
@@ -338,7 +338,7 @@ export function registerBrain(on: On): void {
         <Button
           key={`${id}-${r.sessionId}`}
           label={actions.find(a => a.id === id)?.label ?? id}
-          {...(id === 'open' ? { variant: 'primary' as const } : {})}
+          {...(id === primaryAction(r) ? { variant: 'primary' as const } : {})}
           onPress={press[id] ?? (() => undefined)}
         />
       )
@@ -353,7 +353,7 @@ export function registerBrain(on: On): void {
       )
       const title = barTitle(r, width)
       return (
-        <Box key="bar" flexDirection="column" borderStyle="round" borderColor={needsColor(r) ?? 'claude'} paddingX={1}>
+        <Box key="bar" flexDirection="column" borderStyle="round" borderColor={BAR_BORDER} paddingX={1}>
           <Text>
             <Text bold color={needsColor(r)}>
               ▶ {title.name}
@@ -370,7 +370,7 @@ export function registerBrain(on: On): void {
           <Text dimColor>{openHint(r, width - BAR_CHROME)}</Text>
           {layout.lines.map((ids, i) => {
             const line = (
-              <Box key={`bar-line-${i}`} columnGap={BUTTON_GAP}>
+              <Box key={`bar-line-${i}`} columnGap={layout.gap}>
                 {ids.map(button)}
               </Box>
             )

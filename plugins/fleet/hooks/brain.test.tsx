@@ -407,8 +407,22 @@ test('a finished session is under Review with its whole result in the bar; Seen 
   expect(lines.join(' ')).toBe(`Result: ${result}`)
   for (const l of lines) expect(l.length).toBeLessThanOrEqual(80 - 4)
   expect(actions(await ui.findAll({ type: 'Button' })).map(a => a[0])).toEqual(['seen', 'open', 'msg', 'hand', 'ren', 'stop'])
+  // Seen is the primary button for a Review item; Open is not.
+  expect((await ui.find({ key: 'seen-dddd4444-x' }))?.props['variant']).toBe('primary')
+  expect((await ui.find({ key: 'open-dddd4444-x' }))?.props['variant']).toBeUndefined()
+  // One row at 82 columns: Seen, the four and Stop.
+  expect(await ui.find({ key: 'bar-stop' })).toBeUndefined()
+  const frame = async () => (await ui.find({ key: 'bar' }))?.props['borderColor']
+  expect(await frame()).toBe('suggestion')
   await ui.press({ key: 'seen-dddd4444-x' })
   expect(w.store.get('seen')).toEqual({ 'dddd4444-x': '2026-12-07T21:15:00Z' })
+  // Now idle: the frame stays the neutral selection colour (it used to turn the red-pink accent).
+  expect(await frame()).toBe('suggestion')
+  for (const key of ['row-aaaa1111-x', 'row-bbbb2222-x', 'row-cccc3333-x']) {
+    await ui.press({ key }) // permission, working, a window
+    expect(await frame()).toBe('suggestion')
+  }
+  await ui.press({ key: 'row-dddd4444-x' })
   expect(await ui.find({ type: 'Text', text: /^Review/ })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: 'Fleet · 14 · 2 need you' })).toBeDefined()
   // Still selected and still live: nothing was stopped or sent.

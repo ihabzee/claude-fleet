@@ -20,6 +20,14 @@ export const SEEN = { id: 'seen', label: 'Seen' } as const
 export type Action = { readonly id: string; readonly label: string }
 
 /** The bar's buttons for a row, Stop aside: Seen first for a finished one, since looking is what it asks. */
+export const primaryAction = (r: Pick<PaneRow, 'needsReason'>): string => (r.needsReason === 'finished' ? SEEN.id : 'open')
+
+/**
+ * The bar's frame: one neutral selection colour in every state. Red is for Stop and danger only; how much a session
+ * needs you shows on its name (red, yellow, blue), never on the frame around the selection.
+ */
+export const BAR_BORDER = 'suggestion'
+
 export const actionsFor = (r: Pick<PaneRow, 'needsReason'>): readonly Action[] =>
   r.needsReason === 'finished' ? [SEEN, ...ACTIONS] : ACTIONS
 
@@ -30,13 +38,18 @@ export const actionsFor = (r: Pick<PaneRow, 'needsReason'>): readonly Action[] =
  */
 export const MIN_WIDTH = 22
 export const MAX_WIDTH = 120
-/** The dock width the pane asks for: the bar on one line (64) plus the margin, with room to spare. */
-export const WANTED_COLUMNS = 76
+/** The dock width the pane asks for: a Review bar (Seen and the four, Stop apart) on one roomy row, plus margins. */
+export const WANTED_COLUMNS = 80
 export const contentWidth = (bodyColumns: number): number => Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, bodyColumns - 2))
 
-/** Cells between two buttons of the bar, and the least between the last of them and Stop. */
+/**
+ * Cells between two buttons of the bar: 2 when the whole bar fits on one row so, else 1 (still a clear gap: the
+ * misclicks came from `][` with none) to keep one row; the bar wraps only when even that doesn't fit. STOP_GAP is the
+ * least between the last button and Stop, which the row pushes to its right edge.
+ */
 export const BUTTON_GAP = 2
-export const STOP_GAP = 4
+export const TIGHT_GAP = 1
+export const STOP_GAP = 3
 
 /** Cells the bar's border and padding take from the pane width. */
 export const BAR_CHROME = 4
@@ -49,12 +62,20 @@ export const buttonWidth = (label: string): number => label.length + 4
  */
 export const HEADER_BUTTONS = 2 + buttonWidth('New') + BUTTON_GAP + buttonWidth('Group: project')
 
-/** The bar's buttons as drawn lines: as many of the four as fit per line, Stop on the last line when it fits there. */
-export type BarLayout = { lines: string[][]; stopOwnLine: boolean }
+/**
+ * The bar's buttons as drawn lines and the gap between them: one row with Stop when it fits (roomy, else tight);
+ * otherwise as many as fit per line at the roomy gap, Stop on the last line when it fits there, else its own.
+ */
+export type BarLayout = { lines: string[][]; stopOwnLine: boolean; gap: number }
 
 /** `tail`: the width of what ends the bar (Stop, or the note an interactive row has in its place), 0 for none. */
 export function barLayout(paneWidth: number, tail: number, actions: readonly Action[] = ACTIONS): BarLayout {
   const inner = paneWidth - BAR_CHROME
+  const ids = actions.map(a => a.id)
+  const end = Math.min(tail, inner)
+  for (const gap of [BUTTON_GAP, TIGHT_GAP]) {
+    if (barLineWidth(ids, end, gap) <= inner) return { lines: [ids], stopOwnLine: false, gap }
+  }
   const lines: string[][] = []
   let line: string[] = []
   let used = 0
@@ -71,14 +92,14 @@ export function barLayout(paneWidth: number, tail: number, actions: readonly Act
     }
   }
   lines.push(line)
-  if (tail === 0) return { lines, stopOwnLine: false }
-  return { lines, stopOwnLine: used + STOP_GAP + Math.min(tail, inner) > inner }
+  if (tail === 0) return { lines, stopOwnLine: false, gap: BUTTON_GAP }
+  return { lines, stopOwnLine: used + STOP_GAP + end > inner, gap: BUTTON_GAP }
 }
 
 /** The width a bar line takes as drawn, with `tail` (Stop or its note) when it sits on that line. */
-export function barLineWidth(ids: readonly string[], tail = 0): number {
+export function barLineWidth(ids: readonly string[], tail = 0, gap = BUTTON_GAP): number {
   const widths = ids.map(id => buttonWidth([SEEN, ...ACTIONS].find(a => a.id === id)?.label ?? ''))
-  const base = widths.reduce((s, w) => s + w, 0) + BUTTON_GAP * Math.max(0, widths.length - 1)
+  const base = widths.reduce((s, w) => s + w, 0) + gap * Math.max(0, widths.length - 1)
   return tail === 0 ? base : base + STOP_GAP + tail
 }
 

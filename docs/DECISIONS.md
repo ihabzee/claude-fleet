@@ -227,8 +227,8 @@ cell from Rename, and 14 identical bars made a wall with nothing to aim at. The 
   dim on the second, a blank line between sessions. The whole 2-line block is the click target. A misclick there
   picks a row and does nothing else, and the pick shows at once (`▶` on the row and in the bar).
 - **One action bar**, fixed under a scrolling list (`overflowY="scroll"`), so a re-sort never moves it. It is framed
-  and titled with the selected session: `▶ name · status · folder`, its border coloured like the name (red:
-  permission or error, yellow: question or finished). Buttons have 2 cells between them.
+  and titled with the selected session: `▶ name · status · folder`. Buttons have 2 cells between them. (Superseded
+  in "Review": the frame is one neutral colour, and the gap tightens to 1 to keep one row.)
 - **Stop** is last, pushed to the far right (at least 4 cells from Rename, its own line when that doesn't fit) and
   red. A Terminal window gets no Stop, because the brain can't stop one: `close its window to stop` takes its place.
   Stop still only fills the prompt, and that action is always confirmed.
@@ -347,6 +347,19 @@ after it had gone on to finish a log audit.
   agent view, and Esc came back to the brain.
 
 ![after](pane/review-after.png)
+
+**Nits from the person's review of the screenshots (same PR).**
+- **The frame is one neutral colour** (`suggestion`, blue) in every state. It used to follow the name's colour, or
+  fall back to `claude`, the red-pink accent, for an idle selection: after Seen the frame turned red. Red now means
+  Stop or danger only. How much a session needs you shows on its name (red permission/error, yellow question, blue
+  review).
+- **One button row at the usual widths.** With Seen, the five buttons and Stop need 73 columns at the old spacing, so
+  Stop wrapped in a 160-column terminal's dock. The bar now keeps 2 cells between buttons when the whole row fits,
+  tightens to 1 to keep one row (never `][`), and wraps only below that. Stop keeps at least 3 cells and the right
+  edge. A Review row fits one row from 68 columns (roomy from 72), others from 59 (roomy from 62). The dock asks for
+  80 columns. At a 110-column terminal it wraps to two rows, with Stop at the right of the last
+  ([narrow](pane/review-narrow.png), [wide](pane/review-wide.png)).
+- **Seen is the primary button** on a Review item (Open is on every other row).
 
 **Verified.** Unit tests cover the groups, header, digest, the seen filter (this finish only; a new one shows again;
 never an ask), wrapping, the hint, Seen first in the bar, and the result at turn end. Mounted pane: the Review
