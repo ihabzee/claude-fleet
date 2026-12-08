@@ -115,6 +115,13 @@ test('the fallback state skips code fences and markup to the first prose line', 
   expect(firstProseLine('```\nonly code\n```')).toBe('')
 })
 
+test("a peer's message does not retitle a session that has a title", () => {
+  const titled = applyFallback(fresh(), { prompt: 'Fix the OOM restarts' }, T0)
+  const peer = '<cross-session-message from="uds:x" from-name="brain">\nThe fleet brain asks for a hand-off brief'
+  expect(applyFallback(titled, { prompt: peer }, T1).title).toBe('Fix the OOM restarts')
+  expect(applyFallback(fresh(), { prompt: peer }, T1).title).toBe('The fleet brain asks for a hand-off bri…')
+})
+
 test('envelopes, reminders and command tags are stripped', () => {
   expect(stripEnvelope('<system-reminder>x</system-reminder>hello')).toBe('hello')
   expect(clip('  a   b  ', 10)).toBe('a b')

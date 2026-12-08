@@ -146,7 +146,9 @@ export function firstProseLine(reply: string): string {
 export function applyFallback(card: Card, seen: { prompt?: string; reply?: string }, now: string): Card {
   if (card.source === 'self') return card
   const next = { ...card, updatedAt: now }
-  if (seen.prompt !== undefined) {
+  // A peer's message (the brain asking for a brief, a status ping) names the session only when nothing else has.
+  const isPeerOnTitled = seen.prompt !== undefined && isPeerPrompt(seen.prompt) && card.title !== ''
+  if (seen.prompt !== undefined && !isPeerOnTitled) {
     const prompt = stripEnvelope(seen.prompt)
     if (prompt !== '' && !prompt.startsWith('/')) {
       // Judge the whole text: a value cut at the clip boundary would no longer match.

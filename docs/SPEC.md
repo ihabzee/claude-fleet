@@ -127,7 +127,8 @@ finished, then longest wait first. `needsMe` never carries command text (it can 
 - **The brain keeps no state in its own context.** Cards, pending hand-offs, confirmations and the audit log live in
   the store or in files. The digest and pane are rebuilt from those every time, so `/clear` or auto-compaction of the
   brain loses nothing.
-- The `fleet` mod turns on **brain mode** when its cwd is `~/claude-brain`:
+- The `fleet` mod turns on **brain mode** when the session's root holds a `.fleet-brain` marker (JSON; `~/claude-brain`
+  has one, and so does the sandbox brain):
   - **Pane**: header `Fleet · 13 · 3 need you  [New] [Group: status|project]`; one card per session; buttons
     **Open · Message · Hand off · Rename · Stop**. A pane opened automatically only appears when the terminal is at
     least 110–144 columns wide, and Terminal.app defaults to 80. So **`/fleet` is the reliable way in** (it opens at
@@ -146,7 +147,8 @@ finished, then longest wait first. `needsMe` never carries command text (it can 
    topic. If the folder already has a live session and is a git repo, it asks: **share folder** or **new worktree**
    (branch `fleet/<slug>`). Confirm screen shows folder, name, worktree choice and first prompt. It launches with
    `claude --bg --name …` (+ `--worktree`) and sends the first prompt.
-3. **Switch:** pane **Open** attaches that session; ← returns to the agent view list, then `brain` again. If the
+3. **Switch** (as built: Open runs `claude attach <id>` with the terminal handed over, else copies that command):
+   pane **Open** attaches that session; ← returns to the agent view list, then `brain` again. If the
    spike shows a pane can't trigger an attach, **Open** copies `claude attach <id>` and native switching is the path.
 4. **Message:** pane **Message** or "tell the gcp OOM session to …" → confirm → sent with SendMessage.
 5. **Hand off:** brain asks the source session for a brief (goal · state · key files · open fix-ledger items · next

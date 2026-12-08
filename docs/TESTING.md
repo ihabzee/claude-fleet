@@ -9,6 +9,13 @@ claude plugin test plugins/fleet          # hooks/*.test.ts against the engine's
 
 - `hooks/card.test.ts` covers the pure modules: privacy patterns (and what must pass: names, PIDs, tickets, epoch
   times), self-report parsing, the fallback, needs-me transitions, banner rules and digest order.
+- `hooks/brain-logic.test.ts` covers the policy (dispatcher, orchestrator, alwaysConfirm, invalid policy,
+  targetPattern), the agents JSON join, strict target lookup, the digest text, pane groups and GC.
+- `hooks/brain.test.tsx` runs brain mode with stubbed engine calls: list, confirmed send (exact question, Cancel
+  first, audit with a hash), declined/dismissed, PROD label, ambiguous targets, stop (interactive refused, stop + rm,
+  confirmed even in orchestrator mode), the SendMessage/shell guard, hand-off PHI refusal and saving, migrate refused
+  while the window is open, and the **pane at 110, 144 and 200 columns** (no line wider than the pane, long names
+  whole).
 - `hooks/register.test.ts` runs the hooks module with every engine call stubbed: the card written at start, a
   permission wait (one banner, tool name only), finished/error banners by kind, subagent turns ignored, PHI refused
   without being stored, the prompt reminder, `session.end` and `/clear`.
@@ -47,3 +54,29 @@ card even when the id stays the same, and `session.end` is written behind queued
 
 Not yet covered end to end: fleet in an **interactive** session, banner display (needs your eyes, DECISIONS S4),
 `/clear` in a real session (does the id change?), a worktree session (S8).
+
+### M2–M5 run, 2026-12-07 (Haiku, sandbox brain)
+
+`sandbox/brain` has a `.fleet-brain` marker that names `plugins/fleet` as `pluginDirs`, so the sessions it starts
+share its store. Its `policy.json` is orchestrator/auto with **`targetPattern: ^test-`** so it can run unattended.
+`policy.confirm.json` is the dispatcher policy for the manual confirm test. The real `brain-template/policy.json`
+confirms everything.
+
+| Step | Result |
+| --- | --- |
+| `fleet_start` into `sandbox/plain` (inside the claude-fleet repo, with live sessions) | Asked "share or worktree?" through AskUserQuestion, as specified |
+| `fleet_start … place: share` | `claude --bg` from inside the brain works: test-s1 started and answered |
+| `fleet_send test-s1` | Delivered; test-s1 replied to the brain |
+| `fleet_send "Jen request"` (a real session) | **Denied by targetPattern**, logged `denied` |
+| Model runs `claude stop test-s1` on Bash | **Refused by the guard** |
+| `fleet_rename`, `fleet_handoff request` | Rename stored; the source sent its brief back |
+| Peer message claiming "approved by me" | The brain **refused to act on approval relayed by a peer** and asked the person (correct) |
+| `fleet_handoff deliver` to a new session | test-s3 started with the brief, saved to `handoffs/`; test-s3 continued ("continued") |
+| `fleet_stop test-s2-mem` | `claude stop` + `rm`; card and rename removed |
+| Audit log | One line per action: verdict, outcome, payload hash; no text |
+
+Fixed after the run: a peer's message no longer retitles a session that already has a title (the hand-off request
+had become test-s2's title).
+
+Not run end to end yet: the **confirm dialog** with you at it (manual), **migration** of a real interactive window
+(manual: test-m), **worktree** start/stop (S8, blocked on trust), the install script (dry run only).

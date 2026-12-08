@@ -183,3 +183,15 @@ edits `~/.claude.json` itself. The install script trusts `~/claude-brain` and `s
    `claude attach` raises it is ⏳ checked in the manual steps. Fallback: the digest comes with the first prompt
    after attach (`prompt.submit`) and on `/fleet`.
 6. §5 Flow 3 Switch → Open copies the attach command (S5, unless your check shows otherwise).
+
+## Found while building M1–M6
+
+| Finding | Consequence |
+| --- | --- |
+| AskUserQuestion can **resolve by itself** when the person is away (`afkTimeoutMs` in its result) | Fleet confirmations list **Cancel first** and accept only the exact "Do it" label |
+| `claude logs/attach <name>` also match **task text**: `claude logs test-s3` was ambiguous because another session's prompt mentioned test-s3 | The brain calls the CLI with **short ids** only. The `brain` shell command looks up the exact name `brain` with `jq`, not `claude attach brain` |
+| Claude in the brain **refuses approval relayed by a peer** ("approved by me" in a SendMessage) | Good: confirmations come from the person, through the tool's own dialog or a typed prompt |
+| A mod may hook each event **once without a matcher**; `$` is followed across files only into function declarations | `register.ts` owns each event and calls into `brain-hooks.tsx`. Helpers taking `$` are `function` declarations |
+| `claude plugin validate` type-checks without `allowImportingTsExtensions` | Imports between the mod's files are extensionless |
+| `$.process.run` has `terminal: true` (hands the terminal to the child, as an editor gets it) | Pane **Open** tries `claude attach <id>` that way, and copies the command when it can't. ⏳ Your check |
+| A brain-launched session loads only what is installed | `.fleet-brain` (JSON) can name `pluginDirs` for children. Empty for an installed fleet; the sandbox brain names `plugins/fleet` |
