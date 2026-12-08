@@ -113,6 +113,14 @@ export PLAYWRIGHT=~/.npm/_npx/<hash>/node_modules/playwright     # any playwrigh
   that session's id, name and messaging socket.
 - The rig session is interactive and real (it shows in `claude agents`). Stop it when done.
 
+### Run, 2026-12-08: read
+
+A real throwaway session (`test-read1`, Haiku, a made-up report) put into the fake fleet as a Review item with
+`node add-real.mjs <store>` (it reads `out/attach-ok`, which the shim lets through). Before (main): Seen only
+dismissed it. After: Read showed its whole report in this terminal; ← then Esc came back with it marked seen; a
+15 s stay raised no press timeout; Read on a fake session (attach refused) left it in Review with the toast.
+test-read1 was stopped and removed.
+
 ### Run, 2026-12-08: review
 
 `SCENARIO=review node make-fleet.mjs <store>` gives the fleet the person saw: two finished sessions with long results,

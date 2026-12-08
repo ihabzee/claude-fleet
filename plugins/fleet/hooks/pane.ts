@@ -14,13 +14,19 @@ export const ACTIONS = [
   { id: 'ren', label: 'Rename' },
 ] as const
 export const STOP = { id: 'stop', label: 'Stop' } as const
-/** For a finished session (the Review group): clears it from Review without stopping it. */
-export const SEEN = { id: 'seen', label: 'Seen' } as const
+/**
+ * For a finished session (the Review group), in Open's place: switches this terminal to it, so its whole last reply
+ * is there to read in the real transcript, and marks it seen once the person comes back. Open would do the same
+ * attach, so a Review row shows Read only.
+ */
+export const READ = { id: 'read', label: 'Read' } as const
+/** The quiet way to clear a finished one without opening it: a dim, bracketless control on the bar's title line. */
+export const DISMISS = { id: 'dismiss', label: 'Dismiss' } as const
 
 export type Action = { readonly id: string; readonly label: string }
 
-/** The bar's buttons for a row, Stop aside: Seen first for a finished one, since looking is what it asks. */
-export const primaryAction = (r: Pick<PaneRow, 'needsReason'>): string => (r.needsReason === 'finished' ? SEEN.id : 'open')
+/** The bar's primary (accented) button: Read for a finished session, Open for any other. */
+export const primaryAction = (r: Pick<PaneRow, 'needsReason'>): string => (r.needsReason === 'finished' ? READ.id : 'open')
 
 /**
  * The bar's frame: one neutral selection colour in every state. Red is for Stop and danger only; how much a session
@@ -28,8 +34,9 @@ export const primaryAction = (r: Pick<PaneRow, 'needsReason'>): string => (r.nee
  */
 export const BAR_BORDER = 'suggestion'
 
+/** The bar's buttons for a row, Stop aside: a finished one has Read where the others have Open. */
 export const actionsFor = (r: Pick<PaneRow, 'needsReason'>): readonly Action[] =>
-  r.needsReason === 'finished' ? [SEEN, ...ACTIONS] : ACTIONS
+  r.needsReason === 'finished' ? ACTIONS.map(a => (a.id === 'open' ? READ : a)) : ACTIONS
 
 /**
  * The width the pane draws in: the body less a margin, at most 120 so that on a wide pane a row's status stays near
@@ -98,7 +105,7 @@ export function barLayout(paneWidth: number, tail: number, actions: readonly Act
 
 /** The width a bar line takes as drawn, with `tail` (Stop or its note) when it sits on that line. */
 export function barLineWidth(ids: readonly string[], tail = 0, gap = BUTTON_GAP): number {
-  const widths = ids.map(id => buttonWidth([SEEN, ...ACTIONS].find(a => a.id === id)?.label ?? ''))
+  const widths = ids.map(id => buttonWidth([READ, ...ACTIONS].find(a => a.id === id)?.label ?? ''))
   const base = widths.reduce((s, w) => s + w, 0) + gap * Math.max(0, widths.length - 1)
   return tail === 0 ? base : base + STOP_GAP + tail
 }
@@ -206,12 +213,22 @@ export function wrapText(text: string, width: number, max = RESULT_LINES): strin
 export const resultLabel = (r: Pick<PaneRow, 'needsReason'>): string => (r.needsReason === 'finished' ? 'Result' : 'Latest')
 
 /**
- * How Open gets you there, as seen in the rig (DECISIONS "Review"): this terminal switches to the session, and then
- * left arrow and Esc come back to the brain. The shell command is added when it fits. A window can't be attached.
+ * How Open (or Read, for a finished one) gets you there, as seen in the rig (DECISIONS "Review", "Read"): this
+ * terminal switches to the session, and then left arrow and Esc come back to the brain. The longest wording that fits
+ * wins; the shell command is added when it fits too. A window can't be attached.
  */
-export function openHint(r: Pick<PaneRow, 'kind' | 'shortId'>, room: number): string {
+export function openHint(r: Pick<PaneRow, 'kind' | 'shortId' | 'needsReason'>, room: number): string {
   if (r.kind === 'interactive') return clip('A Terminal window: switch to it to answer.', room)
-  const base = 'Open: this terminal switches to it; \u2190 then Esc comes back here'
+  const wordings =
+    r.needsReason === 'finished'
+      ? ['Read: this terminal switches to it and marks it seen; \u2190 then Esc comes back here',
+          'Read: opens it here, marks it seen; \u2190 then Esc returns',
+          'Read: opens it here and marks it seen']
+      : ['Open: this terminal switches to it; \u2190 then Esc comes back here', 'Open: switches this terminal to it']
   const shell = ` \u00b7 or: claude attach ${r.shortId}`
+  const base = wordings.find(w => w.length <= room) ?? wordings.at(-1) ?? ''
   return base.length + shell.length <= room ? base + shell : clip(base, room)
 }
+
+/** The Review group's heading, after its count: what to do with these. */
+export const REVIEW_HINT = 'done: Read to open the result'
