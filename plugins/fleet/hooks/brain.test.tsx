@@ -10,12 +10,15 @@ import { worktreeProblems } from './worktree'
 const HOME = '/Users/me/claude-brain'
 const NOW = Date.parse('2026-12-07T22:00:00Z')
 const LONG = 'OOM restarts on som-prod pods and memory'
+// As `claude agents --json --all` gives them: a live background session has its process (`pid`) and a `status`.
 const AGENTS = [
-  { id: 'aaaa1111', sessionId: 'aaaa1111-x', name: 'test-a', kind: 'background', state: 'blocked', cwd: '/Users/me/sandbox/plain', startedAt: NOW - 60_000 },
-  { id: 'bbbb2222', sessionId: 'bbbb2222-x', name: LONG, kind: 'background', state: 'working', cwd: '/Users/me/php/redcap-deploy-gcp', startedAt: NOW },
+  { id: 'aaaa1111', sessionId: 'aaaa1111-x', name: 'test-a', kind: 'background', state: 'blocked', status: 'idle', pid: 11, cwd: '/Users/me/sandbox/plain', startedAt: NOW - 60_000 },
+  { id: 'bbbb2222', sessionId: 'bbbb2222-x', name: LONG, kind: 'background', state: 'working', status: 'busy', pid: 12, cwd: '/Users/me/php/redcap-deploy-gcp', startedAt: NOW },
   { sessionId: 'cccc3333-x', name: 'Jen request', kind: 'interactive', status: 'idle', pid: 4, cwd: '/Users/me/php/redcap', startedAt: NOW - 3_600_000 },
-  { id: 'brain000', sessionId: 'brain-x', name: 'brain', kind: 'background', state: 'working', cwd: HOME, startedAt: NOW },
+  { id: 'brain000', sessionId: 'brain-x', name: 'brain', kind: 'background', state: 'working', status: 'busy', pid: 13, cwd: HOME, startedAt: NOW },
 ]
+/** A background session that idled out: its process is gone (no `pid`, no `status`), its last `state` kept. */
+const GONE = { id: 'ee211aa1', sessionId: 'ee211aa1-x', name: 'Cloud Armor prod preview', kind: 'background', state: 'done', cwd: '/Users/me/php/redcap-deploy-gcp', startedAt: NOW - 7_200_000 }
 const POLICY = {
   mode: 'dispatcher',
   actions: { start: 'confirm', send: 'confirm', handoff: 'confirm', rename: 'confirm', stop: 'confirm', migrate: 'confirm' },
@@ -271,7 +274,7 @@ const MORE = [
   ['baba2222', 'Old export cleanup', 'idle', 'exports'],
   ['bcbc3333', 'redcap-deploy-gcp-8e', 'idle', 'redcap-deploy-gcp'],
   ['bdbd4444', 'PICD SOW', 'idle', 'picd'],
-].map(([id, name, state, folder], i) => ({ id, sessionId: `${id}-x`, name, kind: 'background', state, cwd: `/Users/me/php/${folder}`, startedAt: NOW - i * 60_000 }))
+].map(([id, name, state, folder], i) => ({ id, sessionId: `${id}-x`, name, kind: 'background', state, status: state === 'working' ? 'busy' : 'idle', pid: 100 + i, cwd: `/Users/me/php/${folder}`, startedAt: NOW - i * 60_000 }))
 const FLEET14 = [...AGENTS, ...MORE] // 14 sessions and the brain
 
 const paneAt = (columns: number) =>
@@ -486,6 +489,52 @@ test('a Terminal window gets no Stop button, a note in its place; project groupi
   await ui.press({ key: 'group' })
   expect(await ui.find({ key: 'group' })).toMatchObject({ props: { label: 'Group: project' } })
   expect(actions(await ui.findAll({ type: 'Button' })).every(a => a[1] === 'cccc3333-x')).toBe(true)
+  await ui.unmount()
+})
+
+test('a background session whose process is gone shows stopped everywhere; a send says how to resume it', async ($, on) => {
+  const w = world(on, { agents: [...AGENTS, GONE], answer: 'Do it' })
+  // Its card still says idle: an idle-out writes no session end.
+  w.store.set('card:ee211aa1-x', {
+    ...newCard('ee211aa1-x', 'background', { cwd: GONE.cwd, repoRoot: null, branch: 'main', worktree: null }, '2026-12-07T20:00:00Z'),
+    title: 'Cloud Armor prod preview',
+    source: 'self',
+    activity: 'idle',
+  })
+  await $.session.start(START)
+  const listed = String((await $.tool.call(fleetTool('fleet_list'))).result)
+  expect(listed).toContain('Cloud Armor prod preview (stopped)')
+  expect(listed).toContain('Cloud Armor prod preview | ee211aa1 | background | /Users/me/php/redcap-deploy-gcp | stopped')
+  // The send is refused up front with how to resume it: no question, nothing sent.
+  const r = String((await $.tool.call(fleetTool('fleet_send', { target: 'ee211aa1', text: 'rerun the preview' }))).result)
+  expect(r).toBe(
+    '"Cloud Armor prod preview" is stopped (idle background sessions stop after about an hour; its process is gone). Resume it with: claude attach ee211aa1, then send again.',
+  )
+  expect(w.asked).toEqual([])
+  expect(w.sent).toEqual([])
+  // A hand-off request is refused the same way: the brief would have nobody to write it.
+  const h = String((await $.tool.call(fleetTool('fleet_handoff', { action: 'request', source: 'ee211aa1' }))).result)
+  expect(h).toContain('"Cloud Armor prod preview" is stopped')
+  expect(h).toContain('Resume it with: claude attach ee211aa1, then ask it for a brief again.')
+  expect(w.asked).toEqual([])
+  expect(w.sent).toEqual([])
+  // The pane: status stopped in its own look, and the bar says Open resumes it and why Message and Hand off wait.
+  const ui = await $.ui.mount(paneAt(110))
+  await ui.press({ key: 'row-ee211aa1-x' })
+  expect((await ui.find({ type: 'Text', text: 'stopped' }))?.props).toMatchObject({ color: 'merged', italic: true })
+  expect(await ui.find({ type: 'Text', text: /^Stopped: Open resumes it here .*Message and Hand off need it running$/ })).toBeDefined()
+  // Message and Hand off are disabled: plain dim text, no Button to press. Open (primary), Rename and Stop stay.
+  const keys = actions(await ui.findAll({ type: 'Button' })).filter(a => a[1] === 'ee211aa1-x').map(a => a[0])
+  expect(keys).toEqual(['open', 'ren', 'stop'])
+  expect((await ui.find({ key: 'open-ee211aa1-x' }))?.props['variant']).toBe('primary')
+  expect((await ui.find({ type: 'Text', text: '[ Message ]' }))?.props).toMatchObject({ dimColor: true })
+  expect((await ui.find({ type: 'Text', text: '[ Hand off ]' }))?.props).toMatchObject({ dimColor: true })
+  expect(w.filled).toEqual([])
+  // A live one is not stopped: Message and Hand off are buttons again.
+  await ui.press({ key: 'row-aaaa1111-x' })
+  expect(await ui.find({ type: 'Text', text: /^Stopped:/ })).toBeUndefined()
+  expect(await ui.find({ key: 'msg-aaaa1111-x' })).toBeDefined()
+  expect(await ui.find({ key: 'hand-aaaa1111-x' })).toBeDefined()
   await ui.unmount()
 })
 

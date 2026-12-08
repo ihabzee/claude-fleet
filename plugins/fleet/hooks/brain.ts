@@ -215,8 +215,14 @@ async function lookup($: EngineInterface, brain: Brain, target: string): Promise
 
 export async function list($: EngineInterface, brain: Brain): Promise<string> {
   const rows = await fleetRows($, brain)
-  const table = rows.map(r => `${r.name} | ${r.shortId} | ${r.kind} | ${r.cwd} | ${r.needsMe?.reason ?? r.activity}`)
+  const status = (r: (typeof rows)[number]): string => r.needsMe?.reason ?? (r.activity === 'ended' ? 'stopped' : r.activity)
+  const table = rows.map(r => `${r.name} | ${r.shortId} | ${r.kind} | ${r.cwd} | ${status(r)}`)
   return `${digest(rows, await $.clock.now())}\n\nname | id | kind | folder | status\n${table.join('\n')}`
+}
+
+/** What a message or hand-off to a stopped session gets: why, and how to resume it first. */
+function stoppedMessage(row: Row, then: string): string {
+  return `"${row.name}" is stopped (idle background sessions stop after about an hour; its process is gone). Resume it with: claude attach ${row.shortId}, then ${then}.`
 }
 
 export async function send($: EngineInterface, brain: Brain, target: string, text: string): Promise<string> {
@@ -224,7 +230,7 @@ export async function send($: EngineInterface, brain: Brain, target: string, tex
   if (typeof row === 'string') return row
   if (text.trim() === '') return 'Nothing to send.'
   if (row.activity === 'ended') {
-    return `"${row.name}" is stopped (idle background sessions stop after about an hour). Ask the person to open it with: claude attach ${row.shortId}, then send again.`
+    return stoppedMessage(row, 'send again')
   }
   return act($, brain, {
     action: 'send',
@@ -372,6 +378,8 @@ export const BRIEF_REQUEST = [
 export async function handoffRequest($: EngineInterface, brain: Brain, source: string): Promise<string> {
   const row = await lookup($, brain, source)
   if (typeof row === 'string') return row
+  // The source writes the brief: with its process gone there is nobody to write it (DECISIONS "Stopped").
+  if (row.activity === 'ended') return stoppedMessage(row, 'ask it for a brief again')
   return act($, brain, {
     action: 'handoff',
     targetName: row.name,

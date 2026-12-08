@@ -10,6 +10,12 @@ export type Agent = {
   name: string
   kind: 'background' | 'interactive'
   state: string
+  /**
+   * Whether its process runs, so a message can reach it. A background session that idled out (about an hour) or was
+   * stopped is still listed by `--all`, with its last `state` (`done`, `blocked`) but no `pid` and no `status`
+   * (DECISIONS "Stopped"). A listed window is live. The one liveness the list, digest, pane and fleet_send all use.
+   */
+  isLive: boolean
   cwd: string
   startedAt: number
 }
@@ -26,12 +32,15 @@ export function parseAgents(json: string): Agent[] {
   for (const r of raw as Record<string, unknown>[]) {
     const sessionId = typeof r['sessionId'] === 'string' ? r['sessionId'] : ''
     if (sessionId === '') continue
+    const kind = r['kind'] === 'background' ? 'background' : 'interactive'
+    const hasProcess = typeof r['pid'] === 'number' || (typeof r['status'] === 'string' && r['status'] !== '')
     out.push({
       sessionId,
       shortId: typeof r['id'] === 'string' ? r['id'] : sessionId.slice(0, 8),
       name: typeof r['name'] === 'string' ? r['name'] : '',
-      kind: r['kind'] === 'background' ? 'background' : 'interactive',
+      kind,
       state: String(r['state'] ?? r['status'] ?? 'unknown'),
+      isLive: kind === 'interactive' || (r['state'] !== 'stopped' && hasProcess),
       cwd: typeof r['cwd'] === 'string' ? r['cwd'] : '',
       startedAt: typeof r['startedAt'] === 'number' ? r['startedAt'] : 0,
     })
@@ -83,7 +92,9 @@ export function joinFleet(
       const card = bySession.get(a.sessionId) ?? null
       const raw =
         card?.needsMe ??
-        (card === null && a.state === 'blocked' ? { reason: 'permission' as const, since: new Date(a.startedAt).toISOString() } : null)
+        // Cardless and blocked reads as a permission wait, but only while its process runs: a stopped one shows
+        // `blocked` too (seen in agents --all), and nothing waits in it.
+        (card === null && a.isLive && a.state === 'blocked' ? { reason: 'permission' as const, since: new Date(a.startedAt).toISOString() } : null)
       // A finish the person marked seen (Seen in the pane) needs nobody until the session finishes again.
       const needsMe = raw?.reason === 'finished' && seen[a.sessionId] === raw.since ? null : raw
       const selfTitle = card?.source === 'self' && card.title !== '' ? card.title : null
@@ -98,7 +109,10 @@ export function joinFleet(
         agentState: a.state,
         card,
         needsMe,
-        activity: card?.activity ?? (a.state === 'working' || a.state === 'busy' ? 'busy' : a.state === 'blocked' ? 'waiting' : 'unknown'),
+        // Its process gone, it is stopped whatever its card last said: an idle-out writes no session end.
+        activity: !a.isLive
+          ? 'ended'
+          : (card?.activity ?? (a.state === 'working' || a.state === 'busy' ? 'busy' : a.state === 'blocked' ? 'waiting' : 'unknown')),
         cwd: card?.where.cwd ?? a.cwd,
         startedAt: a.startedAt,
       }
@@ -166,7 +180,8 @@ export function needsLine(r: Row, nowMs: number): string {
   const tool = n.tool === undefined ? '' : `: ${n.tool}`
   const wait = age(nowMs - (Date.parse(n.since) || nowMs))
   const said = n.reason === 'finished' || n.reason === 'error' ? (r.card?.state ?? '') : ''
-  return `${r.name} (${REASON[n.reason]}${tool}, ${wait}) · ${folderOf(r.cwd)}${said === '' ? '' : ` — ${clip(said, 60)}`}`
+  const stopped = r.activity === 'ended' ? ' (stopped)' : ''
+  return `${r.name}${stopped} (${REASON[n.reason]}${tool}, ${wait}) · ${folderOf(r.cwd)}${said === '' ? '' : ` — ${clip(said, 60)}`}`
 }
 
 /**
@@ -263,7 +278,8 @@ export function paneRows(rows: readonly Row[], by: 'status' | 'project', nowMs: 
               : 'idle'
       const branch = r.card?.where.branch ?? null
       const detail = r.card?.state || r.card?.topic || ''
-      const place = [folderOf(r.cwd), branch === null ? '' : `⎇ ${branch}`, r.kind === 'interactive' ? 'window' : '']
+      const stopped = r.activity === 'ended' && n !== null ? 'stopped' : '' // an idle row's status already says so
+      const place = [folderOf(r.cwd), branch === null ? '' : `⎇ ${branch}`, r.kind === 'interactive' ? 'window' : '', stopped]
       // A session that needs you leads with what it said, the why; the others with where they are.
       const parts = n !== null ? [detail, ...place] : [...place, detail]
       return {
@@ -278,6 +294,7 @@ export function paneRows(rows: readonly Row[], by: 'status' | 'project', nowMs: 
         needsReason: n?.reason ?? null,
         group: g.label,
         result: r.card?.state || r.card?.topic || '',
+        isStopped: r.activity === 'ended',
       }
     }),
   )

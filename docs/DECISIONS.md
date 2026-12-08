@@ -197,10 +197,10 @@ edits `~/.claude.json` itself. The install script trusts `~/claude-brain` and `s
 | `agents --json --all` lists live sessions and stopped background ones, **never a closed window** | GC keeps an `exit`/`other`-ended card 7 days (migration resumes it under the same id) and drops a `/clear`-ended one at once (`Card.endReason`) |
 | The audit log has no append call: it is read and rewritten | A file over 1 MiB, or one that can't be read, is moved to `actions-<time>.jsonl` first. No line is lost |
 | The pane refresh runs `claude agents --json` | Every 5 s **only while the pane is open** (stated default); `/fleet`, `fleet_list` and the digest read fresh |
-| **Idle background sessions stop after about an hour** (`claude daemon --help`); `claude attach <id>` resumes them | The brain lists stopped background sessions too (`agents --json --all`), shown as "stopped"; `fleet_send` to one says to attach it first. The `brain` shell function finds the brain with `--all`, so a stopped brain is resumed by attaching. "Long-lived brain" (SPEC §4.3) means resumable, not always running |
+| **Idle background sessions stop after about an hour** (`claude daemon --help`); `claude attach <id>` resumes them | The brain lists stopped background sessions too (`agents --json --all`), shown as "stopped"; `fleet_send` to one says to attach it first. (Stopped was only known from a card marked `ended`, which an idle-out never writes: fixed in "Stopped".) The `brain` shell function finds the brain with `--all`, so a stopped brain is resumed by attaching. "Long-lived brain" (SPEC §4.3) means resumable, not always running |
 | The background service runs on demand and exits when idle; `claude stop` / `rm` **don't start it** ("the background service may be restarting") | Seen removing the two July sessions: they worked after `claude daemon run`. While the brain runs, the service runs, so fleet_stop is unaffected |
 | **`claude --bg` takes stdin as a prompt when stdin isn't a terminal** | Seen in the real migration (2026-12-08). A `while read … done < list` loop resumed 12 sessions with `--bg --resume`, and each of them got the rest of the list as a prompt and answered it. One started reading files and was stopped. Nothing was written, and the one prod command was a read-only status. **Any script that runs `claude` must pass `< /dev/null`.** The brain is unaffected, because `$.process.run` gives no stdin unless asked |
-| A freshly resumed background session that has had no turn shows `status: "idle"`, `state: "blocked"` in `agents --json` (not `done`) | The S3 table's `blocked` is not only a permission prompt. The join's "cardless + `blocked` = needs you (permission)" rule would misfire for a session without a card. Every migrated session has a card, so this is latent. **⏳ Open:** check `status` during a real permission wait before narrowing the rule |
+| A freshly resumed background session that has had no turn shows `status: "idle"`, `state: "blocked"` in `agents --json` (not `done`) | The S3 table's `blocked` is not only a permission prompt. The join's "cardless + `blocked` = needs you (permission)" rule would misfire for a session without a card. Every migrated session has a card, so this is latent. Narrowed in "Stopped": it applies only while the process runs. **⏳ Open:** check `status` during a real permission wait |
 | A brain-launched session loads only what is installed | `.fleet-brain` (JSON) can name `pluginDirs` for children. Empty for an installed fleet; the sandbox brain names `plugins/fleet` |
 
 ## Pane rows: the list selects, one bar acts (2026-12-08)
@@ -410,3 +410,48 @@ neutral throughout. In the rig, for real: Read on `test-read1` showed its full r
 ([shot](pane/read-attached.png)); ← then Esc came back with it marked seen and still selected
 ([shot](pane/read-back.png)); Read on a session that can't be attached left it in Review with the toast. Shots at
 200 ([wide](pane/read-after-wide.png)) and 110 columns ([narrow](pane/read-narrow.png)).
+
+## Stopped: a session whose process is gone shows stopped everywhere (2026-12-08)
+
+The brain's report: "Cloud Armor prod preview" (ee211aa1, background) had stopped on its own (idle about an hour,
+process gone) but showed "idle" in fleet_list, the digest and the pane. fleet_send to it then failed with the
+engine's "no live session on this machine has id ee211aa1-…", and the person had to `claude attach` it by hand.
+
+**Why.** Fleet knew "stopped" only from a card marked `ended`, which comes from a session end. An idle-out writes
+none, so the card stayed `idle`. `claude agents --json --all` does say it, but fleet read only `state`, and that
+keeps its last value (`done`, `blocked`). Seen in the real list: a live background session has a `pid` and a `status`
+(`busy`, `idle`). One that idled out, or was stopped with `claude stop`, has neither. Only an explicit stop mid-turn
+showed `state: "stopped"`.
+
+**Decision.**
+- **One liveness flag**, `Agent.isLive`, read in `parseAgents`: a window is live; a background session is live when
+  it has a `pid` or a `status` and its state isn't `stopped`. The join makes every non-live one `ended` ("stopped"),
+  whatever its card says. The list table, the digest (`(stopped)`), the pane (status `stopped`; for a needs-you or
+  Review row, `stopped` on its detail line) and fleet_send all read that one flag, so they can't disagree.
+- **fleet_send** to a stopped session returns at once, with no question and nothing sent: `"<name>" is stopped (idle
+  background sessions stop after about an hour; its process is gone). Resume it with: claude attach <id>, then send
+  again.` There is no resume-then-send: resuming means handing a terminal to `claude attach`, which a tool call can't
+  do. A `--bg --resume` would be a new start, outside what fleet_send is allowed to do.
+- **The pane** says what Open does for one, and why two buttons wait: `Stopped: Open resumes it; Message and Hand
+  off need it running` (`Stopped: Open first to Message, Hand off` in a narrow dock), or for one to review, `Stopped:
+  Read resumes it and marks it seen…`. Open and Read are unchanged (`claude attach` resumes a stopped session), and
+  Open stays primary.
+- **Message and Hand off are disabled on a stopped session** (the person's review of #4): both need its process, to
+  take the message or to write the brief. A Button has no disabled state, so each is drawn as dim text in its usual
+  `[ … ]`, same width, nothing to press (a real click on it in the rig left the prompt empty). Rename and Stop stay.
+  The brain path matches: `fleet_handoff request` to a stopped source gets the same "Resume it with: claude attach
+  <id>, then ask it for a brief again." Disabled was chosen over a relabel ("Message (Open first)"): it keeps the row
+  one line, and the hint says why.
+- **"stopped" looks like itself**, not idle's grey: italic in the theme's purple (`merged`), never red.
+- **"Cardless and blocked" means a permission wait only while the process runs**: a stopped one shows `blocked` too
+  (seen), and nothing waits in it.
+
+**Verified.** The test fixtures now carry `pid` and `status` as the real list does. Tests: the liveness rule
+(pid, status only, neither, `stopped`, a window); a stopped row ended despite an idle card; a cardless blocked stopped
+one not a permission wait; the digest, table, pane status and detail line; fleet_send refused with the message and
+nothing asked or sent; the bar's stopped hints at every width. Reproduced first (the test failed with "Idle: Cloud Armor
+prod preview"), and in the rig on main ([before](pane/stopped-before.png)); after: [wide](pane/stopped-after.png),
+[narrow](pane/stopped-narrow.png). For real: `test-stop1` was stopped with `claude stop` (its record: `done`, no
+pid, no status) and shown as a stopped Review item ([shot](pane/stopped-review.png)). Read resumed it in this
+terminal ([shot](pane/stopped-resumed.png)): the real list then showed a pid and `idle`. Back with ← then Esc it was
+marked seen and showed live ([shot](pane/stopped-back.png)).

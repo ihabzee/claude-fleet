@@ -23,7 +23,7 @@ import {
   type Brain,
 } from './brain'
 import { paneHeader, paneRows, selfLine } from './fleet'
-import { BAR_BORDER, BAR_CHROME, BUTTON_GAP, DISMISS, HEADER_BUTTONS, REVIEW_HINT, STOP, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, reachToast, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
+import { BAR_BORDER, BAR_CHROME, BUTTON_GAP, DISMISS, STOPPED_STYLE, disabledActions, HEADER_BUTTONS, REVIEW_HINT, STOP, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, reachToast, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
 
 export const PANE = 'fleet'
 const rowsRef = { plugin: 'fleet', key: 'rows' } as const
@@ -322,7 +322,12 @@ export function registerBrain(on: On): void {
                 {isSelected ? '▶ ' : '  '}
                 {head.name}
               </Text>
-              {!head.statusBelow && <Text dimColor={!isSelected}>{head.status}</Text>}
+              {!head.statusBelow &&
+                (r.isStopped ? (
+                  <Text {...STOPPED_STYLE}>{head.status}</Text>
+                ) : (
+                  <Text dimColor={!isSelected}>{head.status}</Text>
+                ))}
             </Box>
             <Text dimColor={!isSelected}>
               {'    '}
@@ -353,14 +358,26 @@ export function registerBrain(on: On): void {
         hand: () => fill($, `Hand off from "${r.name}" to `),
         ren: () => fill($, `Rename "${r.name}" to `),
       }
-      const button = (id: string) => (
-        <Button
-          key={`${id}-${r.sessionId}`}
-          label={actions.find(a => a.id === id)?.label ?? id}
-          {...(id === primaryAction(r) ? { variant: 'primary' as const } : {})}
-          onPress={press[id] ?? (() => undefined)}
-        />
-      )
+      const disabled = disabledActions(r)
+      const button = (id: string) => {
+        const label = actions.find(a => a.id === id)?.label ?? id
+        // Same width as the Button it stands for, so the row keeps its layout; nothing to press.
+        if (disabled.has(id)) {
+          return (
+            <Text key={`${id}-${r.sessionId}-off`} dimColor>
+              [ {label} ]
+            </Text>
+          )
+        }
+        return (
+          <Button
+            key={`${id}-${r.sessionId}`}
+            label={label}
+            {...(id === primaryAction(r) ? { variant: 'primary' as const } : {})}
+            onPress={press[id] ?? (() => undefined)}
+          />
+        )
+      }
       const tail = isWindow ? (
         <Text key="window-note" dimColor>
           {clip(WINDOW_NOTE, width - BAR_CHROME)}

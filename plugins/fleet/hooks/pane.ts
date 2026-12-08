@@ -217,10 +217,16 @@ export const resultLabel = (r: Pick<PaneRow, 'needsReason'>): string => (r.needs
  * terminal switches to the session, and then left arrow and Esc come back to the brain. The longest wording that fits
  * wins; the shell command is added when it fits too. A window can't be attached.
  */
-export function openHint(r: Pick<PaneRow, 'kind' | 'shortId' | 'needsReason'>, room: number): string {
+export function openHint(r: Pick<PaneRow, 'kind' | 'shortId' | 'needsReason' | 'isStopped'>, room: number): string {
   if (r.kind === 'interactive') return clip('A Terminal window: switch to it to answer.', room)
-  const wordings =
-    r.needsReason === 'finished'
+  const wordings = r.isStopped
+    ? r.needsReason === 'finished'
+      ? ['Stopped: Read resumes it and marks it seen; Message and Hand off need it running',
+          'Stopped: Read resumes it and marks it seen', 'Stopped: Read resumes it']
+      : ['Stopped: Open resumes it here (\u2190 then Esc returns); Message and Hand off need it running',
+          'Stopped: Open resumes it; Message and Hand off need it running', 'Stopped: Open first to Message, Hand off',
+          'Stopped: Open resumes it']
+    : r.needsReason === 'finished'
       ? ['Read: this terminal switches to it and marks it seen; \u2190 then Esc comes back here',
           'Read: opens it here, marks it seen; \u2190 then Esc returns',
           'Read: opens it here and marks it seen']
@@ -250,3 +256,15 @@ export function reachToast(t: { kind: 'copied' | 'run' | 'window'; shortId: stri
   // Non-breaking spaces: the terminal wraps at ordinary spaces only, so the command stays on one line.
   return `Couldn't open it here.${stays} ${how} ${NBSP_COMMAND(t.shortId)}`
 }
+
+/**
+ * The bar's buttons that can't work for this row, drawn dim and not pressable (a Button has no disabled state, so
+ * they are plain text): Message and Hand off on a stopped session, which has no process to take a message or write a
+ * brief. Open (or Read) resumes it first; the hint line says so.
+ */
+export function disabledActions(r: Pick<PaneRow, 'isStopped'>): ReadonlySet<string> {
+  return new Set(r.isStopped ? ['msg', 'hand'] : [])
+}
+
+/** How "stopped" looks in a row: its own colour (the theme's purple), italic, never red and never idle's grey. */
+export const STOPPED_STYLE = { color: 'merged', italic: true } as const
