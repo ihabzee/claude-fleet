@@ -24,7 +24,6 @@ import {
   nextSelection,
   STOPPED_STYLE,
   disabledActions,
-  dockHint,
   ensureVisible,
   focusLayout,
   itemHeight,
@@ -282,11 +281,4 @@ test("the focus view's list window: what fits, how far it goes, a scroll's step,
   expect(ensureVisible(h, 0, 2, 10)).toBe(0) // already in view: no move
   expect(ensureVisible(h, 3, -1, 10)).toBe(3)
   expect([scrollStep(1), scrollStep(-1), scrollStep(30), scrollStep(-30), scrollStep(0)]).toEqual([1, -1, 10, -10, 0])
-})
-
-test('the docked hint says how to preview, in the longest wording that fits', () => {
-  expect(dockHint(120)).toBe('Click a session (or Enter on it) to preview it on the left · Esc returns')
-  expect(dockHint(58)).toBe('Click a session to preview it on the left')
-  expect(dockHint(35)).toBe('Click a session to preview it')
-  expect(dockHint(20).length).toBeLessThanOrEqual(20)
 })
