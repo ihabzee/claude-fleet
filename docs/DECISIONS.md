@@ -489,13 +489,24 @@ them through the brain first, and they approved it as written.
   shows the session itself)`.
 - **Stopped** sessions are shown stopped and offered Open; selecting one never resumes it. **Review** items are not
   marked seen by a preview (you saw one card line, not the reply); Read still is what marks them.
-- **Inside the focus view nothing scrolls on its own:** the docked pane's list scrolls by itself, but a scrolling Box
-  may have nothing beside it. So the whole window scrolls if the list is longer.
+- **The list scrolls on its own; the preview stays put** (the person's review of #5; at first the whole window
+  scrolled, which could push the preview off screen). A scrolling Box may have nothing beside it, so in the focus view
+  the pane draws a **window** of the list (`listItems`, `windowCount`) sized to its rows, with `↑ n more` / `↓ n more`
+  marks. Its `ui.scroll` hook keeps the pane's own window still and moves the list window instead: a wheel tick one
+  item, a page key about a page (`scrollStep`). Two columns: the preview sits beside it, fixed. Stacked: the preview
+  is pinned at the top and the list window takes the rows left (`previewRows`).
+- **The pick stays in view.** The list window follows the selected row as it draws (`ensureVisible`, moving as
+  little as it takes), so a resize or a re-sort can't leave it out of sight. That stops once you scroll by hand,
+  and picking a row starts it again. Tab reaches the rows shown; the wheel and page keys reach the rest.
+- **One go-back hint and the title once** (same review). The host already draws "Esc to go back" on the full
+  window's top row, and before the title it draws the plugin's name ("fleet"). So the pane drops its own hint, and the
+  title is `· focus`: the top row reads `fleet · focus`.
 
 **Found on the way.**
 - Once, right after the rig brain started, `/fleet focus` left the pane docked. `ui.open` and `ui.panes` don't report
-  the seat, so the command can't tell. Its reply says to press `[ Focus ]` if the pane stays docked; the button
-  seated it every time.
+  the seat, so the command can't tell. I couldn't reproduce it later (0 of 6 tries right after start, at either key
+  timing). The command now asks again 300 ms later, which is harmless because an open pane is retitled in place. Its
+  reply still says to press `[ Focus ]` if the pane stays docked; the button seated it every time.
 - The full view also dropped back once when I edited the mod's source (the host reloads it). It held 40 s untouched.
 
 **Verified.**
@@ -511,3 +522,5 @@ them through the brain first, and they approved it as written.
   after at [200](pane/focus-wide.png), a [Review](pane/focus-review.png) and a [stopped](pane/focus-stopped.png)
   selection, [110](pane/focus-narrow.png), [80, stacked](pane/focus-stacked.png); Esc returned to the brain with the
   docked pane.
+  After the review fixes: a long list in a 30-row window, wheel-scrolled and a row picked, with the preview still in
+  place ([shot](pane/focus-scrolled.png)); the stacked view keeps the pick in view after a resize.

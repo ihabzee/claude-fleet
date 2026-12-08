@@ -68,6 +68,8 @@ export const buttonWidth = (label: string): number => label.length + 4
  * than this draws them on the line below it rather than cutting the count.
  */
 export const HEADER_BUTTONS = 2 + buttonWidth('Focus') + BUTTON_GAP + buttonWidth('New') + BUTTON_GAP + buttonWidth('Group: project')
+/** The same in the focus view, which has no Focus button. */
+export const FOCUS_HEADER_BUTTONS = 2 + buttonWidth('New') + BUTTON_GAP + buttonWidth('Group: project')
 
 /**
  * The bar's buttons as drawn lines and the gap between them: one row with Stop when it fits (roomy, else tight);
@@ -317,3 +319,71 @@ export function previewLines(
 
 /** Cells a preview label takes, with its gap: the longest label is "Fix-ledger". */
 export const PREVIEW_LABEL = 12
+
+// --- the focus view's own list window ------------------------------------------------------------------------
+// In the focus view the list scrolls by itself while the preview stays put. A scrolling Box may have nothing beside
+// it, so the pane draws a window of the list and moves it on `ui.scroll` (DECISIONS "Focus").
+
+/** The list as drawn, item by item: a group's heading, then its rows. */
+export type ListItem = { kind: 'group'; label: string; count: number } | { kind: 'row'; row: PaneRow; first: boolean }
+
+export function listItems(rows: readonly PaneRow[]): ListItem[] {
+  const out: ListItem[] = []
+  for (const label of [...new Set(rows.map(r => r.group))]) {
+    const inGroup = rows.filter(r => r.group === label)
+    out.push({ kind: 'group', label, count: inGroup.length })
+    inGroup.forEach((row, i) => out.push({ kind: 'row', row, first: i === 0 }))
+  }
+  return out
+}
+
+/** Rows an item takes: a heading 2 (a blank above it), a session 2, and 1 more above it when not first in its group. */
+export const itemHeight = (i: ListItem): number => (i.kind === 'group' ? 2 : i.first ? 2 : 3)
+
+/** The lines the window keeps for its `↑ n more` and `↓ n more` marks, drawn always so its height never moves. */
+export const SCROLL_MARKS = 2
+
+/** How many items fit from `offset` in `avail` rows: at least one, while there are any. */
+export function windowCount(heights: readonly number[], offset: number, avail: number): number {
+  let used = 0
+  let n = 0
+  for (let i = offset; i < heights.length; i++) {
+    const h = heights[i] ?? 0
+    if (n > 0 && used + h > avail) break
+    used += h
+    n++
+  }
+  return n
+}
+
+/** The furthest the window may go: the first offset from which every remaining item fits. */
+export function maxOffset(heights: readonly number[], avail: number): number {
+  let used = 0
+  for (let i = heights.length - 1; i >= 0; i--) {
+    used += heights[i] ?? 0
+    if (used > avail) return Math.min(heights.length - 1, i + 1)
+  }
+  return 0
+}
+
+/** The window's offset moved as little as it takes to show item `idx` (and its group heading, when that fits). */
+export function ensureVisible(heights: readonly number[], offset: number, idx: number, avail: number): number {
+  if (idx < 0) return offset
+  if (idx < offset) return Math.max(0, idx - 1)
+  let o = offset
+  while (o < idx && o + windowCount(heights, o, avail) <= idx) o++
+  return Math.min(o, maxOffset(heights, avail))
+}
+
+/** Items a scroll moves: a wheel tick one, a page key about a page (its rows over a session's three). */
+export const scrollStep = (by: number): number => (by === 0 ? 0 : Math.sign(by) * Math.max(1, Math.round(Math.abs(by) / 3)))
+
+/** The rows the focus view's preview takes at this width, as drawn: what the stacked list has to leave it. */
+export function previewRows(r: PaneRow | null, width: number): number {
+  if (r === null) return 1 + 1 + 3
+  const fields = previewLines(r).length
+  const result = r.result === '' ? 0 : wrapText(`${resultLabel(r)}: ${r.result}`, width - BAR_CHROME).length
+  const layout = barLayout(width, barTail(r.kind), actionsFor(r))
+  const bar = 2 + (r.needsReason === 'finished' ? 1 : 0) + result + 1 + layout.lines.length + (layout.stopOwnLine ? 1 : 0)
+  return 1 + 1 + 1 + 1 + fields + 1 + bar
+}
