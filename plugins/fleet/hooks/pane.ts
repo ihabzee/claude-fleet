@@ -64,10 +64,10 @@ export const BAR_CHROME = 4
 export const buttonWidth = (label: string): number => label.length + 4
 
 /**
- * What the header's `[ New ]  [ Group: project ]` take, with the gap before them. A header that leaves less room
+ * What the header's `[ Focus ]  [ New ]  [ Group: project ]` take, with the gap before them. A header that leaves less room
  * than this draws them on the line below it rather than cutting the count.
  */
-export const HEADER_BUTTONS = 2 + buttonWidth('New') + BUTTON_GAP + buttonWidth('Group: project')
+export const HEADER_BUTTONS = 2 + buttonWidth('Focus') + BUTTON_GAP + buttonWidth('New') + BUTTON_GAP + buttonWidth('Group: project')
 
 /**
  * The bar's buttons as drawn lines and the gap between them: one row with Stop when it fits (roomy, else tight);
@@ -268,3 +268,52 @@ export function disabledActions(r: Pick<PaneRow, 'isStopped'>): ReadonlySet<stri
 
 /** How "stopped" looks in a row: its own colour (the theme's purple), italic, never red and never idle's grey. */
 export const STOPPED_STYLE = { color: 'merged', italic: true } as const
+
+/**
+ * The focus view (the pane in the full window): the selected session's preview on the left, the list on the right.
+ * Two columns from 95 columns of body, the list 44 to 64 wide; under that, the preview stacks above the list.
+ */
+export const FOCUS_GAP = 3
+export const FOCUS_LIST_MIN = 44
+export const FOCUS_LIST_MAX = 64
+export const FOCUS_PREVIEW_MIN = 46
+export type FocusLayout = { columns: true; previewWidth: number; listWidth: number } | { columns: false; width: number }
+
+export function focusLayout(bodyColumns: number): FocusLayout {
+  const total = Math.max(MIN_WIDTH, bodyColumns - 2)
+  if (total < FOCUS_LIST_MIN + FOCUS_GAP + FOCUS_PREVIEW_MIN) return { columns: false, width: Math.min(total, MAX_WIDTH) }
+  const listWidth = Math.min(FOCUS_LIST_MAX, Math.max(FOCUS_LIST_MIN, Math.floor(total * 0.4)))
+  return { columns: true, listWidth, previewWidth: Math.min(MAX_WIDTH, total - FOCUS_GAP - listWidth) }
+}
+
+/** The preview's heading: what it is, and that it is the card, not the session. */
+export const PREVIEW_HEADING = 'Previewing \u00b7 card only (Open shows the session itself)'
+
+/**
+ * The preview's fields for one session, from its card and `claude agents` only (DECISIONS "Focus"): never its
+ * transcript, its last reply beyond the card's one state line, tool output or diffs. Fields it doesn't have are left
+ * out. The latest state itself is in the bar below the fields, whole.
+ */
+export function previewLines(
+  r: Pick<PaneRow, 'kind' | 'folder' | 'branch' | 'shortId' | 'isStopped' | 'status' | 'name' | 'result' | 'preview'>,
+): { label: string; value: string }[] {
+  const p = r.preview
+  const out: { label: string; value: string }[] = []
+  out.push({ label: 'Status', value: r.isStopped ? 'stopped (its process is gone; Open resumes it)' : r.status })
+  if (p.title !== '' && p.title !== r.name) out.push({ label: 'Title', value: p.title })
+  if (p.topic !== '' && p.topic !== r.result) out.push({ label: 'Topic', value: p.topic }) // the bar shows the result
+  const where = [r.folder, r.branch === null ? '' : `\u2387 ${r.branch}`, p.worktree === null ? '' : 'worktree'].filter(Boolean).join(' \u00b7 ')
+  out.push({ label: 'Where', value: where })
+  out.push({ label: 'Kind', value: r.kind === 'interactive' ? 'Terminal window' : 'background' })
+  const forWhom = [p.who ?? '', p.ticket ?? '', p.pids.length === 0 ? '' : `PID ${p.pids.join(', ')}`].filter(Boolean).join(' \u00b7 ')
+  if (forWhom !== '') out.push({ label: 'For', value: forWhom })
+  if (p.ledgerOpen > 0) out.push({ label: 'Fix-ledger', value: `${p.ledgerOpen} open item${p.ledgerOpen === 1 ? '' : 's'}` })
+  const times = [p.startedAgo === '' ? '' : `started ${p.startedAgo} ago`, p.updatedAgo === '' ? '' : `card updated ${p.updatedAgo} ago`]
+  if (times.some(Boolean)) out.push({ label: 'When', value: times.filter(Boolean).join(' \u00b7 ') })
+  if (!p.hasCard) out.push({ label: 'Card', value: 'none: the fleet mod is not loaded in it' })
+  out.push({ label: 'Id', value: r.kind === 'interactive' ? r.shortId : `${r.shortId} \u00b7 claude attach ${r.shortId}` })
+  return out
+}
+
+/** Cells a preview label takes, with its gap: the longest label is "Fix-ledger". */
+export const PREVIEW_LABEL = 12

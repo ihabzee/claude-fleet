@@ -295,6 +295,18 @@ export function paneRows(rows: readonly Row[], by: 'status' | 'project', nowMs: 
         group: g.label,
         result: r.card?.state || r.card?.topic || '',
         isStopped: r.activity === 'ended',
+        preview: {
+          hasCard: r.card !== null,
+          title: r.card?.title ?? '',
+          topic: r.card?.topic ?? '',
+          who: r.card?.who ?? null,
+          ticket: r.card?.ticket ?? null,
+          pids: r.card?.pids ?? [],
+          ledgerOpen: r.card?.ledgerOpen ?? 0,
+          worktree: r.card?.where.worktree ?? null,
+          startedAgo: r.startedAt > 0 ? age(nowMs - r.startedAt) : '',
+          updatedAgo: r.card === null ? '' : age(nowMs - (Date.parse(r.card.updatedAt) || nowMs)),
+        },
       }
     }),
   )

@@ -28,7 +28,7 @@ const POLICY = {
 
 type World = {
   files: Map<string, string>; sent: unknown[]; asked: string[]; options: string[][]; argv: string[][]; store: Map<string, unknown>
-  agents: unknown[]; filled: string[]; toasts: string[]; attachExit: number
+  agents: unknown[]; filled: string[]; toasts: string[]; attachExit: number; opened: Record<string, unknown>[]
   clock: ReturnType<typeof mock.clock>
 }
 
@@ -44,7 +44,7 @@ function world(on: On, opts: { answer?: string; policy?: unknown; agents?: unkno
     needsMe: { reason: 'permission', since: '2026-12-07T21:48:00Z', tool: 'Bash' },
   }
   store.set('card:aaaa1111-x', card)
-  const w: World = { files, sent: [], asked: [], options: [], argv: [], store, agents: opts.agents ?? AGENTS, filled: [], toasts: [], attachExit: opts.attachExit ?? 1, clock: undefined as never }
+  const w: World = { files, sent: [], asked: [], options: [], argv: [], store, agents: opts.agents ?? AGENTS, filled: [], toasts: [], attachExit: opts.attachExit ?? 1, opened: [], clock: undefined as never }
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: 'brain-x' }))
   on('session.root', () => ({ value: HOME }))
@@ -88,7 +88,10 @@ function world(on: On, opts: { answer?: string; policy?: unknown; agents?: unkno
   on('store.keys', () => ({ value: [...store.keys()] }) as never)
   on('tool.register', () => ({ value: { tool: 'x' } }) as never)
   on('command.register', () => ({ value: { command: 'fleet' } }) as never)
-  on('ui.open', () => ({ value: { isPlaced: true } }) as never)
+  on('ui.open', ($, e) => {
+    w.opened.push(e as unknown as Record<string, unknown>)
+    return { value: { isPlaced: true } } as never
+  })
   on('ui.toast', ($, e) => {
     w.toasts.push(String((e as { text?: unknown }).text ?? ''))
     return { value: undefined } as never
@@ -536,6 +539,59 @@ test('a background session whose process is gone shows stopped everywhere; a sen
   expect(await ui.find({ key: 'msg-aaaa1111-x' })).toBeDefined()
   expect(await ui.find({ key: 'hand-aaaa1111-x' })).toBeDefined()
   await ui.unmount()
+})
+
+const focusAt = (columns: number) =>
+  ({
+    plugin: 'fleet',
+    component: 'Pane',
+    requestId: 'fleet',
+    surface: 'terminal',
+    props: { title: 'Fleet', isFocused: true, bodyColumns: columns, placement: 'full', scroll: { offset: 0, bodyRows: 50 }, view: {} },
+  }) as never
+
+test('Focus opens the pane in the full window; there the left previews the picked session from its card only', async ($, on) => {
+  const w = world(on, { agents: [...FLEET14, GONE] })
+  w.store.set('card:dddd4444-x', finishedCard())
+  w.store.set('card:ee211aa1-x', {
+    ...newCard('ee211aa1-x', 'background', { cwd: GONE.cwd, repoRoot: null, branch: 'main', worktree: null }, '2026-12-07T20:00:00Z'),
+    title: 'Cloud Armor prod preview', source: 'self', activity: 'idle', state: 'Preview policy staged; waiting for the go-ahead',
+  })
+  await $.session.start(START)
+  // The docked pane has a Focus button; pressing it asks for the full window, focused.
+  const dock = await $.ui.mount(paneAt(110))
+  await dock.press({ key: 'focus' })
+  expect(w.opened.at(-1)).toMatchObject({ id: 'fleet', placement: 'full', focus: true })
+  await dock.unmount()
+  // In the full window: two columns, the preview on the left, the list on the right (no Focus button there).
+  const ui = await $.ui.mount(focusAt(200))
+  expect((await ui.find({ key: 'preview' }))?.props['width']).toBe(120)
+  expect((await ui.find({ key: 'focus-list' }))?.props['width']).toBe(64)
+  expect(await ui.find({ key: 'focus' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^Previewing · card only/ })).toBeDefined()
+  for (const t of await ui.findAll({ type: 'Text' })) for (const line of t.text.split('\n')) expect(line.length).toBeLessThanOrEqual(198)
+  // Picking another row changes the left; it never attaches.
+  await ui.press({ key: 'row-cccc3333-x' })
+  expect(await ui.find({ type: 'Text', text: 'Jen request' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Terminal window' })).toBeDefined()
+  // A Review item: its result shown, Read offered, and previewing it does not mark it seen.
+  await ui.press({ key: 'row-dddd4444-x' })
+  expect(await ui.find({ type: 'Text', text: 'REDCap upgrade 15.2' })).toBeDefined()
+  expect(await ui.find({ key: 'read-dddd4444-x' })).toBeDefined()
+  expect(w.store.get('seen')).toBeUndefined()
+  // A stopped one: shown stopped, offered Open, not resumed.
+  await ui.press({ key: 'row-ee211aa1-x' })
+  expect((await ui.find({ type: 'Text', text: 'stopped (its process is gone; Open resumes it)' }))?.props).toMatchObject({ italic: true })
+  expect((await ui.find({ key: 'open-ee211aa1-x' }))?.props['variant']).toBe('primary')
+  expect(w.argv.some(a => a[0] === 'claude' && a[1] === 'attach')).toBe(false)
+  expect(w.sent).toEqual([])
+  await ui.unmount()
+  // Narrow: the preview stacks above the list.
+  const narrow = await $.ui.mount(focusAt(80))
+  expect((await narrow.find({ key: 'preview' }))?.props['width']).toBe(78)
+  expect(await narrow.find({ key: 'focus-list' })).toBeUndefined()
+  for (const t of await narrow.findAll({ type: 'Text' })) for (const line of t.text.split('\n')) expect(line.length).toBeLessThanOrEqual(80)
+  await narrow.unmount()
 })
 
 test('helpers: launch output, marker, slugs, the shell pattern, worktree problems', () => {

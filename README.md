@@ -35,8 +35,9 @@ Each step is skipped when it's already done.
 | You want | Do |
 | --- | --- |
 | See who needs you | `brain` (attaches the brain), or ask it "what needs me?" |
-| The pane | `/fleet` in the brain (opens at any width). `/fleet digest` prints the digest; `/fleet gc` drops stale cards |
+| The pane | `/fleet` in the brain (opens at any width). `/fleet focus` opens it in the whole window; `/fleet digest` prints the digest; `/fleet gc` drops stale cards |
 | Switch to a session | Pane: select it, then **Open**: this terminal switches to it; ← then Esc comes back to the brain. Or `claude attach <id>` |
+| Look over sessions without leaving the brain | Pane **[ Focus ]** (or `/fleet focus`): pick a session on the right, its card shows on the left. Card only, not its transcript: Open shows the session itself. Esc returns |
 | Done with a finished one | It is under **Review**: select it and press **Read**. This terminal switches to it, with its whole last reply on screen. ← then Esc comes back, and it's marked seen. **Dismiss** (dim, top right of the bar) clears it without opening |
 | Start one | "start a session in ~/php/redcap-deploy-gcp about the OOM restarts", or pane **New** |
 | Message one | "tell OOM restarts to rerun the tests", or pane **Message** |

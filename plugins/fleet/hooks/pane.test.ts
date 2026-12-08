@@ -24,7 +24,10 @@ import {
   nextSelection,
   STOPPED_STYLE,
   disabledActions,
+  focusLayout,
   openHint,
+  previewLines,
+  PREVIEW_HEADING,
   reachToast,
   TOAST_COLUMNS,
   TOAST_LINES,
@@ -40,6 +43,7 @@ import {
 const row = (id: string, group = 'Idle', kind: PaneRow['kind'] = 'background'): PaneRow => ({
   sessionId: id, shortId: id.slice(0, 8), name: `session ${id}`, kind, folder: 'redcap', branch: null,
   status: 'idle', line: 'redcap', needsReason: null, group, result: '', isStopped: false,
+  preview: { hasCard: false, title: '', topic: '', who: null, ticket: null, pids: [], ledgerOpen: 0, worktree: null, startedAgo: '', updatedAgo: '' },
 })
 
 test('the bar keeps every line inside the pane, Stop apart, at every width, with or without Read', () => {
@@ -211,4 +215,47 @@ test('on a stopped session Message and Hand off are disabled; stopped has its ow
   expect([...disabledActions({ isStopped: false })]).toEqual([])
   expect(STOPPED_STYLE.color).not.toBe('error')
   expect(STOPPED_STYLE.italic).toBe(true)
+})
+
+test('the focus view splits the window: preview left, list right (44 to 64), stacked under 95 columns', () => {
+  expect(focusLayout(200)).toEqual({ columns: true, listWidth: 64, previewWidth: 120 })
+  expect(focusLayout(110)).toEqual({ columns: true, listWidth: 44, previewWidth: 61 })
+  expect(focusLayout(96)).toEqual({ columns: true, listWidth: 44, previewWidth: 47 })
+  expect(focusLayout(95)).toEqual({ columns: true, listWidth: 44, previewWidth: 46 })
+  expect(focusLayout(94)).toEqual({ columns: false, width: 92 })
+  expect(focusLayout(80)).toEqual({ columns: false, width: 78 })
+  for (const w of [96, 110, 144, 200, 260]) {
+    const l = focusLayout(w)
+    if (l.columns) expect(l.listWidth + 3 + l.previewWidth).toBeLessThanOrEqual(w - 2)
+  }
+})
+
+test('the preview holds card data only, leaves out what the card lacks, and says how to see the session itself', () => {
+  const full = {
+    kind: 'background' as const, folder: 'redcap-deploy-gcp', branch: 'fix/oom', shortId: '1ab7a221', isStopped: false,
+    status: 'permission: Bash · 12m', name: 'OOM restarts', result: 'Raising the memory limit',
+    preview: { hasCard: true, title: 'OOM restarts', topic: 'Investigate OOM restarts on som-prod', who: 'Jen', ticket: 'RSSD-1',
+      pids: [1342], ledgerOpen: 2, worktree: '/x/wt', startedAgo: '2h', updatedAgo: '3m' },
+  }
+  expect(previewLines(full)).toEqual([
+    { label: 'Status', value: 'permission: Bash · 12m' },
+    { label: 'Topic', value: 'Investigate OOM restarts on som-prod' },
+    { label: 'Where', value: 'redcap-deploy-gcp · ⎇ fix/oom · worktree' },
+    { label: 'Kind', value: 'background' },
+    { label: 'For', value: 'Jen · RSSD-1 · PID 1342' },
+    { label: 'Fix-ledger', value: '2 open items' },
+    { label: 'When', value: 'started 2h ago · card updated 3m ago' },
+    { label: 'Id', value: '1ab7a221 · claude attach 1ab7a221' },
+  ])
+  // No card, a window, stopped, the topic the same as the result: each says so or is left out.
+  const bare = { ...full, kind: 'interactive' as const, branch: null, isStopped: true, name: 'redcap', result: 'same',
+    preview: { hasCard: false, title: '', topic: 'same', who: null, ticket: null, pids: [], ledgerOpen: 0, worktree: null, startedAgo: '', updatedAgo: '' } }
+  expect(previewLines(bare)).toEqual([
+    { label: 'Status', value: 'stopped (its process is gone; Open resumes it)' },
+    { label: 'Where', value: 'redcap-deploy-gcp' },
+    { label: 'Kind', value: 'Terminal window' },
+    { label: 'Card', value: 'none: the fleet mod is not loaded in it' },
+    { label: 'Id', value: '1ab7a221' },
+  ])
+  expect(PREVIEW_HEADING).toContain('card only')
 })

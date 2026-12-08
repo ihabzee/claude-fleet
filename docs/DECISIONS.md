@@ -455,3 +455,59 @@ prod preview"), and in the rig on main ([before](pane/stopped-before.png)); afte
 pid, no status) and shown as a stopped Review item ([shot](pane/stopped-review.png)). Read resumed it in this
 terminal ([shot](pane/stopped-resumed.png)): the real list then showed a pid and `idle`. Back with ← then Esc it was
 marked seen and showed live ([shot](pane/stopped-back.png)).
+
+## Focus: the main area previews the selected session, from its card (2026-12-08)
+
+The person: "I want the left pane to change based on the selected session from the right menu." The plan below went to
+them through the brain first, and they approved it as written.
+
+**What the host allows.**
+- There's no way to show another session live inside the brain. `$.ui.view({ agentId })`, the one call that puts
+  another transcript in the main view, takes agents running in this process (subagents, forks, teammates) from
+  `$.agent.list()`. Fleet sessions are separate processes.
+- The only live view is `claude attach` (Open and Read). It takes the whole terminal: the brain's transcript, prompt
+  and pane are hidden until ← then Esc. So "the left switches live, the right stays" can't be done.
+- A pane can take the whole window: `$.ui.open({ placement: "full" })`, from the person's own input. While shown, it
+  takes the keys; Esc, or typing text, returns to the brain's view and prompt.
+
+**Decision: a focus view, card only.**
+- `[ Focus ]` in the pane's header, or `/fleet focus`, opens the pane in the full window. On the left is the selected
+  session's **preview**; on the right is the list. It is two columns from 95 columns of body (list 44 to 64 wide);
+  under that, the preview stacks above the list. Esc, or typing, returns to the brain.
+- **Selecting only previews.** Click a row, or Tab to it and press Enter: the left changes, nothing attaches, so
+  moving through the list never switches the terminal and needs no settle delay. Open (or Read) in the preview does
+  the real attach, as before.
+- **What the preview shows**, from the card and `claude agents` only (`previewLines`):
+  - status (or stopped), title, topic, where (folder, branch, worktree), kind;
+  - for whom (requester, ticket, PIDs) and open fix-ledger items;
+  - when it started and when its card last changed;
+  - its id with `claude attach <id>`;
+  - the bar: the latest state in full, how Open/Read gets there, the actions.
+  Fields the card lacks are left out, and a session without a card says so.
+- **What it can't show:** the transcript, the full last reply, tool output or diffs. The brain still never reads
+  transcripts; `claude logs` would, and the person kept that rule. The heading says so: `Previewing · card only (Open
+  shows the session itself)`.
+- **Stopped** sessions are shown stopped and offered Open; selecting one never resumes it. **Review** items are not
+  marked seen by a preview (you saw one card line, not the reply); Read still is what marks them.
+- **Inside the focus view nothing scrolls on its own:** the docked pane's list scrolls by itself, but a scrolling Box
+  may have nothing beside it. So the whole window scrolls if the list is longer.
+
+**Found on the way.**
+- Once, right after the rig brain started, `/fleet focus` left the pane docked. `ui.open` and `ui.panes` don't report
+  the seat, so the command can't tell. Its reply says to press `[ Focus ]` if the pane stays docked; the button
+  seated it every time.
+- The full view also dropped back once when I edited the mod's source (the host reloads it). It held 40 s untouched.
+
+**Verified.**
+- Unit tests: the column split and stack threshold, the preview's fields with a full card and with a bare one
+  (window, stopped, no card, topic equal to the result).
+- Mounted:
+  - Focus opens `placement: "full"` focused;
+  - the full view has two columns at 200 (120 + 64) and a stack at 80, no line too wide, and no Focus button inside;
+  - picking rows changes the left;
+  - a Review item stays unseen, and a stopped one gets italic "stopped" and a primary Open;
+  - no attach and no send happens while previewing.
+- Rig, with real clicks in fullscreen: [before](pane/focus-before.png) (main: selecting changes nothing on the left);
+  after at [200](pane/focus-wide.png), a [Review](pane/focus-review.png) and a [stopped](pane/focus-stopped.png)
+  selection, [110](pane/focus-narrow.png), [80, stacked](pane/focus-stacked.png); Esc returned to the brain with the
+  docked pane.
