@@ -23,7 +23,7 @@ import {
   type Brain,
 } from './brain'
 import { paneHeader, paneRows, selfLine } from './fleet'
-import { BAR_BORDER, BAR_CHROME, BUTTON_GAP, DISMISS, FOCUS_GAP, PREVIEW_HEADING, PREVIEW_LABEL, focusLayout, previewLines, STOPPED_STYLE, disabledActions, HEADER_BUTTONS, REVIEW_HINT, STOP, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, reachToast, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
+import { BAR_BORDER, BAR_CHROME, BUTTON_GAP, DISMISS, FOCUS_GAP, FOCUS_HEADER_BUTTONS, PREVIEW_HEADING, PREVIEW_LABEL, SCROLL_MARKS, ensureVisible, focusLayout, itemHeight, listItems, maxOffset, previewLines, previewRows, scrollStep, windowCount, STOPPED_STYLE, disabledActions, HEADER_BUTTONS, REVIEW_HINT, STOP, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, reachToast, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
 
 export const PANE = 'fleet'
 const rowsRef = { plugin: 'fleet', key: 'rows' } as const
@@ -31,6 +31,7 @@ const headerRef = { plugin: 'fleet', key: 'header' } as const
 const groupRef = { plugin: 'fleet', key: 'group' } as const
 const selectedRef = { plugin: 'fleet', key: 'selected' } as const
 const selfRef = { plugin: 'fleet', key: 'self' } as const
+const focusOffsetRef = { plugin: 'fleet', key: 'focusOffset' } as const
 
 const DIGEST_AGAIN_MS = 10 * 60 * 1000
 const GC_EVERY_MS = 10 * 60 * 1000
@@ -111,6 +112,16 @@ const TOOL_NAMES = new Set(TOOLS.map(t => toolName(t.name)))
 export const SESSION_CONTROL = /(^|[\s;&|(`$/])claude(?![\w.-])[^\n;&|]*?(\s--bg\b|\s--background\b|\s(stop|rm|respawn|kill)\b)/
 
 let brain: Brain | null = null
+/**
+ * The focus view's list window as last drawn (item heights, rows it has, the session id of each row item, where it
+ * starts), for `ui.scroll` and a row's press to move it; null while the pane is not in the focus view.
+ */
+let focusWin: { heights: number[]; avail: number; ids: (string | null)[]; offset: number } | null = null
+/**
+ * Whether the focus view's list window keeps the selected row in view as it draws: from a pick until the person
+ * scrolls by hand (so a resize or a re-sort can't leave the selection out of sight, and a scroll isn't undone).
+ */
+let followSelection = true
 let lastDigestAt = 0
 let lastGcAt = 0
 
@@ -212,6 +223,16 @@ async function dismissSession($: EngineInterface, row: PaneRow): Promise<void> {
   await refresh($)
 }
 
+/** A row picked: select it, and in the focus view move the list window as little as it takes to show it. */
+async function selectRow($: EngineInterface, sessionId: string): Promise<void> {
+  await update($, selectedRef, () => sessionId)
+  followSelection = true
+  const win = focusWin
+  if (win === null) return
+  const o = ensureVisible(win.heights, win.offset, win.ids.indexOf(sessionId), win.avail)
+  if (o !== win.offset) await update($, focusOffsetRef, () => o)
+}
+
 async function fill($: EngineInterface, text: string): Promise<void> {
   await $.prompt.fill({ text })
 }
@@ -236,7 +257,8 @@ export async function brainStart($: EngineInterface): Promise<void> {
  * from the person's own input (the Focus button, /fleet focus). Esc, or starting to type, returns to the brain.
  */
 async function openFocus($: EngineInterface) {
-  return $.ui.open({ id: PANE, title: 'Fleet', placement: 'full', focus: true })
+  // The host draws its plugin name before the title ("fleet"), so the title only says which view: "fleet · focus".
+  return $.ui.open({ id: PANE, title: '\u00b7 focus', placement: 'full', focus: true })
 }
 
 /** Opens the pane as tall as its rows want inline, and wide enough docked for the bar on one line (the surface caps both). */
@@ -300,6 +322,10 @@ export function registerBrain(on: On): void {
     if (arg === 'focus') {
       await refresh($).catch(() => undefined)
       await openFocus($)
+      // Once, right after the brain started, the pane stayed docked; the host doesn't say which seat it got. Asking
+      // again a moment later is harmless (an open pane is retitled in place). Not reproduced since (0 of 6 tries).
+      await $.clock.sleep(300)
+      await openFocus($)
       // The surface may not seat it full (seen once right after the brain started, with no way to tell): say so.
       return { text: 'Fleet focus view: pick a session on the right to preview it on the left; Esc returns. If the pane stays docked, press [ Focus ] at its top.' }
     }
@@ -312,6 +338,17 @@ export function registerBrain(on: On): void {
 
   // The pane (SPEC §4, DECISIONS "pane rows"): a list of sessions that only selects, and one action bar under it
   // for the selected session, bound to its id. A misclick on the list picks a row, never acts.
+  // In the focus view the pane keeps its window still (the preview stays) and moves its own list window instead: a
+  // wheel tick one item, a page key about a page. Docked, the list's own scrolling Box takes the scroll as before.
+  on('ui.scroll', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    const win = focusWin
+    if (win === null) return next(e)
+    followSelection = false
+    const o = Math.min(Math.max(0, win.offset + scrollStep(e.by)), maxOffset(win.heights, win.avail))
+    if (o !== win.offset) await update($, focusOffsetRef, () => o)
+    return {}
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button } = $.ui.resolve(e)
     const rows = (await read($, rowsRef)) ?? []
@@ -330,7 +367,7 @@ export function registerBrain(on: On): void {
       const head = rowHead(r.name, r.status, inner)
       const detail = head.statusBelow ? `${r.status} · ${r.line}` : r.line
       return (
-        <Button key={`row-${r.sessionId}`} label={`${r.name}: ${r.status}`} onPress={() => update($, selectedRef, () => r.sessionId)}>
+        <Button key={`row-${r.sessionId}`} label={`${r.name}: ${r.status}`} onPress={() => selectRow($, r.sessionId)}>
           <Box flexDirection="column" width={inner}>
             <Box justifyContent="space-between" columnGap={2}>
               <Text bold color={needsColor(r)}>
@@ -524,17 +561,54 @@ export function registerBrain(on: On): void {
       </Box>
     )
 
+    // The focus view's list: a window of it, moved by ui.scroll and by picking a row, so the preview never moves.
+    // The host's own "Esc to go back" is the one hint to leave.
+    const focusList = async (width: number, avail: number) => {
+      const items = listItems(rows)
+      const heights = items.map(itemHeight)
+      const fit = Math.max(3, avail - SCROLL_MARKS)
+      const stored = Math.min(Math.max(0, (await read($, focusOffsetRef)) ?? 0), maxOffset(heights, fit))
+      const selectedIdx = target === null ? -1 : items.findIndex(i => i.kind === 'row' && i.row.sessionId === target.sessionId)
+      const offset = followSelection ? ensureVisible(heights, stored, selectedIdx, fit) : stored
+      const n = windowCount(heights, offset, fit)
+      focusWin = { heights, avail: fit, ids: items.map(i => (i.kind === 'row' ? i.row.sessionId : null)), offset }
+      const sessions = (from: number, to: number) => items.slice(from, to).filter(i => i.kind === 'row').length
+      const above = sessions(0, offset)
+      const below = sessions(offset + n, items.length)
+      return (
+        <Box key="list" flexDirection="column">
+          <Text dimColor>{above > 0 ? `↑ ${above} more` : ' '}</Text>
+          {rows.length === 0 && <Text dimColor>No other live sessions.</Text>}
+          {items.slice(offset, offset + n).map(item =>
+            item.kind === 'group' ? (
+              <Box key={`group-${item.label}`} marginTop={1}>
+                <Text bold dimColor>
+                  {clip(`${item.label} · ${item.count}${item.label === 'Review' ? ` · ${REVIEW_HINT}` : ''}`, width)}
+                </Text>
+              </Box>
+            ) : (
+              <Box key={`item-${item.row.sessionId}`} marginTop={item.first ? 0 : 1}>
+                {rowView(item.row, width)}
+              </Box>
+            ),
+          )}
+          <Text dimColor>{below > 0 ? `↓ ${below} more` : ' '}</Text>
+        </Box>
+      )
+    }
+
     if (isFocus) {
       const layout = focusLayout(e.props.bodyColumns ?? 80)
-      const hint = <Text dimColor>Esc, or typing, goes back to the brain</Text>
+      const bodyRows = e.props.scroll?.bodyRows ?? 40
+      const chrome = (w: number) => (header.length + FOCUS_HEADER_BUTTONS <= w ? 1 : 2) + (self === '' ? 0 : 3)
       if (!layout.columns) {
+        const w = layout.width
         return (
-          <Box flexDirection="column" width={layout.width}>
-            {headerView(layout.width)}
-            {hint}
-            {selfView(layout.width)}
-            <Box marginTop={1}>{previewView(layout.width)}</Box>
-            {listView(layout.width, false)}
+          <Box flexDirection="column" width={w}>
+            {headerView(w)}
+            {selfView(w)}
+            <Box marginTop={1}>{previewView(w)}</Box>
+            {await focusList(w, bodyRows - chrome(w) - 1 - previewRows(target, w))}
           </Box>
         )
       }
@@ -543,13 +617,13 @@ export function registerBrain(on: On): void {
           {previewView(layout.previewWidth)}
           <Box key="focus-list" flexDirection="column" width={layout.listWidth}>
             {headerView(layout.listWidth)}
-            {hint}
             {selfView(layout.listWidth)}
-            {listView(layout.listWidth, false)}
+            {await focusList(layout.listWidth, bodyRows - chrome(layout.listWidth))}
           </Box>
         </Box>
       )
     }
+    focusWin = null
 
     return (
       <Box flexDirection="column" width={width}>

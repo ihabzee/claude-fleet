@@ -104,6 +104,8 @@ declare module 'claude-code' {
       selected: string
       /** The brain's own wait (fleet.ts selfLine), '' when it waits on nobody. */
       self: string
+      /** The focus view's list window: the first item it shows (pane.ts listItems). */
+      focusOffset: number
     }
     'fix-ledger': { items: { stage: string }[]; root: string }
   }

@@ -24,7 +24,13 @@ import {
   nextSelection,
   STOPPED_STYLE,
   disabledActions,
+  ensureVisible,
   focusLayout,
+  itemHeight,
+  listItems,
+  maxOffset,
+  scrollStep,
+  windowCount,
   openHint,
   previewLines,
   PREVIEW_HEADING,
@@ -258,4 +264,21 @@ test('the preview holds card data only, leaves out what the card lacks, and says
     { label: 'Id', value: '1ab7a221' },
   ])
   expect(PREVIEW_HEADING).toContain('card only')
+})
+
+test("the focus view's list window: what fits, how far it goes, a scroll's step, keeping a pick in view", () => {
+  const rows = ['a', 'b', 'c', 'd', 'e', 'f'].map((id, i) => ({ ...row(id, i < 2 ? 'Needs you' : 'Idle') }))
+  const items = listItems(rows)
+  expect(items.map(i => (i.kind === 'group' ? `#${i.label}` : i.row.sessionId))).toEqual(['#Needs you', 'a', 'b', '#Idle', 'c', 'd', 'e', 'f'])
+  const h = items.map(itemHeight)
+  expect(h).toEqual([2, 2, 3, 2, 2, 3, 3, 3])
+  expect(windowCount(h, 0, 10)).toBe(4) // 2+2+3+2 = 9; the next (2) would make 11
+  expect(windowCount(h, 0, 1)).toBe(1) // always at least one
+  expect(maxOffset(h, 10)).toBe(5) // 3+3+3 = 9 from item 5 fits; from 4 it would be 11
+  expect(maxOffset(h, 100)).toBe(0)
+  expect(ensureVisible(h, 0, 7, 10)).toBe(5) // the last row: move as little as needed
+  expect(ensureVisible(h, 5, 1, 10)).toBe(0) // above: back to it, with its heading
+  expect(ensureVisible(h, 0, 2, 10)).toBe(0) // already in view: no move
+  expect(ensureVisible(h, 3, -1, 10)).toBe(3)
+  expect([scrollStep(1), scrollStep(-1), scrollStep(30), scrollStep(-30), scrollStep(0)]).toEqual([1, -1, 10, -10, 0])
 })

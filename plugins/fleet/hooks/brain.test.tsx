@@ -594,6 +594,47 @@ test('Focus opens the pane in the full window; there the left previews the picke
   await narrow.unmount()
 })
 
+const focusShort = (columns: number, bodyRows: number) =>
+  ({
+    plugin: 'fleet',
+    component: 'Pane',
+    requestId: 'fleet',
+    surface: 'terminal',
+    props: { title: '· focus', isFocused: true, bodyColumns: columns, placement: 'full', scroll: { offset: 0, bodyRows }, view: {} },
+  }) as never
+
+test('focus view: one go-back hint (the host\'s), the title once, and a list window that keeps the pick in view', async ($, on) => {
+  const w = world(on, { agents: FLEET14 })
+  await $.session.start(START)
+  // Focus asks for the full window titled "· focus" (the host puts "fleet" before it).
+  const dock = await $.ui.mount(paneAt(110))
+  await dock.press({ key: 'focus' })
+  expect(w.opened.at(-1)).toMatchObject({ placement: 'full', title: '· focus' })
+  await dock.unmount()
+  // A 24-row window: the list doesn't fit, so it shows a window of it with marks; the preview stays whole.
+  const ui = await $.ui.mount(focusShort(200, 24))
+  expect(await ui.find({ type: 'Text', text: /goes back to the brain/ })).toBeUndefined() // the host's "Esc to go back" is the one hint
+  expect(await ui.find({ type: 'Text', text: /^Previewing · card only/ })).toBeDefined()
+  const shown = async () => (await ui.findAll({ type: 'Button' })).map(b => b.key ?? '').filter(k => k.startsWith('row-'))
+  const first = await shown()
+  expect(first.length).toBeGreaterThan(0)
+  expect(first.length).toBeLessThan(14)
+  expect(await ui.find({ type: 'Text', text: /^↓ \d+ more$/ })).toBeDefined()
+  // Picking the last visible row keeps it; the selection drives the preview, and the window keeps it in view.
+  const last = first.at(-1)!
+  await ui.press({ key: last })
+  expect(await shown()).toContain(last)
+  // The mounted lines stay within the window's rows: header (2) + marks (2) + the rows shown.
+  expect((await shown()).length).toBeLessThanOrEqual(first.length)
+  await ui.unmount()
+  // Stacked at 80 columns: the preview pinned on top, the list windowed below it, the pick still shown.
+  const narrow = await $.ui.mount(focusShort(80, 40))
+  expect(await narrow.find({ key: 'preview' })).toBeDefined()
+  const keys = (await narrow.findAll({ type: 'Button' })).map(b => b.key ?? '').filter(k => k.startsWith('row-'))
+  expect(keys).toContain(last)
+  await narrow.unmount()
+})
+
 test('helpers: launch output, marker, slugs, the shell pattern, worktree problems', () => {
   expect(launchedId('Starting background service…\nbackgrounded · e2181fcb · test-a\n')).toBe('e2181fcb')
   expect(launchedId('Workspace not trusted.')).toBe(null)
