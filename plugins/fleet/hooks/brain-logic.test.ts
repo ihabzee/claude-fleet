@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import type { Card } from '../types'
 import { newCard } from './card'
-import { age, digest, gcKeys, groupRows, joinFleet, parseAgents, resolveTarget, type Agent } from './fleet'
+import { age, digest, gcKeys, groupRows, isAutoName, joinFleet, parseAgents, resolveTarget, type Agent } from './fleet'
 import { decide, parsePolicy, payloadHash, type Policy } from './policy'
 
 // --- policy --------------------------------------------------------------------------------
@@ -84,6 +84,19 @@ test('the join leaves out the brain, uses renames, and treats a cardless blocked
   expect(rows.map(r => r.name)).toEqual(['test-a', 'Jen survey queue', 'test-c'])
   expect(rows[0]?.needsMe?.reason).toBe('permission')
   expect(rows[2]?.card?.state).toBe('Running tests')
+})
+
+test("an auto name (folder + 2 hex) gives way to the session's own card title; a real name stays", () => {
+  expect(isAutoName('redcap-deploy-gcp-8e', '/u/php/redcap-deploy-gcp')).toBe(true)
+  expect(isAutoName('redca-7d', '/u/DataGripProjects/REDCa')).toBe(true)
+  expect(isAutoName('Jen request', '/u/php/redcap')).toBe(false)
+  expect(isAutoName('fix-oom-2a', '/u/php/redcap-deploy-gcp')).toBe(false)
+  const auto: Agent = { sessionId: 's1', shortId: 's1', name: 'redcap-deploy-gcp-8e', kind: 'interactive', state: 'idle', cwd: '/u/php/redcap-deploy-gcp', startedAt: NOW }
+  const titled = cardFor('s1', { title: 'OOM restarts', source: 'self' })
+  expect(joinFleet([titled], [auto], {}, 'brain-x')[0]?.name).toBe('OOM restarts')
+  expect(joinFleet([{ ...titled, source: 'fallback' }], [auto], {}, 'brain-x')[0]?.name).toBe('redcap-deploy-gcp-8e')
+  expect(joinFleet([titled], [{ ...auto, name: 'Jen request' }], {}, 'brain-x')[0]?.name).toBe('Jen request')
+  expect(joinFleet([titled], [auto], { s1: 'Mine' }, 'brain-x')[0]?.name).toBe('Mine')
 })
 
 test('targets resolve only by exact id or name; ambiguity is refused with candidates', () => {

@@ -57,6 +57,15 @@ export type Row = {
 const folderOf = (cwd: string): string => cwd.replace(/\/+$/, '').split('/').pop() ?? cwd
 
 /**
+ * Claude Code's own placeholder name: the folder (or its start) plus two hex digits, e.g. `redcap-deploy-gcp-8e`,
+ * `redca-7d` in REDCa. Such a name says nothing, so a self-reported card title wins over it.
+ */
+export function isAutoName(name: string, cwd: string): boolean {
+  const m = /^(.+)-[0-9a-f]{2}$/.exec(name)
+  return m?.[1] !== undefined && folderOf(cwd).toLowerCase().startsWith(m[1].toLowerCase())
+}
+
+/**
  * Live sessions (those `agents --json` lists), each with its card when it has one. The brain's own session is left
  * out. A session without a card (no fleet mod there yet) that `agents --json` shows `blocked` counts as needing you.
  */
@@ -74,7 +83,9 @@ export function joinFleet(
       const needsMe =
         card?.needsMe ??
         (card === null && a.state === 'blocked' ? { reason: 'permission' as const, since: new Date(a.startedAt).toISOString() } : null)
-      const name = renames[a.sessionId] ?? (a.name || (card === null ? folderOf(a.cwd) : displayName(card)))
+      const selfTitle = card?.source === 'self' && card.title !== '' ? card.title : null
+      const native = a.name && !(selfTitle !== null && isAutoName(a.name, a.cwd)) ? a.name : null
+      const name = renames[a.sessionId] ?? native ?? selfTitle ?? (card === null ? folderOf(a.cwd) : displayName(card))
       return {
         sessionId: a.sessionId,
         shortId: a.shortId,
