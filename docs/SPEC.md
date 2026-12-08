@@ -133,7 +133,8 @@ finished, then longest wait first. `needsMe` never carries command text (it can 
     status, then folder · branch · state), grouped, that **only selects**; under it one fixed **action bar** for the
     selected session: **Open · Message · Hand off · Rename**, and **Stop** apart at the right, in red (none for a
     Terminal window), with a line on getting there (`claude attach <id>`). A needs-you row leads its detail line with
-    what the session said. When the brain itself waits on you (question, permission, error), a line at the top says so. The bar is bound to the session id (DECISIONS "Pane rows"). A pane opened automatically only appears when the terminal is at
+    what the session said. Finished sessions are a separate **Review** group (not "Needs you"): the bar shows the
+    whole result and a **Seen** button that clears it without touching the session. When the brain itself waits on you (question, permission, error), a line at the top says so. The bar is bound to the session id (DECISIONS "Pane rows"). A pane opened automatically only appears when the terminal is at
     least 110–144 columns wide, and Terminal.app defaults to 80. So **`/fleet` is the reliable way in** (it opens at
     any width). The brain auto-opens the pane only when the window is wide enough.
   - **Digest** on `session.attach`: needs-me queue first, then working, then idle, then an info line

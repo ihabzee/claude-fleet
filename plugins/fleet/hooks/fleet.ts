@@ -74,15 +74,18 @@ export function joinFleet(
   agents: readonly Agent[],
   renames: Readonly<Record<string, string>>,
   selfId: string,
+  seen: Readonly<Record<string, string>> = {},
 ): Row[] {
   const bySession = new Map(cards.map(c => [c.sessionId, c]))
   return agents
     .filter(a => a.sessionId !== selfId)
     .map(a => {
       const card = bySession.get(a.sessionId) ?? null
-      const needsMe =
+      const raw =
         card?.needsMe ??
         (card === null && a.state === 'blocked' ? { reason: 'permission' as const, since: new Date(a.startedAt).toISOString() } : null)
+      // A finish the person marked seen (Seen in the pane) needs nobody until the session finishes again.
+      const needsMe = raw?.reason === 'finished' && seen[a.sessionId] === raw.since ? null : raw
       const selfTitle = card?.source === 'self' && card.title !== '' ? card.title : null
       const native = a.name && !(selfTitle !== null && isAutoName(a.name, a.cwd)) ? a.name : null
       const name = renames[a.sessionId] ?? native ?? selfTitle ?? (card === null ? folderOf(a.cwd) : displayName(card))
@@ -182,12 +185,14 @@ export function selfLine(card: Card | null, nowMs: number): string {
 /** The plain-text digest (SPEC flow 1): needs-you queue, then working, then idle, then the idle-7d+ info line. */
 export function digest(rows: readonly Row[], nowMs: number): string {
   const sorted = sortRows(rows)
-  const needs = sorted.filter(r => r.needsMe !== null)
+  const needs = sorted.filter(isAsk)
+  const review = sorted.filter(isReview)
   const busy = sorted.filter(r => r.needsMe === null && r.activity === 'busy')
   const idle = sorted.filter(r => r.needsMe === null && r.activity !== 'busy')
   const longIdle = idle.filter(r => nowMs - lastSeen(r) > IDLE_LONG_MS)
-  const lines = [`Fleet · ${rows.length} session${rows.length === 1 ? '' : 's'} · ${needs.length} need${needs.length === 1 ? 's' : ''} you`]
+  const lines = [`Fleet · ${rows.length} session${rows.length === 1 ? '' : 's'} · ${counts(needs.length, review.length)}`]
   if (needs.length > 0) lines.push('', 'Needs you:', ...needs.map(r => `  • ${needsLine(r, nowMs)}`))
+  if (review.length > 0) lines.push('', 'Review (done):', ...review.map(r => `  • ${needsLine(r, nowMs)}`))
   if (busy.length > 0) lines.push('', 'Working:', ...busy.map(r => `  • ${r.name}${r.card?.state ? ` — ${clip(r.card.state, 80)}` : ''}`))
   const recent = idle.filter(r => !longIdle.includes(r))
   const label = (r: Row): string => (r.activity === 'ended' ? `${r.name} (stopped)` : r.name)
@@ -195,6 +200,15 @@ export function digest(rows: readonly Row[], nowMs: number): string {
   if (longIdle.length > 0) lines.push(`idle 7d+: ${longIdle.length} session${longIdle.length === 1 ? '' : 's'} (no action taken)`)
   return lines.join('\n')
 }
+
+/** A real ask: the session waits on the person (permission, question) or hit an error. */
+export const isAsk = (r: Row): boolean => r.needsMe !== null && r.needsMe.reason !== 'finished'
+/** Done, its result to look at; not an ask. Seen in the pane clears it. */
+export const isReview = (r: Row): boolean => r.needsMe?.reason === 'finished'
+
+/** `1 needs you · 2 to review`, the review part only when there is one. */
+const counts = (needs: number, review: number): string =>
+  `${needs} need${needs === 1 ? 's' : ''} you${review === 0 ? '' : ` · ${review} to review`}`
 
 export type Group = { label: string; rows: Row[] }
 
@@ -207,7 +221,8 @@ export function groupRows(rows: readonly Row[], by: 'status' | 'project'): Group
     return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([label, rs]) => ({ label, rows: rs }))
   }
   const out: Group[] = [
-    { label: 'Needs you', rows: sorted.filter(r => r.needsMe !== null) },
+    { label: 'Needs you', rows: sorted.filter(isAsk) },
+    { label: 'Review', rows: sorted.filter(isReview) },
     { label: 'Working', rows: sorted.filter(r => r.needsMe === null && r.activity === 'busy') },
     { label: 'Idle', rows: sorted.filter(r => r.needsMe === null && r.activity !== 'busy') },
   ]
@@ -238,7 +253,7 @@ export function paneRows(rows: readonly Row[], by: 'status' | 'project', nowMs: 
       const n = r.needsMe
       const status =
         n !== null
-          ? `${REASON[n.reason]}${n.tool === undefined ? '' : `: ${n.tool}`} · ${age(nowMs - (Date.parse(n.since) || nowMs))}`
+          ? `${n.reason === 'finished' ? 'done' : REASON[n.reason]}${n.tool === undefined ? '' : `: ${n.tool}`} · ${age(nowMs - (Date.parse(n.since) || nowMs))}`
           : r.activity === 'busy'
             ? 'working'
             : r.activity === 'ended'
@@ -262,12 +277,12 @@ export function paneRows(rows: readonly Row[], by: 'status' | 'project', nowMs: 
         line: parts.filter(Boolean).join(' · '),
         needsReason: n?.reason ?? null,
         group: g.label,
+        result: r.card?.state || r.card?.topic || '',
       }
     }),
   )
 }
 
 export function paneHeader(rows: readonly Row[]): string {
-  const needs = rows.filter(r => r.needsMe !== null).length
-  return `Fleet · ${rows.length} · ${needs} need${needs === 1 ? 's' : ''} you`
+  return `Fleet · ${rows.length} · ${counts(rows.filter(isAsk).length, rows.filter(isReview).length)}`
 }

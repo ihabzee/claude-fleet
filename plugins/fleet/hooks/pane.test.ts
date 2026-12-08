@@ -7,7 +7,9 @@ import {
   MAX_WIDTH,
   MIN_WIDTH,
   STOP,
+  SEEN,
   WINDOW_NOTE,
+  actionsFor,
   barLayout,
   barLineWidth,
   barRows,
@@ -17,14 +19,17 @@ import {
   contentWidth,
   listRows,
   nextSelection,
+  openHint,
+  resultLabel,
   rowHead,
   selectedRow,
   wantedRows,
+  wrapText,
 } from './pane'
 
 const row = (id: string, group = 'Idle', kind: PaneRow['kind'] = 'background'): PaneRow => ({
   sessionId: id, shortId: id.slice(0, 8), name: `session ${id}`, kind, folder: 'redcap', branch: null,
-  status: 'idle', line: 'redcap', needsReason: null, group,
+  status: 'idle', line: 'redcap', needsReason: null, group, result: '',
 })
 
 test('the bar keeps every line inside the pane, Stop apart from the four, at every width', () => {
@@ -47,8 +52,8 @@ test('the bar is one line from 64 columns, Stop drops to its own line below, the
   expect(barLayout(40, buttonWidth(STOP.label)).lines).toEqual([['open', 'msg', 'hand'], ['ren']])
   expect(barTail('background')).toBe(8)
   expect(barTail('interactive')).toBe(WINDOW_NOTE.length)
-  expect(barRows(80)).toBe(5)
-  expect(barRows(62)).toBe(6)
+  expect(barRows(80)).toBe(8)
+  expect(barRows(62)).toBe(9)
 })
 
 test('the selection follows the session id, never a position, and never slides to a neighbour', () => {
@@ -83,7 +88,7 @@ test('content width is clamped to 22..120; the pane asks for its rows, capped', 
   expect(listRows(fourteen)).toBe(3 * 2 + 14 * 2 + 11)
   expect(listRows([])).toBe(1)
   expect(wantedRows(fourteen, 80)).toBe(48)
-  expect(wantedRows(fourteen.slice(0, 2), 80)).toBe(1 + (2 + 4 + 1) + 5)
+  expect(wantedRows(fourteen.slice(0, 2), 80)).toBe(1 + (2 + 4 + 1) + 8)
 })
 
 test('a row head fits its width: name first, then status, else the status moves to the detail line', () => {
@@ -99,4 +104,36 @@ test('a row head fits its width: name first, then status, else the status moves 
   }
   expect(rowHead(name, status, 21).statusBelow).toBe(true)
   expect(rowHead('Jen request', 'question · 40m', 37)).toEqual({ name: 'Jen request', status: 'question · 40m', statusBelow: false })
+})
+
+test('a result wraps into at most 3 lines of the bar, each inside its width, cut with … when longer', () => {
+  const text = 'Policy + LB built and tested; waiting on DNS owner for cert CNAMEs, then flip the frontend and watch the 403 rate'
+  for (const width of [18, 30, 56, 104]) {
+    const lines = wrapText(text, width)
+    expect(lines.length).toBeLessThanOrEqual(3)
+    for (const l of lines) expect(l.length).toBeLessThanOrEqual(width)
+  }
+  expect(wrapText(text, 104)).toEqual([
+    'Policy + LB built and tested; waiting on DNS owner for cert CNAMEs, then flip the frontend and watch the',
+    '403 rate',
+  ])
+  expect(wrapText(text, 30).at(-1)?.endsWith('…')).toBe(true)
+  expect(wrapText('a'.repeat(25), 10)).toEqual(['aaaaaaaaaa', 'aaaaaaaaaa', 'aaaaa'])
+  expect(wrapText('', 20)).toEqual([])
+})
+
+test('a finished row gets Seen first; Open says what it does, with the shell command when it fits', () => {
+  expect(actionsFor({ needsReason: 'finished' }).map(a => a.id)).toEqual(['seen', 'open', 'msg', 'hand', 'ren'])
+  expect(actionsFor({ needsReason: 'question' })).toEqual(ACTIONS)
+  expect(actionsFor({ needsReason: null })).toEqual(ACTIONS)
+  const b = barLayout(62, buttonWidth(STOP.label), actionsFor({ needsReason: 'finished' }))
+  expect(b.lines.flat()).toEqual(['seen', 'open', 'msg', 'hand', 'ren'])
+  b.lines.forEach(ids => expect(barLineWidth(ids)).toBeLessThanOrEqual(62 - BAR_CHROME))
+  expect(SEEN.label).toBe('Seen')
+  expect([resultLabel({ needsReason: 'finished' }), resultLabel({ needsReason: null })]).toEqual(['Result', 'Latest'])
+  const bg = { kind: 'background' as const, shortId: '1ab7a221' }
+  expect(openHint(bg, 104)).toBe('Open: this terminal switches to it; ← then Esc comes back here · or: claude attach 1ab7a221')
+  expect(openHint(bg, 70)).toBe('Open: this terminal switches to it; ← then Esc comes back here')
+  expect(openHint(bg, 30).length).toBeLessThanOrEqual(30)
+  expect(openHint({ kind: 'interactive', shortId: 'x' }, 104)).toBe('A Terminal window: switch to it to answer.')
 })

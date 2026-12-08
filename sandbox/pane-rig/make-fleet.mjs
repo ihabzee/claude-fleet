@@ -30,6 +30,16 @@ const FLEET = [
   ['Old export cleanup', 'scratch/exports', 'interactive', 'idle', ['idle', null, undefined, 0, null, 'Deleted 14 stale export folders']],
 ]
 
+// SCENARIO=review: what the person saw on 2026-12-08: two finished sessions with long results, the rest idle.
+if (process.env.SCENARIO === 'review') {
+  FLEET.splice(0, FLEET.length,
+    ['r2p2 Cloud Armor rollout', 'php/r2p2-infra', 'background', 'idle', ['idle', 'finished', undefined, 45, 'cloud-armor',
+      'Policy + LB built and tested; waiting on DNS owner for cert CNAMEs, then flip the frontend and watch the 403 rate for an hour']],
+    ['Fleet pane: clearer session rows', 'claude-fleet', 'background', 'idle', ['idle', 'finished', undefined, 5, 'worktree-fleet-pane',
+      'Done: 3 commits pushed on worktree-fleet-pane-roomy-rows, not merged; draft PR #1 open for review with screenshots']],
+    ...FLEET.slice(4).map(([n, f, k, , c]) => [n, f, k, 'idle', c === null ? null : ['idle', null, undefined, 0, c[4], c[5]]]))
+}
+
 const hex = i => (0x1ab7a221 + i * 0x01f3c5d7).toString(16).slice(-8)
 const agents = []
 const cards = {}

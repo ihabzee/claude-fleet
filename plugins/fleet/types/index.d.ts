@@ -67,6 +67,8 @@ export type PaneRow = {
   line: string
   needsReason: NeedsReason | null
   group: string
+  /** The card's latest state (or topic), whole: what the bar shows for the selected row. Privacy-checked on the card. */
+  result: string
 }
 
 declare module 'claude-code' {

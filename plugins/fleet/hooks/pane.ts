@@ -14,6 +14,14 @@ export const ACTIONS = [
   { id: 'ren', label: 'Rename' },
 ] as const
 export const STOP = { id: 'stop', label: 'Stop' } as const
+/** For a finished session (the Review group): clears it from Review without stopping it. */
+export const SEEN = { id: 'seen', label: 'Seen' } as const
+
+export type Action = { readonly id: string; readonly label: string }
+
+/** The bar's buttons for a row, Stop aside: Seen first for a finished one, since looking is what it asks. */
+export const actionsFor = (r: Pick<PaneRow, 'needsReason'>): readonly Action[] =>
+  r.needsReason === 'finished' ? [SEEN, ...ACTIONS] : ACTIONS
 
 /**
  * The width the pane draws in: the body less a margin, at most 120 so that on a wide pane a row's status stays near
@@ -45,12 +53,12 @@ export const HEADER_BUTTONS = 2 + buttonWidth('New') + BUTTON_GAP + buttonWidth(
 export type BarLayout = { lines: string[][]; stopOwnLine: boolean }
 
 /** `tail`: the width of what ends the bar (Stop, or the note an interactive row has in its place), 0 for none. */
-export function barLayout(paneWidth: number, tail: number): BarLayout {
+export function barLayout(paneWidth: number, tail: number, actions: readonly Action[] = ACTIONS): BarLayout {
   const inner = paneWidth - BAR_CHROME
   const lines: string[][] = []
   let line: string[] = []
   let used = 0
-  for (const a of ACTIONS) {
+  for (const a of actions) {
     const w = buttonWidth(a.label)
     const need = line.length === 0 ? w : used + BUTTON_GAP + w
     if (line.length > 0 && need > inner) {
@@ -69,7 +77,7 @@ export function barLayout(paneWidth: number, tail: number): BarLayout {
 
 /** The width a bar line takes as drawn, with `tail` (Stop or its note) when it sits on that line. */
 export function barLineWidth(ids: readonly string[], tail = 0): number {
-  const widths = ids.map(id => buttonWidth(ACTIONS.find(a => a.id === id)?.label ?? ''))
+  const widths = ids.map(id => buttonWidth([SEEN, ...ACTIONS].find(a => a.id === id)?.label ?? ''))
   const base = widths.reduce((s, w) => s + w, 0) + BUTTON_GAP * Math.max(0, widths.length - 1)
   return tail === 0 ? base : base + STOP_GAP + tail
 }
@@ -100,10 +108,10 @@ export function listRows(rows: readonly PaneRow[]): number {
   return rows.length === 0 ? 1 : groups * 2 + rows.length * 2 + (rows.length - groups)
 }
 
-/** The bar's rows at this width: border 2, the title and hint lines, the button lines, Stop's own line if any. */
+/** The bar's rows at this width: border 2, title, up to RESULT_LINES of result, hint, the button lines, Stop's own line. */
 export function barRows(paneWidth: number, tail = buttonWidth(STOP.label)): number {
   const b = barLayout(paneWidth, tail)
-  return 4 + b.lines.length + (b.stopOwnLine ? 1 : 0)
+  return 4 + RESULT_LINES + b.lines.length + (b.stopOwnLine ? 1 : 0)
 }
 
 /** How tall the pane asks to open inline: header, list and bar, capped (the surface caps it again). */
@@ -134,4 +142,55 @@ export function rowHead(name: string, status: string, inner: number): { name: st
   if (statusRoom < 6) return { name: clip(name, room), status, statusBelow: true }
   const shownStatus = clip(status, statusRoom)
   return { name: clip(name, room - 2 - shownStatus.length), status: shownStatus, statusBelow: false }
+}
+
+/** At most this many lines of a selected row's result in the bar: the card's state is 160 characters at most. */
+export const RESULT_LINES = 3
+
+/**
+ * Text cut into lines of at most `width` cells at spaces (a word longer than a line is cut), at most `max` lines,
+ * the last ending in … when text is left over. The pane wraps itself, so the tests can check each line's width.
+ */
+export function wrapText(text: string, width: number, max = RESULT_LINES): string[] {
+  const words = text.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean)
+  const lines: string[] = []
+  let line = ''
+  for (const word of words) {
+    let w = word
+    while (w.length > width) {
+      if (line !== '') {
+        lines.push(line)
+        line = ''
+      }
+      lines.push(w.slice(0, width))
+      w = w.slice(width)
+    }
+    if (w === '') continue
+    if (line === '') line = w
+    else if (line.length + 1 + w.length <= width) line = `${line} ${w}`
+    else {
+      lines.push(line)
+      line = w
+    }
+  }
+  if (line !== '') lines.push(line)
+  if (lines.length <= max) return lines
+  const kept = lines.slice(0, max)
+  const last = kept[max - 1] ?? ''
+  kept[max - 1] = last.length < width ? `${last}…` : `${last.slice(0, width - 1)}…`
+  return kept
+}
+
+/** What the bar calls the selected row's latest state: a finished one's is its result. */
+export const resultLabel = (r: Pick<PaneRow, 'needsReason'>): string => (r.needsReason === 'finished' ? 'Result' : 'Latest')
+
+/**
+ * How Open gets you there, as seen in the rig (DECISIONS "Review"): this terminal switches to the session, and then
+ * left arrow and Esc come back to the brain. The shell command is added when it fits. A window can't be attached.
+ */
+export function openHint(r: Pick<PaneRow, 'kind' | 'shortId'>, room: number): string {
+  if (r.kind === 'interactive') return clip('A Terminal window: switch to it to answer.', room)
+  const base = 'Open: this terminal switches to it; \u2190 then Esc comes back here'
+  const shell = ` \u00b7 or: claude attach ${r.shortId}`
+  return base.length + shell.length <= room ? base + shell : clip(base, room)
 }

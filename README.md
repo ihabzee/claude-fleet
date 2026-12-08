@@ -36,7 +36,8 @@ Each step is skipped when it's already done.
 | --- | --- |
 | See who needs you | `brain` (attaches the brain), or ask it "what needs me?" |
 | The pane | `/fleet` in the brain (opens at any width). `/fleet digest` prints the digest; `/fleet gc` drops stale cards |
-| Switch to a session | Pane: select it, then **Open** (attaches it, or copies `claude attach <id>`; ⏳ unverified), or ← in agent view |
+| Switch to a session | Pane: select it, then **Open**: this terminal switches to it; ← then Esc comes back to the brain. Or `claude attach <id>` |
+| Done with a finished one | It is under **Review**: select it, read the result in the bar, press **Seen** |
 | Start one | "start a session in ~/php/redcap-deploy-gcp about the OOM restarts", or pane **New** |
 | Message one | "tell OOM restarts to rerun the tests", or pane **Message** |
 | Hand off | "hand off OOM restarts to a new session": the brain asks it for a brief, you review it, it's delivered |

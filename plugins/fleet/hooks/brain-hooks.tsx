@@ -13,6 +13,7 @@ import {
   handoffDeliver,
   handoffRequest,
   list,
+  markSeen,
   migrateList,
   migrateRun,
   rename,
@@ -22,7 +23,7 @@ import {
   type Brain,
 } from './brain'
 import { paneHeader, paneRows, selfLine } from './fleet'
-import { ACTIONS, BAR_CHROME, BUTTON_GAP, HEADER_BUTTONS, STOP, STOP_GAP, WINDOW_NOTE, barLayout, barTail, barTitle, contentWidth, nextSelection, rowHead, selectedRow, WANTED_COLUMNS, wantedRows } from './pane'
+import { BAR_CHROME, BUTTON_GAP, HEADER_BUTTONS, STOP, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
 
 export const PANE = 'fleet'
 const rowsRef = { plugin: 'fleet', key: 'rows' } as const
@@ -321,8 +322,13 @@ export function registerBrain(on: On): void {
         )
       }
       const isWindow = r.kind === 'interactive'
-      const layout = barLayout(width, barTail(r.kind))
-      const press: Record<string, () => Promise<void>> = {
+      const actions = actionsFor(r)
+      const layout = barLayout(width, barTail(r.kind), actions)
+      const press: Record<string, () => Promise<unknown>> = {
+        seen: async () => {
+          if (brain !== null) await markSeen($, brain, r.sessionId)
+          await refresh($)
+        },
         open: () => openSession($, r),
         msg: () => fill($, `Tell "${r.name}": `),
         hand: () => fill($, `Hand off from "${r.name}" to `),
@@ -331,7 +337,7 @@ export function registerBrain(on: On): void {
       const button = (id: string) => (
         <Button
           key={`${id}-${r.sessionId}`}
-          label={ACTIONS.find(a => a.id === id)?.label ?? id}
+          label={actions.find(a => a.id === id)?.label ?? id}
           {...(id === 'open' ? { variant: 'primary' as const } : {})}
           onPress={press[id] ?? (() => undefined)}
         />
@@ -354,7 +360,14 @@ export function registerBrain(on: On): void {
             </Text>
             {title.suffix !== '' && <Text dimColor> {title.suffix}</Text>}
           </Text>
-          <Text dimColor>{clip(openHint(r), width - BAR_CHROME)}</Text>
+          {r.result !== '' && (
+            <Box key="result" flexDirection="column">
+              {wrapText(`${resultLabel(r)}: ${r.result}`, width - BAR_CHROME).map((line, i) => (
+                <Text key={`result-${i}`}>{line}</Text>
+              ))}
+            </Box>
+          )}
+          <Text dimColor>{openHint(r, width - BAR_CHROME)}</Text>
           {layout.lines.map((ids, i) => {
             const line = (
               <Box key={`bar-line-${i}`} columnGap={BUTTON_GAP}>
@@ -412,7 +425,7 @@ export function registerBrain(on: On): void {
             return (
               <Box key={`group-${label}`} flexDirection="column" marginTop={1}>
                 <Text bold dimColor>
-                  {clip(`${label} · ${inGroup.length}`, width)}
+                  {clip(`${label} · ${inGroup.length}${label === 'Review' ? ' · done: read the result, then Seen' : ''}`, width)}
                 </Text>
                 <Box flexDirection="column" rowGap={1}>
                   {inGroup.map(rowView)}
@@ -427,15 +440,9 @@ export function registerBrain(on: On): void {
   })
 }
 
-/** How to get to the session, under the bar's title: what Open does, and the shell command for a background one. */
-function openHint(r: PaneRow): string {
-  return r.kind === 'interactive'
-    ? 'A Terminal window: switch to it to answer.'
-    : `Open attaches it · or: claude attach ${r.shortId}`
-}
-
-/** A name's color: red when it blocks on you (permission, error), yellow for a question or a finish. */
-function needsColor(r: PaneRow): 'error' | 'warning' | undefined {
+/** A name's color: red when it blocks on you (permission, error), yellow for a question, blue for a finish to review. */
+function needsColor(r: PaneRow): 'error' | 'warning' | 'suggestion' | undefined {
   if (r.needsReason === 'permission' || r.needsReason === 'error') return 'error'
+  if (r.needsReason === 'finished') return 'suggestion' // done, to review: not an alarm
   return r.needsReason === null ? undefined : 'warning'
 }

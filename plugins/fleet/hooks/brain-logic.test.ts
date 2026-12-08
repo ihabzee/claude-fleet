@@ -10,6 +10,7 @@ import {
   isAutoName,
   joinFleet,
   needsLine,
+  paneHeader,
   paneRows,
   parseAgents,
   resolveTarget,
@@ -189,6 +190,34 @@ test('a needs line says why: the tool for a permission, what it reported for a f
   // In the pane, a session that needs you leads its detail line with what it said.
   const pane = paneRows(rows, 'status', NOW)
   expect(pane.find(r => r.sessionId === 'aaaa1111-x')?.line).toBe('Cloud Armor rule rolled out to staging · plain')
+})
+
+test('a finish is Review, apart from the asks; one marked seen needs nobody until it finishes again', () => {
+  const cards = [
+    cardFor('aaaa1111-x', { needsMe: { reason: 'permission', since: '2026-12-07T21:48:00Z', tool: 'Bash' } }),
+    cardFor('cccc3333-x', { needsMe: { reason: 'finished', since: '2026-12-07T21:30:00Z' }, state: 'Log audit done: nothing blocked' }),
+  ]
+  const rows = joinFleet(cards, agents, {}, 'brain-x')
+  expect(groupRows(rows, 'status').map(g => [g.label, g.rows.map(r => r.name)])).toEqual([
+    ['Needs you', ['test-a']],
+    ['Review', ['test-c']],
+    ['Idle', ['Jen request']],
+  ])
+  expect(paneHeader(rows)).toBe('Fleet · 3 · 1 needs you · 1 to review')
+  const text = digest(rows, NOW)
+  expect(text.split('\n')[0]).toBe('Fleet · 3 sessions · 1 needs you · 1 to review')
+  expect(text).toContain('Review (done):\n  • test-c (finished, 30m) · plain — Log audit done: nothing blocked')
+  const pane = paneRows(rows, 'status', NOW).find(r => r.sessionId === 'cccc3333-x')!
+  expect([pane.status, pane.result]).toEqual(['done · 30m', 'Log audit done: nothing blocked'])
+  // Seen: this finish (its since) no longer needs anyone; a later finish does again.
+  const seen = { 'cccc3333-x': '2026-12-07T21:30:00Z' }
+  const after = joinFleet(cards, agents, {}, 'brain-x', seen)
+  expect(after.find(r => r.sessionId === 'cccc3333-x')?.needsMe).toBe(null)
+  expect(paneHeader(after)).toBe('Fleet · 3 · 1 needs you')
+  const again = [cards[0]!, { ...cards[1]!, needsMe: { reason: 'finished' as const, since: '2026-12-07T21:55:00Z' } }]
+  expect(joinFleet(again, agents, {}, 'brain-x', seen).find(r => r.sessionId === 'cccc3333-x')?.needsMe?.reason).toBe('finished')
+  // Seen applies to a finish only: a permission stays.
+  expect(joinFleet(cards, agents, {}, 'brain-x', { 'aaaa1111-x': '2026-12-07T21:48:00Z' })[0]?.needsMe?.reason).toBe('permission')
 })
 
 test("the brain's own line shows a question, permission or error, never a finish", () => {

@@ -113,6 +113,15 @@ export PLAYWRIGHT=~/.npm/_npx/<hash>/node_modules/playwright     # any playwrigh
   that session's id, name and messaging socket.
 - The rig session is interactive and real (it shows in `claude agents`). Stop it when done.
 
+### Run, 2026-12-08: review
+
+`SCENARIO=review node make-fleet.mjs <store>` gives the fleet the person saw: two finished sessions with long results,
+the rest idle. Before (main, 4ce30ab): both under "Needs you", results cut, no way to clear them. After: a Review
+group, the whole result in the bar, and a **real click** on Seen moved r2p2 out of Review. Open, tried for real: the
+shim passes `claude attach` through for the id in `out/attach-ok` (one throwaway `test-*` session). Open handed the
+terminal to it, and ← then Esc came back to the rig brain. **Careful:** ← there is Claude Code's agent view of your
+real sessions; press only Esc.
+
 ### Run, 2026-12-08: needs you
 
 `test-q1` (Haiku, `sandbox/plain`, `--plugin-dir` this worktree, `< /dev/null`) was told to end its reply by asking
