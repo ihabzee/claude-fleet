@@ -23,6 +23,9 @@ import {
   listRows,
   nextSelection,
   openHint,
+  reachToast,
+  TOAST_COLUMNS,
+  TOAST_LINES,
   primaryAction,
   resultLabel,
   rowHead,
@@ -168,4 +171,20 @@ test('a finished row has Read in place of Open (never both); the hints say what 
   expect(openHint(done, 52)).toBe('Read: opens it here and marks it seen') // a narrow dock: a whole sentence
   expect(openHint(done, 30).length).toBeLessThanOrEqual(30)
   expect(openHint({ kind: 'interactive', shortId: 'x', needsReason: null }, 104)).toBe('A Terminal window: switch to it to answer.')
+})
+
+test("a can't-open toast fits the 34 x 3 box whole, with the command intact on one line", () => {
+  for (const kind of ['copied', 'run', 'window'] as const) {
+    for (const stays of [true, false]) {
+      const text = reachToast({ kind, shortId: '1ab7a221', stays })
+      const lines = wrapText(text, TOAST_COLUMNS, 99)
+      expect(lines.length).toBeLessThanOrEqual(TOAST_LINES)
+      expect(lines.join(' ')).toBe(text) // nothing cut
+      if (kind !== 'window') expect(lines.some(l => l.includes('claude\u00a0attach\u00a01ab7a221'))).toBe(true)
+      if (stays) expect(text).toContain('It stays in Review.')
+    }
+  }
+  expect(reachToast({ kind: 'copied', shortId: '1ab7a221', stays: true })).toBe(
+    "Couldn't open it here. It stays in Review. Copied, paste in a shell: claude\u00a0attach\u00a01ab7a221",
+  )
 })

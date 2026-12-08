@@ -180,7 +180,7 @@ export const RESULT_LINES = 3
  * the last ending in … when text is left over. The pane wraps itself, so the tests can check each line's width.
  */
 export function wrapText(text: string, width: number, max = RESULT_LINES): string[] {
-  const words = text.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean)
+  const words = text.replace(/[ \t\r\n]+/g, ' ').trim().split(' ').filter(Boolean)
   const lines: string[] = []
   let line = ''
   for (const word of words) {
@@ -232,3 +232,21 @@ export function openHint(r: Pick<PaneRow, 'kind' | 'shortId' | 'needsReason'>, r
 
 /** The Review group's heading, after its count: what to do with these. */
 export const REVIEW_HINT = 'done: Read to open the result'
+
+/** The floating toast box the terminal draws: 35 characters a line (after its "fleet" line), at most 3 lines, at 110 and 200 columns alike (seen in the rig); 34 for a margin. */
+export const TOAST_COLUMNS = 34
+const NBSP_COMMAND = (id: string): string => `claude\u00a0attach\u00a0${id}`
+export const TOAST_LINES = 3
+
+/**
+ * What a toast says when Open or Read can't switch this terminal to a session. No session name: the selected row
+ * already says which, and a long name pushed the rest out of the box. The command stays whole; `stays` (Read) says
+ * the item is still in Review.
+ */
+export function reachToast(t: { kind: 'copied' | 'run' | 'window'; shortId: string; stays: boolean }): string {
+  const stays = t.stays ? ' It stays in Review.' : ''
+  if (t.kind === 'window') return `It runs in its own Terminal window: switch to it.${stays}`
+  const how = t.kind === 'copied' ? 'Copied, paste in a shell:' : 'Run in a shell:'
+  // Non-breaking spaces: the terminal wraps at ordinary spaces only, so the command stays on one line.
+  return `Couldn't open it here.${stays} ${how} ${NBSP_COMMAND(t.shortId)}`
+}

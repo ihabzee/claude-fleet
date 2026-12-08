@@ -441,8 +441,7 @@ test('Read opens the session here and marks it seen once back; a failed attach l
   expect(attaches(w)).toEqual(['dddd4444'])
   expect(w.store.get('seen')).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: /^Review · 1/ })).toBeDefined()
-  expect(w.toasts.at(-1)).toContain("Couldn't open \"REDCap upgrade 15.2\" here")
-  expect(w.toasts.at(-1)).toContain('It stays in Review.')
+  expect(w.toasts.at(-1)).toBe("Couldn't open it here. It stays in Review. Copied, paste in a shell: claude\u00a0attach\u00a0dddd4444")
   // It attaches (and returns when the person comes back): now seen, out of Review, still selected.
   w.attachExit = 0
   await ui.press({ key: 'read-dddd4444-x' })

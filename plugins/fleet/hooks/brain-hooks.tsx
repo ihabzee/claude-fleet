@@ -23,7 +23,7 @@ import {
   type Brain,
 } from './brain'
 import { paneHeader, paneRows, selfLine } from './fleet'
-import { BAR_BORDER, BAR_CHROME, BUTTON_GAP, DISMISS, HEADER_BUTTONS, REVIEW_HINT, STOP, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
+import { BAR_BORDER, BAR_CHROME, BUTTON_GAP, DISMISS, HEADER_BUTTONS, REVIEW_HINT, STOP, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, reachToast, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
 
 export const PANE = 'fleet'
 const rowsRef = { plugin: 'fleet', key: 'rows' } as const
@@ -176,9 +176,9 @@ async function runTool($: EngineInterface, b: Brain, tool: string, input: Record
  * person comes back (← then Esc). `attached` only when that ran and exited 0; otherwise the command is copied and a
  * toast says how to get there, with `note` after it.
  */
-async function reachSession($: EngineInterface, row: PaneRow, note = ''): Promise<'attached' | 'window' | 'not-attached'> {
+async function reachSession($: EngineInterface, row: PaneRow, stays = false): Promise<'attached' | 'window' | 'not-attached'> {
   if (row.kind === 'interactive') {
-    $.ui.toast(`"${row.name}" runs in its own Terminal window: switch to that window.${note}`)
+    $.ui.toast(reachToast({ kind: 'window', shortId: row.shortId, stays }))
     return 'window'
   }
   try {
@@ -188,12 +188,7 @@ async function reachSession($: EngineInterface, row: PaneRow, note = ''): Promis
     // no terminal to hand over (an attached background brain, a remote surface): copy instead
   }
   const copied = await $.ui.copy({ text: `claude attach ${row.shortId}` }).catch(() => ({ isCopied: false }))
-  $.ui.toast(
-    copied.isCopied
-      ? `Couldn't open "${row.name}" here. Copied "claude attach ${row.shortId}": paste it in a shell, or press ← and pick it.${note}`
-      : `Couldn't open "${row.name}" here. Run: claude attach ${row.shortId} (or press ← and pick it).${note}`,
-    { timeoutMs: 8000 },
-  )
+  $.ui.toast(reachToast({ kind: copied.isCopied ? 'copied' : 'run', shortId: row.shortId, stays }), { timeoutMs: 10_000 })
   return 'not-attached'
 }
 
@@ -206,7 +201,7 @@ async function openSession($: EngineInterface, row: PaneRow): Promise<void> {
  * back. Only after a real attach: one that failed leaves it in Review, and says so.
  */
 async function readSession($: EngineInterface, row: PaneRow): Promise<void> {
-  const reached = await reachSession($, row, ' It stays in Review.')
+  const reached = await reachSession($, row, true)
   if (reached !== 'attached' || brain === null) return
   await markSeen($, brain, row.sessionId)
   await refresh($)
