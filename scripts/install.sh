@@ -43,8 +43,8 @@ say "1. Plugin: add $REPO as the 'claude-fleet' marketplace and install fleet fo
 if claude plugin list 2>/dev/null | grep -q 'fleet@claude-fleet'; then
   echo "  already installed"
 elif ask "Install fleet@claude-fleet user-wide? (Every session then keeps a card; nothing leaves this machine.)"; then
-  claude plugin marketplace add "$REPO"
-  claude plugin install fleet@claude-fleet
+  claude plugin marketplace add "$REPO" </dev/null
+  claude plugin install fleet@claude-fleet </dev/null
   echo "  installed. Running sessions pick it up after /reload-plugins or a restart."
 fi
 
@@ -72,7 +72,7 @@ say "4. The brain: a long-lived background session named 'brain'"
 if claude agents --json --all 2>/dev/null | jq -e '.[] | select(.name == "brain" and .kind == "background")' >/dev/null; then
   echo "  already exists (it may be stopped when idle; attaching resumes it)"
 elif ask "Start the brain now (claude --bg --name brain in $BRAIN)?"; then
-  (cd "$BRAIN" && claude --bg --name brain "You are the fleet brain. Call fleet_list and show me the digest.")
+  (cd "$BRAIN" && claude --bg --name brain "You are the fleet brain. Call fleet_list and show me the digest." </dev/null)  # no stdin: claude --bg takes piped stdin as a prompt
 fi
 
 say "5. Shell command: brain → attach the session named exactly brain"
