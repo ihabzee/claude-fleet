@@ -365,6 +365,27 @@ test('a re-sort keeps the bar on its session; a closed session leaves no actions
   await ui.unmount()
 })
 
+test("the brain's own question shows at the top of its pane; a finish doesn't; the bar says how to open", async ($, on) => {
+  const w = world(on, { agents: FLEET14 })
+  const own = (needsMe: Card['needsMe']): Card => ({
+    ...newCard('brain-x', 'background', { cwd: HOME, repoRoot: null, branch: null, worktree: null }, '2026-12-07T21:00:00Z'),
+    needsMe,
+  })
+  w.store.set('card:brain-x', own({ reason: 'question', since: '2026-12-07T21:57:00Z' }))
+  await $.session.start(START)
+  const ui = await $.ui.mount(paneAt(110))
+  expect((await ui.find({ key: 'self' }))?.text).toBe('This brain needs you (question, 3m): answer below.')
+  // The bar says how to get to the selected session.
+  expect(await ui.find({ type: 'Text', text: 'Open attaches it · or: claude attach aaaa1111' })).toBeDefined()
+  await ui.press({ key: 'row-cccc3333-x' })
+  expect(await ui.find({ type: 'Text', text: 'A Terminal window: switch to it to answer.' })).toBeDefined()
+  // The brain finished (every brain answer does): no line.
+  w.store.set('card:brain-x', own({ reason: 'finished', since: '2026-12-07T21:59:00Z' }))
+  await refreshPane(ui)
+  expect(await ui.find({ key: 'self' })).toBeUndefined()
+  await ui.unmount()
+})
+
 test('a Terminal window gets no Stop button, a note in its place; project grouping keeps the selection', async ($, on) => {
   world(on, { agents: FLEET14 })
   await $.session.start(START)

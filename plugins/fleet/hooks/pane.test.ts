@@ -47,8 +47,8 @@ test('the bar is one line from 64 columns, Stop drops to its own line below, the
   expect(barLayout(40, buttonWidth(STOP.label)).lines).toEqual([['open', 'msg', 'hand'], ['ren']])
   expect(barTail('background')).toBe(8)
   expect(barTail('interactive')).toBe(WINDOW_NOTE.length)
-  expect(barRows(80)).toBe(4)
-  expect(barRows(62)).toBe(5)
+  expect(barRows(80)).toBe(5)
+  expect(barRows(62)).toBe(6)
 })
 
 test('the selection follows the session id, never a position, and never slides to a neighbour', () => {
@@ -83,7 +83,7 @@ test('content width is clamped to 22..120; the pane asks for its rows, capped', 
   expect(listRows(fourteen)).toBe(3 * 2 + 14 * 2 + 11)
   expect(listRows([])).toBe(1)
   expect(wantedRows(fourteen, 80)).toBe(48)
-  expect(wantedRows(fourteen.slice(0, 2), 80)).toBe(1 + (2 + 4 + 1) + 4)
+  expect(wantedRows(fourteen.slice(0, 2), 80)).toBe(1 + (2 + 4 + 1) + 5)
 })
 
 test('a row head fits its width: name first, then status, else the status moves to the detail line', () => {

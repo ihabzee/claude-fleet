@@ -100,10 +100,10 @@ export function listRows(rows: readonly PaneRow[]): number {
   return rows.length === 0 ? 1 : groups * 2 + rows.length * 2 + (rows.length - groups)
 }
 
-/** The bar's rows at this width: border 2, the title line, the button lines, Stop's own line when it has one. */
+/** The bar's rows at this width: border 2, the title and hint lines, the button lines, Stop's own line if any. */
 export function barRows(paneWidth: number, tail = buttonWidth(STOP.label)): number {
   const b = barLayout(paneWidth, tail)
-  return 3 + b.lines.length + (b.stopOwnLine ? 1 : 0)
+  return 4 + b.lines.length + (b.stopOwnLine ? 1 : 0)
 }
 
 /** How tall the pane asks to open inline: header, list and bar, capped (the surface caps it again). */

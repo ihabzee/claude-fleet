@@ -3,7 +3,7 @@
 import { read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
-import type { PaneRow } from '../types'
+import type { Card, PaneRow } from '../types'
 import { clip } from './card'
 import {
   collectGarbage,
@@ -21,7 +21,7 @@ import {
   stop,
   type Brain,
 } from './brain'
-import { paneHeader, paneRows } from './fleet'
+import { paneHeader, paneRows, selfLine } from './fleet'
 import { ACTIONS, BAR_CHROME, BUTTON_GAP, HEADER_BUTTONS, STOP, STOP_GAP, WINDOW_NOTE, barLayout, barTail, barTitle, contentWidth, nextSelection, rowHead, selectedRow, WANTED_COLUMNS, wantedRows } from './pane'
 
 export const PANE = 'fleet'
@@ -29,6 +29,7 @@ const rowsRef = { plugin: 'fleet', key: 'rows' } as const
 const headerRef = { plugin: 'fleet', key: 'header' } as const
 const groupRef = { plugin: 'fleet', key: 'group' } as const
 const selectedRef = { plugin: 'fleet', key: 'selected' } as const
+const selfRef = { plugin: 'fleet', key: 'self' } as const
 
 const DIGEST_AGAIN_MS = 10 * 60 * 1000
 const GC_EVERY_MS = 10 * 60 * 1000
@@ -122,6 +123,9 @@ async function refresh($: EngineInterface): Promise<void> {
   const drawn = paneRows(rows, group ?? 'status', nowMs)
   await update($, rowsRef, () => drawn)
   await update($, headerRef, () => paneHeader(rows))
+  const own = (await $.store.get(`card:${brain.selfId}`).catch(() => undefined)) as Card | undefined
+  const self = selfLine(own?.v === 1 ? own : null, nowMs)
+  if ((await read($, selfRef)) !== self) await update($, selfRef, () => self)
   const selected = await read($, selectedRef)
   const next = nextSelection(drawn, selected)
   if (next !== undefined && next !== selected) await update($, selectedRef, () => next)
@@ -278,6 +282,7 @@ export function registerBrain(on: On): void {
     const rows = (await read($, rowsRef)) ?? []
     const header = (await read($, headerRef)) ?? 'Fleet'
     const group = (await read($, groupRef)) ?? 'status'
+    const self = (await read($, selfRef)) ?? ''
     const target = selectedRow(rows, nextSelection(rows, await read($, selectedRef)))
     const width = contentWidth(e.props.bodyColumns ?? 80)
     const groups = [...new Set(rows.map(r => r.group))]
@@ -349,6 +354,7 @@ export function registerBrain(on: On): void {
             </Text>
             {title.suffix !== '' && <Text dimColor> {title.suffix}</Text>}
           </Text>
+          <Text dimColor>{clip(openHint(r), width - BAR_CHROME)}</Text>
           {layout.lines.map((ids, i) => {
             const line = (
               <Box key={`bar-line-${i}`} columnGap={BUTTON_GAP}>
@@ -392,6 +398,13 @@ export function registerBrain(on: On): void {
             />
           </Box>
         </Box>
+        {self !== '' && (
+          <Box key="self" borderStyle="round" borderColor="warning" paddingX={1}>
+            <Text bold color="warning">
+              {clip(self, width - 4)}
+            </Text>
+          </Box>
+        )}
         <Box overflowY="scroll" flexDirection="column">
           {rows.length === 0 && <Text dimColor>No other live sessions.</Text>}
           {groups.map(label => {
@@ -412,6 +425,13 @@ export function registerBrain(on: On): void {
       </Box>
     )
   })
+}
+
+/** How to get to the session, under the bar's title: what Open does, and the shell command for a background one. */
+function openHint(r: PaneRow): string {
+  return r.kind === 'interactive'
+    ? 'A Terminal window: switch to it to answer.'
+    : `Open attaches it · or: claude attach ${r.shortId}`
 }
 
 /** A name's color: red when it blocks on you (permission, error), yellow for a question or a finish. */

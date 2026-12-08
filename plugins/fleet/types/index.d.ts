@@ -78,6 +78,8 @@ declare module 'claude-code' {
       group: 'status' | 'project'
       /** The session the pane's action bar acts on, by id; '' once none is (it closed, nothing picked since). */
       selected: string
+      /** The brain's own wait (fleet.ts selfLine), '' when it waits on nobody. */
+      self: string
     }
     'fix-ledger': { items: { stage: string }[]; root: string }
   }

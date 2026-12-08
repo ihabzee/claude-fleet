@@ -113,6 +113,14 @@ export PLAYWRIGHT=~/.npm/_npx/<hash>/node_modules/playwright     # any playwrigh
   that session's id, name and messaging socket.
 - The rig session is interactive and real (it shows in `claude agents`). Stop it when done.
 
+### Run, 2026-12-08: needs you
+
+`test-q1` (Haiku, `sandbox/plain`, `--plugin-dir` this worktree, `< /dev/null`) was told to end its reply by asking
+whether to rename NOTE.txt. Before the fix its card said `finished`. `test-q2`, the same prompt on the fixed code,
+said `question` and kept it through the idle that followed. Both were stopped and removed. In the rig, the brain
+asked to end its reply with a question showed `This brain needs you (question, <1m): answer below.` at the top of
+its pane.
+
 ### Run, 2026-12-08: pane rows
 
 Before and after shots and what they showed: DECISIONS "Pane rows". Checked at 44, 62, 80, 110, 144 and 200

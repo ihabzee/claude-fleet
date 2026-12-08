@@ -262,3 +262,43 @@ draws at its left), Enter picks it. More shots: [80 columns](pane/after-80.png),
 | The classic renderer turns on **no mouse reporting** (tmux shows no mouse flags); `tui: fullscreen` does, with the dock | Clicks are tested in fullscreen. The rig passes `tui` with `--settings`, because **`/tui fullscreen` writes `~/.claude/settings.json`** (seen; restored at once) |
 | A tmux server started from inside a Claude session hands its `CLAUDE_CODE_*` variables (session id, messaging socket and token) to what runs in it: the rig session showed up under this session's name | `rig.sh` starts tmux with those unset |
 | The dock gives `columns` up to 45% of the terminal: at 140 columns that is about 61, so the bar wraps there | Accepted: Stop on its own line, still far right |
+
+## Needs you: a reply that asks, the brain's own wait, the why (2026-12-08)
+
+The brain asked for this on the person's behalf: questions were missed because nothing showed that something was
+waiting on them. Two calls are the person's, relayed by the brain: a banner for interactive questions too, and the
+brain's own line never for "finished".
+
+**Reproduced.** A Haiku background session (`test-q1`) was told to end its reply by asking "Should I rename it?". Its
+card said `finished`. An interactive session's card would have said nothing, because `applyTurnComplete` cleared
+it. The brain never lists itself (`joinFleet` drops `selfId`), so its own questions showed nowhere in its pane.
+
+**Decision.**
+- **A reply that asks is a question.** `endsWithQuestion` (card.ts) reads the reply's last paragraph of prose. It
+  removes fenced code, quoted lines, inline code and URLs, trims closing markup, then checks for a `?` at the end. A
+  question followed by more text doesn't count, and neither does a `?` only in code or a URL. Only the yes/no is
+  used: the reply's text never reaches the card for this. At `turn.complete`, an answer that asks becomes needs-me
+  `question` in **any** session, interactive ones included. An error or abort still wins.
+- **It outlasts the idle that follows.** The probe logs (`sandbox/out/*.jsonl`) show `turn.complete` and then
+  `session.state idle`. The idle branch used to clear any question, so it would have wiped this one at once. It now
+  clears a permission or question only when the card was `waiting`, meaning a dialog's wait has ended.
+- **Banner: yes, interactive too** (the person's call). It goes through the same `shouldNotify`, so the same reason
+  doesn't ping twice in a row, and it is debounced 30 s. The trade-off: a reply ending "Want me to…?" now raises a
+  banner in an interactive window, which it didn't before.
+- **The brain's own wait** is a line at the top of its pane (`selfLine`), framed in the warning colour:
+  `This brain needs you (question, 3m): answer below.` It shows only for a question, a permission or an error.
+  Every brain answer ends `finished`, so showing that would mean a line after every reply.
+- **The why.** A needs-you row's detail line leads with what the session said (its card state), then where it is.
+  In the digest, a finished or errored line ends with what it reported:
+  `SSO renewal (finished, 2h) · redcapcloud — New SAML cert installed…`. The action bar has a line on how to reach
+  the session: `Open attaches it · or: claude attach <id>` (Open itself is still ⏳, see S5), or for a window,
+  `A Terminal window: switch to it to answer.`
+
+**Verified.**
+- Unit tests: the detector's cases, the turn rule in both kinds, the question surviving idle, a dialog's question
+  still clearing.
+- Hooks test: an interactive turn ending in a question gives `question` and one banner, the text isn't on the card,
+  asking again doesn't banner again, and a prompt clears it.
+- Mounted pane: the brain's line for a question and none for a finish, and the hint for both kinds.
+- End to end: `test-q2` (same prompt as `test-q1`, fixed code) gave card `question`, still there after idle. The rig
+  brain ending a reply with a question made its pane show the line ([shot](pane/needs-brain-question.png)).

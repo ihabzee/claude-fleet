@@ -153,13 +153,30 @@ export const IDLE_LONG_MS = 7 * 24 * 60 * 60 * 1000
 
 const lastSeen = (r: Row): number => Date.parse(r.card?.updatedAt ?? '') || r.startedAt
 
-/** One line per session that needs you, e.g. `OOM restarts (permission: Bash, 12m) · redcap-deploy-gcp`. */
+/**
+ * One line per session that needs you, with why: `OOM restarts (permission: Bash, 12m) · redcap-deploy-gcp`, and for
+ * a finished one what it reported: `SSO renewal (finished, 2h) · redcapcloud — New SAML cert installed`.
+ */
 export function needsLine(r: Row, nowMs: number): string {
   const n = r.needsMe
   if (n === null) return r.name
   const tool = n.tool === undefined ? '' : `: ${n.tool}`
   const wait = age(nowMs - (Date.parse(n.since) || nowMs))
-  return `${r.name} (${REASON[n.reason]}${tool}, ${wait}) · ${folderOf(r.cwd)}`
+  const said = n.reason === 'finished' || n.reason === 'error' ? (r.card?.state ?? '') : ''
+  return `${r.name} (${REASON[n.reason]}${tool}, ${wait}) · ${folderOf(r.cwd)}${said === '' ? '' : ` — ${clip(said, 60)}`}`
+}
+
+/**
+ * The brain's own wait, for the top of its pane: it never lists itself, so a question it asked would show nowhere.
+ * Only a question, a permission or an error: every brain answer ends `finished`, and that needs nobody.
+ */
+export function selfLine(card: Card | null, nowMs: number): string {
+  const n = card?.needsMe ?? null
+  if (n === null || n.reason === 'finished') return ''
+  const tool = n.tool === undefined ? '' : `: ${n.tool}`
+  const wait = age(nowMs - (Date.parse(n.since) || nowMs))
+  const where = n.reason === 'question' ? 'answer below' : n.reason === 'error' ? 'see the chat' : 'see the dialog'
+  return `This brain needs you (${REASON[n.reason]}${tool}, ${wait}): ${where}.`
 }
 
 /** The plain-text digest (SPEC flow 1): needs-you queue, then working, then idle, then the idle-7d+ info line. */
@@ -231,7 +248,9 @@ export function paneRows(rows: readonly Row[], by: 'status' | 'project', nowMs: 
               : 'idle'
       const branch = r.card?.where.branch ?? null
       const detail = r.card?.state || r.card?.topic || ''
-      const parts = [folderOf(r.cwd), branch === null ? '' : `⎇ ${branch}`, r.kind === 'interactive' ? 'window' : '', detail]
+      const place = [folderOf(r.cwd), branch === null ? '' : `⎇ ${branch}`, r.kind === 'interactive' ? 'window' : '']
+      // A session that needs you leads with what it said, the why; the others with where they are.
+      const parts = n !== null ? [detail, ...place] : [...place, detail]
       return {
         sessionId: r.sessionId,
         shortId: r.shortId,
