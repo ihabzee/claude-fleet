@@ -18,8 +18,9 @@ CARVE_OUT="$CARVE_OUT_MARK
   \`~/claude-brain/policy.json\`; each action needs my confirmation unless that policy says otherwise. This is not
   subagent use. Peer sessions still follow the no-subagent rule."
 # A function, not `claude attach brain`: attach also matches task text, and many prompts mention "brain".
+# --all: an idle background session stops after about an hour, and attach by id resumes it.
 # shellcheck disable=SC2016  # written to .zshrc as-is, expanded when it runs
-ALIAS_LINE='brain() { claude attach "$(claude agents --json | jq -r '"'"'first(.[] | select(.name == "brain") | .id)'"'"')"; }  # claude-fleet'
+ALIAS_LINE='brain() { claude attach "$(claude agents --json --all | jq -r '"'"'first(.[] | select(.name == "brain" and .kind == "background") | .id)'"'"')"; }  # claude-fleet'
 MODS_LINE="- claude-fleet (fleet mod + brain) lives in its own repo: $REPO (see its README)."
 
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
@@ -68,8 +69,8 @@ else
 fi
 
 say "4. The brain: a long-lived background session named 'brain'"
-if claude agents --json 2>/dev/null | jq -e '.[] | select(.name == "brain")' >/dev/null; then
-  echo "  already running"
+if claude agents --json --all 2>/dev/null | jq -e '.[] | select(.name == "brain" and .kind == "background")' >/dev/null; then
+  echo "  already exists (it may be stopped when idle; attaching resumes it)"
 elif ask "Start the brain now (claude --bg --name brain in $BRAIN)?"; then
   (cd "$BRAIN" && claude --bg --name brain "You are the fleet brain. Call fleet_list and show me the digest.")
 fi

@@ -173,7 +173,8 @@ export function digest(rows: readonly Row[], nowMs: number): string {
   if (needs.length > 0) lines.push('', 'Needs you:', ...needs.map(r => `  • ${needsLine(r, nowMs)}`))
   if (busy.length > 0) lines.push('', 'Working:', ...busy.map(r => `  • ${r.name}${r.card?.state ? ` — ${clip(r.card.state, 80)}` : ''}`))
   const recent = idle.filter(r => !longIdle.includes(r))
-  if (recent.length > 0) lines.push('', `Idle: ${recent.map(r => r.name).join(' · ')}`)
+  const label = (r: Row): string => (r.activity === 'ended' ? `${r.name} (stopped)` : r.name)
+  if (recent.length > 0) lines.push('', `Idle: ${recent.map(label).join(' · ')}`)
   if (longIdle.length > 0) lines.push(`idle 7d+: ${longIdle.length} session${longIdle.length === 1 ? '' : 's'} (no action taken)`)
   return lines.join('\n')
 }
@@ -223,7 +224,9 @@ export function paneRows(rows: readonly Row[], by: 'status' | 'project', nowMs: 
           ? `${REASON[n.reason]}${n.tool === undefined ? '' : `: ${n.tool}`} · ${age(nowMs - (Date.parse(n.since) || nowMs))}`
           : r.activity === 'busy'
             ? 'working'
-            : r.activity === 'unknown'
+            : r.activity === 'ended'
+              ? 'stopped'
+              : r.activity === 'unknown'
               ? r.agentState
               : 'idle'
       const branch = r.card?.where.branch ?? null

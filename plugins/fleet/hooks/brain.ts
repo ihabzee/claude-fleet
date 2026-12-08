@@ -71,8 +71,14 @@ async function renames($: EngineInterface): Promise<Record<string, string>> {
   return ((await $.store.get(RENAMES)) as Record<string, string> | undefined) ?? {}
 }
 
+/**
+ * Every session the fleet knows: live ones, and background ones that stopped (idle background sessions stop after
+ * about an hour; `claude attach <id>` resumes them). `--all` lists both; a live row wins over a stopped one.
+ */
 export async function fleetRows($: EngineInterface, brain: Brain): Promise<Row[]> {
-  const [cards, agents, names] = await Promise.all([readCards($), listAgents($), renames($)])
+  const [cards, all, names] = await Promise.all([readCards($), listAgents($, true), renames($)])
+  const seen = new Set<string>()
+  const agents = all.filter(a => (seen.has(a.sessionId) ? false : (seen.add(a.sessionId), true)))
   return joinFleet(cards, agents, names, brain.selfId)
 }
 
@@ -196,6 +202,9 @@ export async function send($: EngineInterface, brain: Brain, target: string, tex
   const row = await lookup($, brain, target)
   if (typeof row === 'string') return row
   if (text.trim() === '') return 'Nothing to send.'
+  if (row.activity === 'ended') {
+    return `"${row.name}" is stopped (idle background sessions stop after about an hour). Ask the person to open it with: claude attach ${row.shortId}, then send again.`
+  }
   return act($, brain, {
     action: 'send',
     targetName: row.name,

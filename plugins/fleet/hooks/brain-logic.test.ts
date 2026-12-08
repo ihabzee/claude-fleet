@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import type { Card } from '../types'
 import { newCard } from './card'
-import { age, digest, gcKeys, groupRows, isAutoName, joinFleet, parseAgents, resolveTarget, type Agent } from './fleet'
+import { age, digest, gcKeys, groupRows, isAutoName, joinFleet, paneRows, parseAgents, resolveTarget, type Agent } from './fleet'
 import { decide, parsePolicy, payloadHash, type Policy } from './policy'
 
 // --- policy --------------------------------------------------------------------------------
@@ -133,6 +133,13 @@ test('the digest lists needs-you first with wait, then working, idle and the idl
   expect(age(45_000)).toBe('<1m')
   expect(age(3 * 3_600_000)).toBe('3h')
   expect(age(3 * 86_400_000)).toBe('3d')
+})
+
+test('a stopped background session shows as stopped in the digest and pane', () => {
+  const stopped = cardFor('cccc3333-x', { activity: 'ended', endedAt: '2026-12-07T21:00:00Z', endReason: 'other' })
+  const rows = joinFleet([stopped], agents, {}, 'brain-x')
+  expect(digest(rows, NOW)).toContain('test-c (stopped)')
+  expect(paneRows(rows, 'status', NOW).find(r => r.name === 'test-c')?.status).toBe('stopped')
 })
 
 test('pane groups by status or by project folder', () => {
