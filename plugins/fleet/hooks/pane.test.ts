@@ -22,6 +22,8 @@ import {
   contentWidth,
   listRows,
   nextSelection,
+  STOPPED_STYLE,
+  disabledActions,
   openHint,
   reachToast,
   TOAST_COLUMNS,
@@ -189,13 +191,24 @@ test("a can't-open toast fits the 34 x 3 box whole, with the command intact on o
   )
 })
 
-test('a stopped session says Open (or Read) resumes it, at every width', () => {
+test('a stopped session says Open (or Read) resumes it and why Message and Hand off wait, at every width', () => {
   const stopped = { kind: 'background' as const, shortId: 'ee211aa1', needsReason: null, isStopped: true }
-  expect(openHint(stopped, 104)).toBe('Stopped: Open resumes it here; \u2190 then Esc comes back \u00b7 or: claude attach ee211aa1')
-  expect(openHint(stopped, 56)).toBe('Stopped: Open resumes it here; \u2190 then Esc comes back')
-  expect(openHint(stopped, 40)).toBe('Stopped: Open resumes it here')
+  expect(openHint(stopped, 104)).toBe('Stopped: Open resumes it here (\u2190 then Esc returns); Message and Hand off need it running')
+  expect(openHint(stopped, 70)).toBe('Stopped: Open resumes it; Message and Hand off need it running')
+  expect(openHint(stopped, 44)).toBe('Stopped: Open first to Message, Hand off') // a narrow dock keeps the why
+  expect(openHint(stopped, 36)).toBe('Stopped: Open resumes it')
   const review = { ...stopped, needsReason: 'finished' as const }
-  expect(openHint(review, 76)).toBe('Stopped: Read resumes it here and marks it seen; \u2190 then Esc comes back')
+  expect(openHint(review, 90)).toBe('Stopped: Read resumes it and marks it seen; Message and Hand off need it running')
   expect(openHint(review, 50)).toBe('Stopped: Read resumes it and marks it seen')
-  for (const w of [22, 30, 50, 80, 120]) expect(openHint(review, w).length).toBeLessThanOrEqual(w)
+  for (const w of [22, 30, 50, 80, 120]) {
+    expect(openHint(review, w).length).toBeLessThanOrEqual(w)
+    expect(openHint(stopped, w).length).toBeLessThanOrEqual(w)
+  }
+})
+
+test('on a stopped session Message and Hand off are disabled; stopped has its own look, never red or idle grey', () => {
+  expect([...disabledActions({ isStopped: true })]).toEqual(['msg', 'hand'])
+  expect([...disabledActions({ isStopped: false })]).toEqual([])
+  expect(STOPPED_STYLE.color).not.toBe('error')
+  expect(STOPPED_STYLE.italic).toBe(true)
 })

@@ -221,8 +221,11 @@ export function openHint(r: Pick<PaneRow, 'kind' | 'shortId' | 'needsReason' | '
   if (r.kind === 'interactive') return clip('A Terminal window: switch to it to answer.', room)
   const wordings = r.isStopped
     ? r.needsReason === 'finished'
-      ? ['Stopped: Read resumes it here and marks it seen; \u2190 then Esc comes back', 'Stopped: Read resumes it and marks it seen', 'Stopped: Read resumes it']
-      : ['Stopped: Open resumes it here; \u2190 then Esc comes back', 'Stopped: Open resumes it here', 'Stopped: Open resumes it']
+      ? ['Stopped: Read resumes it and marks it seen; Message and Hand off need it running',
+          'Stopped: Read resumes it and marks it seen', 'Stopped: Read resumes it']
+      : ['Stopped: Open resumes it here (\u2190 then Esc returns); Message and Hand off need it running',
+          'Stopped: Open resumes it; Message and Hand off need it running', 'Stopped: Open first to Message, Hand off',
+          'Stopped: Open resumes it']
     : r.needsReason === 'finished'
       ? ['Read: this terminal switches to it and marks it seen; \u2190 then Esc comes back here',
           'Read: opens it here, marks it seen; \u2190 then Esc returns',
@@ -253,3 +256,15 @@ export function reachToast(t: { kind: 'copied' | 'run' | 'window'; shortId: stri
   // Non-breaking spaces: the terminal wraps at ordinary spaces only, so the command stays on one line.
   return `Couldn't open it here.${stays} ${how} ${NBSP_COMMAND(t.shortId)}`
 }
+
+/**
+ * The bar's buttons that can't work for this row, drawn dim and not pressable (a Button has no disabled state, so
+ * they are plain text): Message and Hand off on a stopped session, which has no process to take a message or write a
+ * brief. Open (or Read) resumes it first; the hint line says so.
+ */
+export function disabledActions(r: Pick<PaneRow, 'isStopped'>): ReadonlySet<string> {
+  return new Set(r.isStopped ? ['msg', 'hand'] : [])
+}
+
+/** How "stopped" looks in a row: its own colour (the theme's purple), italic, never red and never idle's grey. */
+export const STOPPED_STYLE = { color: 'merged', italic: true } as const

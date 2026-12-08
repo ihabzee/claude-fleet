@@ -432,9 +432,17 @@ showed `state: "stopped"`.
   background sessions stop after about an hour; its process is gone). Resume it with: claude attach <id>, then send
   again.` There is no resume-then-send: resuming means handing a terminal to `claude attach`, which a tool call can't
   do. A `--bg --resume` would be a new start, outside what fleet_send is allowed to do.
-- **The pane** says what Open does for one: `Stopped: Open resumes it here; ← then Esc comes back`, or for one to
-  review, `Stopped: Read resumes it here and marks it seen…`. Open and Read are unchanged (`claude attach` resumes a
-  stopped session).
+- **The pane** says what Open does for one, and why two buttons wait: `Stopped: Open resumes it; Message and Hand
+  off need it running` (`Stopped: Open first to Message, Hand off` in a narrow dock), or for one to review, `Stopped:
+  Read resumes it and marks it seen…`. Open and Read are unchanged (`claude attach` resumes a stopped session), and
+  Open stays primary.
+- **Message and Hand off are disabled on a stopped session** (the person's review of #4): both need its process, to
+  take the message or to write the brief. A Button has no disabled state, so each is drawn as dim text in its usual
+  `[ … ]`, same width, nothing to press (a real click on it in the rig left the prompt empty). Rename and Stop stay.
+  The brain path matches: `fleet_handoff request` to a stopped source gets the same "Resume it with: claude attach
+  <id>, then ask it for a brief again." Disabled was chosen over a relabel ("Message (Open first)"): it keeps the row
+  one line, and the hint says why.
+- **"stopped" looks like itself**, not idle's grey: italic in the theme's purple (`merged`), never red.
 - **"Cardless and blocked" means a permission wait only while the process runs**: a stopped one shows `blocked` too
   (seen), and nothing waits in it.
 

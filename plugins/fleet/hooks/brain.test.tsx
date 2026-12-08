@@ -512,14 +512,29 @@ test('a background session whose process is gone shows stopped everywhere; a sen
   )
   expect(w.asked).toEqual([])
   expect(w.sent).toEqual([])
-  // The pane: status stopped, and the bar says Open resumes it.
+  // A hand-off request is refused the same way: the brief would have nobody to write it.
+  const h = String((await $.tool.call(fleetTool('fleet_handoff', { action: 'request', source: 'ee211aa1' }))).result)
+  expect(h).toContain('"Cloud Armor prod preview" is stopped')
+  expect(h).toContain('Resume it with: claude attach ee211aa1, then ask it for a brief again.')
+  expect(w.asked).toEqual([])
+  expect(w.sent).toEqual([])
+  // The pane: status stopped in its own look, and the bar says Open resumes it and why Message and Hand off wait.
   const ui = await $.ui.mount(paneAt(110))
   await ui.press({ key: 'row-ee211aa1-x' })
-  expect(await ui.find({ type: 'Text', text: 'stopped' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /^Stopped: Open resumes it here/ })).toBeDefined()
-  // A live one is not stopped.
+  expect((await ui.find({ type: 'Text', text: 'stopped' }))?.props).toMatchObject({ color: 'merged', italic: true })
+  expect(await ui.find({ type: 'Text', text: /^Stopped: Open resumes it here .*Message and Hand off need it running$/ })).toBeDefined()
+  // Message and Hand off are disabled: plain dim text, no Button to press. Open (primary), Rename and Stop stay.
+  const keys = actions(await ui.findAll({ type: 'Button' })).filter(a => a[1] === 'ee211aa1-x').map(a => a[0])
+  expect(keys).toEqual(['open', 'ren', 'stop'])
+  expect((await ui.find({ key: 'open-ee211aa1-x' }))?.props['variant']).toBe('primary')
+  expect((await ui.find({ type: 'Text', text: '[ Message ]' }))?.props).toMatchObject({ dimColor: true })
+  expect((await ui.find({ type: 'Text', text: '[ Hand off ]' }))?.props).toMatchObject({ dimColor: true })
+  expect(w.filled).toEqual([])
+  // A live one is not stopped: Message and Hand off are buttons again.
   await ui.press({ key: 'row-aaaa1111-x' })
   expect(await ui.find({ type: 'Text', text: /^Stopped:/ })).toBeUndefined()
+  expect(await ui.find({ key: 'msg-aaaa1111-x' })).toBeDefined()
+  expect(await ui.find({ key: 'hand-aaaa1111-x' })).toBeDefined()
   await ui.unmount()
 })
 
