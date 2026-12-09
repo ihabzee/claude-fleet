@@ -468,6 +468,11 @@ export async function brainToolCall(
   return undefined
 }
 
+/** In the brain, a main-loop turn started: what it is about (thread.ts). */
+export async function brainTurnStart($: EngineInterface, e: { turnId: string; text: string; agentId?: string }): Promise<void> {
+  if (brain !== null && e.agentId === undefined) await turnStarted($, e.turnId, e.text).catch(() => undefined)
+}
+
 /** In the brain, a peer's message delivered into a running turn: that turn is about its sender too. */
 export async function brainPromptSubmit($: EngineInterface, e: { turnId?: string; text: string }): Promise<void> {
   if (brain !== null && e.turnId !== undefined) await deliveredInto($, e.turnId, e.text).catch(() => undefined)
@@ -523,11 +528,8 @@ export function registerBrain(on: On): void {
 
   // The brain's conversation by session (DECISIONS "Filter"): each turn of the main loop is tagged with the sessions it
   // is about. Turn ids, not draw order: a queued message's row can draw before the reply to the one ahead of it.
-  on('turn.start', async ($, e, next) => {
-    if (brain !== null && e.agentId === undefined) await turnStarted($, e.turnId, e.text).catch(() => undefined)
-    return next(e)
-  })
-  // prompt.submit and turn.complete: register.ts's hooks call brainPromptSubmit and brainTurnComplete.
+  // turn.start, prompt.submit and turn.complete: register.ts's hooks call brainTurnStart, brainPromptSubmit and
+  // brainTurnComplete.
 
   // While filtered, a transcript row not about that session draws as nothing. Only its id is looked up, never its text.
   on('ui.render', { component: 'UserMessage' }, ($, e, next) => threadRow($, e, () => next(e)))

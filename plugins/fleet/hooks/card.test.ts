@@ -11,6 +11,7 @@ import {
   clip,
   compareForDigest,
   firstProseLine,
+  isNoticePrompt,
   isPeerPrompt,
   displayName,
   endsWithQuestion,
@@ -125,6 +126,11 @@ test("a peer's message does not retitle a session that has a title", () => {
 
 test('envelopes, reminders and command tags are stripped', () => {
   expect(stripEnvelope('<system-reminder>x</system-reminder>hello')).toBe('hello')
+  expect(stripEnvelope('<task-notification>\nplan-progress: its hook was skipped.\n</task-notification>\nhello')).toBe('hello')
+  expect(stripEnvelope('<task-notification id="t1">cut off, never closed')).toBe('')
+  expect(isNoticePrompt('  <task-notification>x</task-notification>')).toBe(true)
+  expect(isNoticePrompt('fix the <task-notification> parser')).toBe(false) // the person's text, quoting the tag
+  expect(stripEnvelope('fix the <task-notification> parser')).toBe('fix the <task-notification> parser')
   expect(clip('  a   b  ', 10)).toBe('a b')
 })
 
