@@ -552,3 +552,10 @@ This file is long; new sections go under `decisions/`.
   store under `thread:<brain id>`.
 - **Can't:** hide the host's command echo, `∷` notices and the newest turn's duration line; tag history from before this (peer messages aren't in
   `session.messages`).
+
+## Stop: only the worktree a session created (2026-12-08)
+
+Record: [decisions/stop-worktree.md](decisions/stop-worktree.md). `fleet_stop` treated a session in a subfolder of
+another session's worktree as owning it: it refused to stop it, or would have said it deletes it. Reproduced:
+`claude rm` of such a session leaves the worktree. Now a worktree is a session's own only when it runs at its root;
+from a subfolder, a stop just stops and removes the session.

@@ -5,7 +5,7 @@ import type { Card } from '../types'
 import { newCard } from './card'
 import { launchedId, parseMarker, slug } from './brain'
 import { SESSION_CONTROL } from './brain-hooks'
-import { worktreeProblems } from './worktree'
+import { ownWorktree, worktreeProblems } from './worktree'
 
 const HOME = '/Users/me/claude-brain'
 const NOW = Date.parse('2026-12-07T22:00:00Z')
@@ -652,6 +652,11 @@ test('helpers: launch output, marker, slugs, the shell pattern, worktree problem
     '1 commit(s) on no other branch and no remote: abc123 wip',
   ])
   expect(worktreeProblems('', '')).toEqual([])
+  // A worktree is a session's own only when the session runs at its root.
+  expect(ownWorktree('/r/.claude/worktrees/w', '/r/.claude/worktrees/w')).toBe('/r/.claude/worktrees/w')
+  expect(ownWorktree('/r/.claude/worktrees/w/', '/r/.claude/worktrees/w')).toBe('/r/.claude/worktrees/w')
+  expect(ownWorktree('/r/.claude/worktrees/w/sandbox/peer', '/r/.claude/worktrees/w')).toBe(null)
+  expect(ownWorktree('/r', null)).toBe(null)
 })
 
 // --- the conversation filter (DECISIONS "Filter") ---------------------------------------------------------------------
@@ -859,4 +864,26 @@ test('one ▶, the selection; a filtered row picked away from in the focus view 
   expect((await marks(back)).sort()).toEqual(['▶ ', '▸ '])
   expect(textOf(await back.find({ key: 'filter' }))).toContain('Filtered: EM security review')
   await back.unmount()
+})
+
+test("fleet_stop guards and deletes only the worktree a session created, never one it runs in a subfolder of", async ($, on) => {
+  const tree = '/Users/me/fleet/.claude/worktrees/pane'
+  // A session in a subfolder of someone's worktree (git status there fails in the stub: "work would be lost").
+  const w = world(on, { agents: [{ ...AGENTS[0], cwd: `${tree}/sandbox/peer` }, ...AGENTS.slice(1)] })
+  w.store.set('card:aaaa1111-x', {
+    ...(w.store.get('card:aaaa1111-x') as Card),
+    where: { cwd: `${tree}/sandbox/peer`, repoRoot: '/Users/me/fleet', branch: 'pane', worktree: tree },
+  })
+  await $.session.start(START)
+  const sub = String((await $.tool.call(fleetTool('fleet_stop', { target: 'test-a' }))).result)
+  expect(sub).not.toContain('Refused')
+  expect(w.asked.at(-1)).toBe('Stop and remove "test-a" (aaaa1111, peer, background)? Its conversation stays on disk.')
+  expect(w.asked.at(-1)).not.toContain('worktree')
+  // The same session at the worktree's root: it created that worktree, so the guard reads it and refuses.
+  w.store.set('card:aaaa1111-x', {
+    ...(w.store.get('card:aaaa1111-x') as Card),
+    where: { cwd: tree, repoRoot: '/Users/me/fleet', branch: 'pane', worktree: tree },
+  })
+  const root = String((await $.tool.call(fleetTool('fleet_stop', { target: 'test-a' }))).result)
+  expect(root).toContain(`Refused: stopping "test-a" would remove its worktree ${tree}`)
 })

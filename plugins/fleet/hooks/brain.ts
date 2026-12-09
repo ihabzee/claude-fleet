@@ -7,7 +7,7 @@ import { clip } from './card'
 import { digest, gcKeys, joinFleet, parseAgents, resolveTarget, type Agent, type Row } from './fleet'
 import { decide, parsePolicy, payloadHash, type Action, type AuditEntry, type Outcome, type Policy } from './policy'
 import { findSensitive } from './privacy'
-import { checkWorktree, type WorktreeCheck } from './worktree'
+import { checkWorktree, ownWorktree, type WorktreeCheck } from './worktree'
 
 export const MARKER = '.fleet-brain'
 const RENAMES = 'renames'
@@ -334,7 +334,8 @@ export async function stop($: EngineInterface, brain: Brain, target: string): Pr
   if (row.kind !== 'background') {
     return `"${row.name}" is an interactive session in its own window: the brain can't stop it. Ask the person to close that window.`
   }
-  const tree = row.card?.where.worktree ?? null
+  // Only a worktree the session created goes with it; one it merely runs inside (a subfolder) stays, unguarded.
+  const tree = ownWorktree(row.card?.where.cwd ?? row.cwd, row.card?.where.worktree ?? null)
   let check: WorktreeCheck | null = null
   if (tree !== null) {
     check = await checkWorktree($, tree)

@@ -167,7 +167,9 @@ finished, then longest wait first. `needsMe` never carries command text (it can 
    `~/claude-brain/handoffs/`.
 6. **Stop:** confirm (always) → `claude stop` + `claude rm` → card dropped. Interactive (not yet migrated) sessions
    can't be stopped by the brain; it tells you to close the window.
-   **Sessions in a worktree** (proposed default, see open question 1): before stopping, the brain checks the worktree.
+   **Sessions in a worktree** (proposed default, see open question 1): before stopping, the brain checks the worktree
+   the session **created**, the one it runs at the root of (`claude -w`, EnterWorktree). A session in a subfolder of a
+   worktree is just stopped: `claude rm` leaves that worktree, so there is nothing to guard (DECISIONS "Stop").
    - Uncommitted changes, or commits not merged or pushed anywhere: **refuse** and list what would be lost. You choose
      commit, keep the worktree, or discard (discard is a second, explicit confirmation).
    - Clean: stop the session and remove the worktree folder. The `fleet/<slug>` branch is **kept**.
