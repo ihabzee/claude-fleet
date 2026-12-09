@@ -118,6 +118,9 @@ and the `agents --json` state are joined in by the brain on read.
 
 `needsMe.reason` ∈ `permission | question | error | finished`. Digest priority: permission > question > error >
 finished, then longest wait first. `needsMe` never carries command text (it can contain record data): tool name only.
+For a question dialog, `needsMe.ask` holds what it asks: the first question clipped to 120 characters, its option
+labels when short, `(+N more)`; privacy-checked whole, `(hidden: looks sensitive)` when that fails; taken from the
+session's own AskUserQuestion call, never a transcript; gone when it is answered (DECISIONS "Question text").
 
 ### 4.3 The brain
 

@@ -24,7 +24,7 @@ import {
   type Brain,
 } from './brain'
 import { paneHeader, paneRows, resolveTarget, selfLine } from './fleet'
-import { BAR_BORDER, BAR_CHROME, barHeight, BUTTON_GAP, DISMISS, FOCUS_GAP, FOCUS_HEADER_BUTTONS, PREVIEW_HEADING, PREVIEW_LABEL, REACH_NOTE_MS, SCROLL_MARKS, ensureVisible, focusLayout, itemHeight, listItems, maxOffset, previewLines, previewRows, reachNote, scrollStep, windowCount, STOPPED_STYLE, disabledActions, HEADER_BUTTONS, REVIEW_HINT, STOP, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
+import { BAR_BORDER, BAR_CHROME, barHeight, barText, BUTTON_GAP, DISMISS, FOCUS_GAP, FOCUS_HEADER_BUTTONS, PREVIEW_HEADING, PREVIEW_LABEL, REACH_NOTE_MS, SCROLL_MARKS, ensureVisible, focusLayout, itemHeight, listItems, maxOffset, previewLines, previewRows, reachNote, scrollStep, windowCount, STOPPED_STYLE, disabledActions, HEADER_BUTTONS, REVIEW_HINT, STOP, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
 import { emptyThread, envelopeSender, filterLine, isOwnPrompt, isShown, parseThread, senderId, SHOW_ALL, tagTurn, type Sender, type Thread } from './thread'
 
 export const PANE = 'fleet'
@@ -700,9 +700,9 @@ export function registerBrain(on: On): void {
           ) : (
             !inPreview && titleLine
           )}
-          {r.result !== '' && (
+          {barText(r) !== '' && (
             <Box key="result" flexDirection="column">
-              {wrapText(`${resultLabel(r)}: ${r.result}`, width - BAR_CHROME).map((line, i) => (
+              {wrapText(barText(r), width - BAR_CHROME).map((line, i) => (
                 <Text key={`result-${i}`}>{line}</Text>
               ))}
             </Box>

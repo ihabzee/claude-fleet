@@ -567,3 +567,11 @@ Record: [decisions/card-origins.md](decisions/card-origins.md). Whether a turn i
 `turn.start` (a message queued into a running turn raised its `prompt.submit` before that turn ended, and the one
 session-wide flag took its origin). A background task's `<task-notification>` prompt no longer names an untitled
 session or answers its waiting question.
+
+## Question text: what a waiting dialog asks (2026-12-08)
+
+Record: [decisions/question-text.md](decisions/question-text.md). A session waiting on an AskUserQuestion dialog showed
+only `question: AskUserQuestion`. Now its card holds what it asks (`needsMe.ask`), from the session's own tool call,
+never a transcript: the first question clipped to 120 characters, option labels when short, `(+N more)`, privacy-checked
+whole with `(hidden: looks sensitive)` as the fallback, gone when answered. The row, the digest, the bar (`Asks: …`)
+and the focus preview say it.

@@ -265,3 +265,25 @@ test("a background task's notice never names the session and doesn't answer its 
   await $.prompt.submit({ text: 'yes, deploy it', wait: false, origin: { kind: 'composer' } } as never)
   expect(stored(w).needsMe).toBe(null)
 })
+
+test('an AskUserQuestion dialog puts what it asks on the card while it waits, checked; answering clears it', async ($, on) => {
+  const w = world(on, { kind: 'bg' })
+  let during: unknown
+  on('tool.call', { tool: 'AskUserQuestion' }, async () => {
+    // The dialog is up: the session waits on it.
+    await $.session.state({ status: 'waiting', waitingFor: 'dialog open' } as never)
+    during = (w.store.get(cardKey('sid-1')) as Card).needsMe
+    return { result: 'answered' } as never
+  })
+  await $.session.start(START)
+  const ask = (question: string) =>
+    $.tool.call({ tool: 'AskUserQuestion', tool_use_id: 'tu-ask', questions: [{ question, header: 'h', options: [{ label: 'Apply both' }, { label: 'Cancel' }] }] } as never)
+  await ask('Apply rule 1500 to prod (preview) and dev?')
+  expect(during).toMatchObject({ reason: 'question', tool: 'AskUserQuestion', ask: 'Apply rule 1500 to prod (preview) and dev? [Apply both / Cancel]' })
+  await $.session.state({ status: 'busy' } as never)
+  expect(stored(w).needsMe).toBe(null)
+  // A question holding PHI: only the hidden label reaches the card.
+  await ask('Update the record for MRN 12345678?')
+  expect(during).toMatchObject({ reason: 'question', ask: '(hidden: looks sensitive)' })
+  expect(JSON.stringify(w.store.get(cardKey('sid-1')))).not.toContain('12345678')
+})

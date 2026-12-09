@@ -26,6 +26,7 @@ import {
   nextSelection,
   STOPPED_STYLE,
   disabledActions,
+  barText,
   ensureVisible,
   focusLayout,
   itemHeight,
@@ -47,7 +48,7 @@ import {
 
 const row = (id: string, group = 'Idle', kind: PaneRow['kind'] = 'background'): PaneRow => ({
   sessionId: id, shortId: id.slice(0, 8), name: `session ${id}`, kind, folder: 'redcap', branch: null,
-  status: 'idle', line: 'redcap', needsReason: null, group, result: '', isStopped: false,
+  status: 'idle', line: 'redcap', needsReason: null, group, result: '', isStopped: false, ask: '',
   preview: { hasCard: false, title: '', topic: '', who: null, ticket: null, pids: [], ledgerOpen: 0, worktree: null, startedAgo: '', updatedAgo: '' },
 })
 
@@ -171,7 +172,7 @@ test('a finished row has Read in place of Open (never both); the hints say what 
   expect([READ.label, DISMISS.label]).toEqual(['Read', 'Dismiss'])
   expect(REVIEW_HINT).toBe('done: Read to open the result')
   expect([resultLabel({ needsReason: 'finished' }), resultLabel({ needsReason: null })]).toEqual(['Result', 'Latest'])
-  const bg = { kind: 'background' as const, shortId: '1ab7a221', needsReason: null, isStopped: false }
+  const bg = { kind: 'background' as const, shortId: '1ab7a221', needsReason: null, isStopped: false, ask: '' }
   expect(openHint(bg, 104)).toBe('Open: this terminal switches to it; ← then Esc comes back here · or: claude attach 1ab7a221')
   expect(openHint(bg, 70)).toBe('Open: this terminal switches to it; ← then Esc comes back here')
   expect(openHint(bg, 50)).toBe('Open: switches this terminal to it')
@@ -181,11 +182,11 @@ test('a finished row has Read in place of Open (never both); the hints say what 
   expect(openHint(done, 76)).toBe('Read: opens it here, marks it seen; ← then Esc returns')
   expect(openHint(done, 52)).toBe('Read: opens it here and marks it seen') // a narrow dock: a whole sentence
   expect(openHint(done, 30).length).toBeLessThanOrEqual(30)
-  expect(openHint({ kind: 'interactive', shortId: 'x', needsReason: null, isStopped: false }, 104)).toBe('A Terminal window: switch to it to answer.')
+  expect(openHint({ kind: 'interactive', shortId: 'x', needsReason: null, isStopped: false, ask: '' }, 104)).toBe('A Terminal window: switch to it to answer.')
 })
 
 test("where this terminal can't switch, the hint says Open and Read copy the attach command, at every width", () => {
-  const bg = { kind: 'background' as const, shortId: '1ab7a221', needsReason: null, isStopped: false }
+  const bg = { kind: 'background' as const, shortId: '1ab7a221', needsReason: null, isStopped: false, ask: '' }
   expect(openHint(bg, 104, false)).toBe('Open: copies claude attach 1ab7a221 to paste in a new terminal tab')
   expect(openHint(bg, 40, false)).toBe('Open: copies claude attach 1ab7a221')
   expect(openHint(bg, 34, false)).toBe('Open: copies its attach command')
@@ -198,12 +199,16 @@ test("where this terminal can't switch, the hint says Open and Read copy the att
   for (const w of [20, 30, 44, 60, 80, 104]) for (const r of [bg, done, stopped]) expect(openHint(r, w, false).length).toBeLessThanOrEqual(w)
   // Never the switch wording, never the arrow-and-Esc way back.
   for (const r of [bg, done, stopped]) expect(openHint(r, 104, false)).not.toMatch(/switch|\u2190|Esc/)
+  // A question waiting in a dialog is answered in that new tab.
+  expect(openHint({ ...bg, needsReason: 'question' as const, ask: 'Apply rule 1500? [Yes / No]' }, 104, false)).toBe(
+    'Open: copies claude attach 1ab7a221 to answer it in a new terminal tab',
+  )
   // A Terminal window is the same either way.
   expect(openHint({ ...bg, kind: 'interactive' }, 104, false)).toBe('A Terminal window: switch to it to answer.')
 })
 
 test('a stopped session says Open (or Read) resumes it and why Message and Hand off wait, at every width', () => {
-  const stopped = { kind: 'background' as const, shortId: 'ee211aa1', needsReason: null, isStopped: true }
+  const stopped = { kind: 'background' as const, shortId: 'ee211aa1', needsReason: null, isStopped: true, ask: '' }
   expect(openHint(stopped, 104)).toBe('Stopped: Open resumes it here (\u2190 then Esc returns); Message and Hand off need it running')
   expect(openHint(stopped, 70)).toBe('Stopped: Open resumes it; Message and Hand off need it running')
   expect(openHint(stopped, 44)).toBe('Stopped: Open first to Message, Hand off') // a narrow dock keeps the why
@@ -240,7 +245,7 @@ test('the focus view splits the window: preview left, list right (44 to 64), sta
 test('the preview holds card data only, leaves out what the card lacks, and says how to see the session itself', () => {
   const full = {
     kind: 'background' as const, folder: 'redcap-deploy-gcp', branch: 'fix/oom', shortId: '1ab7a221', isStopped: false,
-    status: 'permission: Bash · 12m', name: 'OOM restarts', result: 'Raising the memory limit',
+    status: 'permission: Bash · 12m', name: 'OOM restarts', result: 'Raising the memory limit', ask: '',
     preview: { hasCard: true, title: 'OOM restarts', topic: 'Investigate OOM restarts on som-prod', who: 'Jen', ticket: 'RSSD-1',
       pids: [1342], ledgerOpen: 2, worktree: '/x/wt', startedAgo: '2h', updatedAgo: '3m' },
   }
@@ -299,5 +304,21 @@ test("the bar's height counts its lines as drawn: border, title, result, hint or
   expect(barHeight(r, 110, false)).toBe(2 + 1 + 1 + 1 + 1)
   expect(barHeight(r, 110, false, 2)).toBe(2 + 1 + 1 + 2 + 1) // a note on two lines
   expect(barHeight({ ...r, result: '' }, 110, true)).toBe(2 + 0 + 0 + 1 + 1) // under the preview: no title
+  expect(barHeight(null, 110, false)).toBe(3)
+})
+
+test('a question row: the bar says what it asks and that Open answers it; the preview leaves that to its bar', () => {
+  const q = { ...row('q'), needsReason: 'question' as const, status: 'question · 11m', result: 'Planning the prod apply', ask: 'Apply rule 1500? [Yes / No]' }
+  expect(barText(q)).toBe('Asks: Apply rule 1500? [Yes / No]')
+  expect(barText({ ...q, ask: '' })).toBe('Latest: Planning the prod apply')
+  expect(barText({ ...q, ask: '', result: '' })).toBe('')
+  expect(openHint(q, 104)).toBe('Open answers it here: this terminal switches to it; ← then Esc comes back · or: claude attach q')
+  expect(openHint(q, 44)).toBe('Open answers it here (← then Esc returns)')
+  expect(openHint(q, 30)).toBe('Open answers it here')
+  // The preview's bar says "Asks: …"; its fields don't repeat it.
+  expect(previewLines(q)[0]).toEqual({ label: 'Status', value: 'question · 11m' })
+  expect(previewLines(q).some(f => f.value.includes('Apply rule 1500'))).toBe(false)
+  // The bar's height counts its lines: border 2, title, text, hint, one button row.
+  expect(barHeight(q, 110, false)).toBe(2 + 1 + 1 + 1 + 1)
   expect(barHeight(null, 110, false)).toBe(3)
 })

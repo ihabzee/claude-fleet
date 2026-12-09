@@ -9,6 +9,7 @@ import {
   applySelfReport,
   applyState,
   applyTurnComplete,
+  askSummary,
   endsWithQuestion,
   cardAfterClear,
   endCard,
@@ -77,6 +78,8 @@ const isTurnFromPeer = (turnId?: string): boolean => {
 // Ids whose conversation was just cleared: /clear may keep the id, and its next card must start fresh.
 const clearedIds = new Set<string>()
 const toolsInFlight = new Map<string, string>()
+/** What each question dialog in flight asks (askSummary), by tool_use_id: the wait it opens carries the latest. */
+const asksInFlight = new Map<string, string>()
 
 async function iso($: EngineInterface): Promise<string> {
   return new Date(await $.clock.now()).toISOString()
@@ -204,7 +207,7 @@ export const register: Register = on => {
 
   on('session.state', async ($, e, next) => {
     const tool = [...toolsInFlight.values()].at(-1)
-    await changeAndNotify($, (card, now) => applyState(card, e, tool, now, isTurnFromPeer())).catch(() => undefined)
+    await changeAndNotify($, (card, now) => applyState(card, e, tool, now, isTurnFromPeer(), [...asksInFlight.values()].at(-1))).catch(() => undefined)
     return next(e)
   })
 
@@ -244,10 +247,14 @@ export const register: Register = on => {
     if (answer !== undefined) return answer
     if (e.agentId !== undefined || e.tool === TOOL) return next(e)
     toolsInFlight.set(e.tool_use_id, String(e.tool))
+    // A question dialog: what it asks, checked and clipped here, so the wait it opens can carry it (never answers).
+    const ask = e.tool === 'AskUserQuestion' ? askSummary(e as unknown as Record<string, unknown>) : undefined
+    if (ask !== undefined) asksInFlight.set(e.tool_use_id, ask)
     try {
       return await next(e)
     } finally {
       toolsInFlight.delete(e.tool_use_id)
+      asksInFlight.delete(e.tool_use_id)
     }
   })
 

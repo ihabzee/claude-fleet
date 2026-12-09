@@ -208,6 +208,32 @@ export function endsWithQuestion(reply: string | undefined): boolean {
   return (last ?? '').replace(/[\s*_)"'”’\]]+$/u, '').endsWith('?')
 }
 
+export const ASK_MAX = 120
+export const ASK_OPTIONS_MAX = 60
+export const ASK_HIDDEN = '(hidden: looks sensitive)'
+
+/**
+ * What an AskUserQuestion call asks, for the card: the first question clipped, `[A / B / C]` when its option labels
+ * fit in ASK_OPTIONS_MAX, `(+N more)` for further questions. The privacy check runs over every question and label
+ * (the whole raw text, so a value cut at a clip can't slip through), and ASK_HIDDEN stands in when it fails. Never
+ * descriptions, never answers. Undefined when the input has no question.
+ */
+export function askSummary(input: Record<string, unknown>): string | undefined {
+  const questions = Array.isArray(input['questions']) ? (input['questions'] as Record<string, unknown>[]) : []
+  const text = (q: Record<string, unknown> | undefined) => (typeof q?.['question'] === 'string' ? q['question'] : '')
+  const labels = (q: Record<string, unknown> | undefined) =>
+    (Array.isArray(q?.['options']) ? (q['options'] as Record<string, unknown>[]) : [])
+      .map(o => (typeof o?.['label'] === 'string' ? o['label'] : ''))
+      .filter(l => l !== '')
+  const first = questions[0]
+  if (text(first).trim() === '') return undefined
+  const raw = questions.map(q => [text(q), ...labels(q)].join(' ')).join(' ')
+  if (findSensitive(raw).length > 0) return ASK_HIDDEN
+  const opts = labels(first).map(l => clip(l, 24)).join(' / ')
+  const more = questions.length > 1 ? ` (+${questions.length - 1} more)` : ''
+  return `${clip(text(first), ASK_MAX)}${opts === '' || opts.length + 3 > ASK_OPTIONS_MAX ? '' : ` [${opts}]`}${more}`
+}
+
 const PERMISSION_WAITS = new Set(['permission prompt', 'sandbox request', 'worker request'])
 
 export type StateEvent = { status: 'busy' | 'waiting' | 'idle'; waitingFor?: string }
@@ -222,15 +248,24 @@ const isAskedQuestion = (card: Card): boolean => card.needsMe?.reason === 'quest
  * `session.state` → activity and needs-me. `tool` is the main loop's call in flight, if any; `isPeerTurn`, that a
  * peer's message started the turn.
  */
-export function applyState(card: Card, e: StateEvent, tool: string | undefined, now: string, isPeerTurn = false): Card {
+export function applyState(
+  card: Card,
+  e: StateEvent,
+  tool: string | undefined,
+  now: string,
+  isPeerTurn = false,
+  ask?: string,
+): Card {
   let needsMe: NeedsMe | null = card.needsMe
   let activity: Activity = e.status
   if (e.status === 'waiting') {
     const reason: NeedsReason = PERMISSION_WAITS.has(e.waitingFor ?? '') ? 'permission' : 'question'
+    // `ask`: what a question dialog asks (askSummary), only for a question wait.
+    const asks = reason === 'question' && ask !== undefined ? { ask } : {}
     needsMe =
-      card.needsMe?.reason === reason
+      card.needsMe?.reason === reason && card.needsMe.ask === (reason === 'question' ? ask : undefined)
         ? card.needsMe
-        : { reason, since: now, ...(tool === undefined ? {} : { tool }) }
+        : { reason, since: card.needsMe?.reason === reason ? card.needsMe.since : now, ...(tool === undefined ? {} : { tool }), ...asks }
   } else if (e.status === 'busy') {
     needsMe = isPeerTurn && isAskedQuestion(card) ? card.needsMe : null
   } else if (card.activity === 'waiting' && (needsMe?.reason === 'permission' || needsMe?.reason === 'question')) {

@@ -180,11 +180,13 @@ const lastSeen = (r: Row): number => Date.parse(r.card?.updatedAt ?? '') || r.st
 export function needsLine(r: Row, nowMs: number): string {
   const n = r.needsMe
   if (n === null) return r.name
-  const tool = n.tool === undefined ? '' : `: ${n.tool}`
+  // A question dialog says what it asks; the tool name ("AskUserQuestion") then says nothing more.
+  const tool = n.tool === undefined || n.ask !== undefined ? '' : `: ${n.tool}`
   const wait = age(nowMs - (Date.parse(n.since) || nowMs))
-  const said = n.reason === 'finished' || n.reason === 'error' ? (r.card?.state ?? '') : ''
+  const said = n.ask ?? (n.reason === 'finished' || n.reason === 'error' ? (r.card?.state ?? '') : '')
   const stopped = r.activity === 'ended' ? ' (stopped)' : ''
-  return `${r.name}${stopped} (${REASON[n.reason]}${tool}, ${wait}) · ${folderOf(r.cwd)}${said === '' ? '' : ` — ${clip(said, 60)}`}`
+  const cut = n.ask !== undefined ? 120 : 60
+  return `${r.name}${stopped} (${REASON[n.reason]}${tool}, ${wait}) · ${folderOf(r.cwd)}${said === '' ? '' : ` — ${clip(said, cut)}`}`
 }
 
 /**
@@ -271,7 +273,7 @@ export function paneRows(rows: readonly Row[], by: 'status' | 'project', nowMs: 
       const n = r.needsMe
       const status =
         n !== null
-          ? `${n.reason === 'finished' ? 'done' : REASON[n.reason]}${n.tool === undefined ? '' : `: ${n.tool}`} · ${age(nowMs - (Date.parse(n.since) || nowMs))}`
+          ? `${n.reason === 'finished' ? 'done' : REASON[n.reason]}${n.tool === undefined || n.ask !== undefined ? '' : `: ${n.tool}`} · ${age(nowMs - (Date.parse(n.since) || nowMs))}`
           : r.activity === 'busy'
             ? 'working'
             : r.activity === 'ended'
@@ -280,7 +282,8 @@ export function paneRows(rows: readonly Row[], by: 'status' | 'project', nowMs: 
               ? r.agentState
               : 'idle'
       const branch = r.card?.where.branch ?? null
-      const detail = r.card?.state || r.card?.topic || ''
+      // What a question dialog asks leads; otherwise what the session last said.
+      const detail = n?.ask ?? (r.card?.state || r.card?.topic || '')
       const stopped = r.activity === 'ended' && n !== null ? 'stopped' : '' // an idle row's status already says so
       const place = [folderOf(r.cwd), branch === null ? '' : `⎇ ${branch}`, r.kind === 'interactive' ? 'window' : '', stopped]
       // A session that needs you leads with what it said, the why; the others with where they are.
@@ -297,6 +300,7 @@ export function paneRows(rows: readonly Row[], by: 'status' | 'project', nowMs: 
         needsReason: n?.reason ?? null,
         group: g.label,
         result: r.card?.state || r.card?.topic || '',
+        ask: n?.ask ?? '',
         isStopped: r.activity === 'ended',
         preview: {
           hasCard: r.card !== null,

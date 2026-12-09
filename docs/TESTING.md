@@ -113,6 +113,14 @@ export PLAYWRIGHT=~/.npm/_npx/<hash>/node_modules/playwright     # any playwrigh
   that session's id, name and messaging socket.
 - The rig session is interactive and real (it shows in `claude agents`). Stop it when done.
 
+### Run, 2026-12-08: question text
+
+Three real background sessions on this branch's `plugins/fleet`, each started with a prompt to open one
+AskUserQuestion dialog (a plain question, a made-up MRN, three questions), added to the rig fleet with their pids; an
+attached background brain on the branch. Their cards held the summary, the hidden fallback and `(+2 more)`; the MRN was
+nowhere in the store. Answered one by attaching to it in another tmux server and picking an option: its question
+cleared and its row moved to Review.
+
 ### Run, 2026-12-08: filter (attached background brain)
 
 The person's setup: a background brain (`claude --bg`) viewed with `claude attach`, in tmux server `attachrig`, on

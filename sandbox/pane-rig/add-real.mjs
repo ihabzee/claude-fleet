@@ -1,6 +1,6 @@
 // Pane rig: puts one real, throwaway test-* session into the fake fleet as a finished (Review) item, so that Read
 // and Open can attach to it for real. bin/claude lets `claude attach` through only for the id in out/attach-ok.
-//   node add-real.mjs <store.json>          # reads out/attach-ok; stop the rig brain first
+//   node add-real.mjs <store.json> [--keep-card]   # reads out/attach-ok; stop the rig brain first
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -16,6 +16,11 @@ const agents = JSON.parse(readFileSync(join(RIG, 'out/agents.json'), 'utf8')).fi
 writeFileSync(join(RIG, 'out/agents.json'), JSON.stringify([agent, ...agents], null, 1))
 
 const store = process.argv[2]
+// --keep-card: the session writes its own card (it runs this fleet with --plugin-dir); add it to the fleet only.
+if (process.argv.includes('--keep-card')) {
+  console.log(`added ${agent.name} (${id}), its own card kept`)
+  process.exit(0)
+}
 const data = JSON.parse(readFileSync(store, 'utf8'))
 const now = Date.now()
 data[`card:${agent.sessionId}`] = {
