@@ -560,3 +560,10 @@ Record: [decisions/stop-worktree.md](decisions/stop-worktree.md). `fleet_stop` t
 another session's worktree as owning it: it refused to stop it, or would have said it deletes it. Reproduced:
 `claude rm` of such a session leaves the worktree. Now a worktree is a session's own only when it runs at its root;
 from a subfolder, a stop just stops and removes the session.
+
+## Card origins: who a turn is from; a notice isn't the person (2026-12-08)
+
+Record: [decisions/card-origins.md](decisions/card-origins.md). Whether a turn is a peer's is now kept per turn id from
+`turn.start` (a message queued into a running turn raised its `prompt.submit` before that turn ended, and the one
+session-wide flag took its origin). A background task's `<task-notification>` prompt no longer names an untitled
+session or answers its waiting question.

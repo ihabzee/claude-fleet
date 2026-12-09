@@ -30,6 +30,8 @@ export function stripEnvelope(prompt: string): string {
     .replace(/<\/cross-session-message>/g, '')
     .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
     .replace(/<(command-name|command-message|command-args)>[\s\S]*?<\/\1>/g, '')
+    .replace(/<task-notification\b[^>]*>[\s\S]*?<\/task-notification>/g, '')
+    .replace(/^\s*<task-notification\b[\s\S]*$/, '') // one cut off before its end tag, only as the whole prompt
     .trim()
 }
 
@@ -146,9 +148,10 @@ export function firstProseLine(reply: string): string {
 export function applyFallback(card: Card, seen: { prompt?: string; reply?: string }, now: string): Card {
   if (card.source === 'self') return seen.reply === undefined ? card : withResult(card, seen.reply)
   const next = { ...card, updatedAt: now }
-  // A peer's message (the brain asking for a brief, a status ping) names the session only when nothing else has.
+  // A peer's message (the brain asking for a brief, a status ping) names the session only when nothing else has; a
+  // background task's notice never does (seen: "<task-notification> plan-progress: its…" as a card's title).
   const isPeerOnTitled = seen.prompt !== undefined && isPeerPrompt(seen.prompt) && card.title !== ''
-  if (seen.prompt !== undefined && !isPeerOnTitled) {
+  if (seen.prompt !== undefined && !isPeerOnTitled && !isNoticePrompt(seen.prompt)) {
     const prompt = stripEnvelope(seen.prompt)
     if (prompt !== '' && !prompt.startsWith('/')) {
       // Judge the whole text: a value cut at the clip boundary would no longer match.
@@ -267,6 +270,9 @@ export function applyTurnComplete(
 
 /** Whether a prompt came from another session (the SendMessage envelope), not the person. */
 export const isPeerPrompt = (prompt: string): boolean => /^\s*<cross-session-message\b/.test(prompt)
+
+/** Whether a prompt is a background task's notice (`<task-notification>…`), not the person. */
+export const isNoticePrompt = (prompt: string): boolean => /^\s*<task-notification\b/.test(prompt)
 
 /**
  * A prompt arrived: whatever the session waited for is being handled. Except that a peer's message doesn't answer a

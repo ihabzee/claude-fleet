@@ -12,6 +12,7 @@ import {
   endsWithQuestion,
   cardAfterClear,
   endCard,
+  isNoticePrompt,
   isPeerPrompt,
   ledgerOpenCount,
   newCard,
@@ -20,7 +21,7 @@ import {
   shouldNotify,
   stripEnvelope,
 } from './card'
-import { brainContext, brainPromptSubmit, brainStart, brainToolCall, brainTurnComplete, isBrain, registerBrain } from './brain-hooks'
+import { brainContext, brainPromptSubmit, brainStart, brainToolCall, brainTurnComplete, brainTurnStart, isBrain, registerBrain } from './brain-hooks'
 
 export const TOOL = 'mcp__fleet__card'
 export const cardKey = (sessionId: string): string => `card:${sessionId}`
@@ -60,7 +61,19 @@ const ledgerItems = { plugin: 'fix-ledger', key: 'items' } as const
 let queue: Promise<unknown> = Promise.resolve()
 let lastCard: Card | undefined
 let lastNotified: { reason: NeedsReason; at: number } | null = null
-let isTurnFromPeer = false
+/**
+ * Whether a peer's message started each turn, by turn id, from `turn.start`'s own text. A message queued into a
+ * running turn raises its `prompt.submit` before that turn's `turn.complete` (seen in the rig), so one session-wide
+ * flag set at prompt.submit gave the running turn the queued message's origin. `nextTurnFromPeer`: the last prompt
+ * that starts a turn of its own (no `turnId`), for a turn whose start this module didn't see (a reload mid-turn).
+ */
+const peerTurns = new Map<string, boolean>()
+let runningTurn: string | null = null
+let nextTurnFromPeer = false
+const isTurnFromPeer = (turnId?: string): boolean => {
+  const id = turnId ?? runningTurn
+  return (id === null ? undefined : peerTurns.get(id)) ?? nextTurnFromPeer
+}
 // Ids whose conversation was just cleared: /clear may keep the id, and its next card must start fresh.
 const clearedIds = new Set<string>()
 const toolsInFlight = new Map<string, string>()
@@ -191,14 +204,25 @@ export const register: Register = on => {
 
   on('session.state', async ($, e, next) => {
     const tool = [...toolsInFlight.values()].at(-1)
-    await changeAndNotify($, (card, now) => applyState(card, e, tool, now, isTurnFromPeer)).catch(() => undefined)
+    await changeAndNotify($, (card, now) => applyState(card, e, tool, now, isTurnFromPeer())).catch(() => undefined)
+    return next(e)
+  })
+
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      peerTurns.set(e.turnId, isPeerPrompt(e.text))
+      runningTurn = e.turnId
+    }
+    await brainTurnStart($, e)
     return next(e)
   })
 
   on('prompt.submit', async ($, e, next) => {
-    isTurnFromPeer = isPeerPrompt(e.text)
+    // A peer's message, or a background task's notice, doesn't answer what the session asked the person.
+    const isFromPeer = isPeerPrompt(e.text) || isNoticePrompt(e.text)
+    if (e.turnId === undefined) nextTurnFromPeer = isPeerPrompt(e.text)
     await brainPromptSubmit($, e)
-    const card = await change($, (c, now) => applyFallback(applyPrompt(c, now, isTurnFromPeer), { prompt: e.text }, now))
+    const card = await change($, (c, now) => applyFallback(applyPrompt(c, now, isFromPeer), { prompt: e.text }, now))
     const text = stripEnvelope(e.text)
     const nowMs = await $.clock.now()
     const isStale = card.selfReportedAt === null || nowMs - Date.parse(card.selfReportedAt) > STALE_MS
@@ -237,10 +261,13 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     if (e.agentId !== undefined) return next(e)
     await brainTurnComplete($, e)
+    const isFromPeer = isTurnFromPeer(e.turnId)
+    peerTurns.delete(e.turnId)
+    if (runningTurn === e.turnId) runningTurn = null
     const open = await ledgerOpen($)
     await changeAndNotify($, (card, now) =>
       applyFallback(
-        { ...applyTurnComplete(card, e.reason, now, isTurnFromPeer, endsWithQuestion(e.answer)), ledgerOpen: open },
+        { ...applyTurnComplete(card, e.reason, now, isFromPeer, endsWithQuestion(e.answer)), ledgerOpen: open },
         { reply: e.answer },
         now,
       ),

@@ -211,3 +211,57 @@ test('a stop mid-turn: the end is written after the queued change, so the card s
   await Promise.all([turn, end])
   expect(stored(w).activity).toBe('ended')
 })
+
+// The order seen in the rig: a message queued into a running turn raises its prompt.submit before that turn ends.
+const peerText = (body: string) => `<cross-session-message from="uds:/tmp/cc-socks/42.sock" from-name="test-b">\n${body}`
+const ended = (turnId: string, answer = 'Done.\nDetails follow.') => ({ reason: 'answer', answer, durationMs: 10, isAborted: false, turnId }) as never
+
+test("a peer's message queued into the person's turn doesn't make that turn the peer's; its own turn is", async ($, on) => {
+  const w = world(on, { kind: undefined }) // interactive: the person watches their own turns
+  on('turn.start', ($, e) => ({ turnId: e.turnId }) as never)
+  await $.session.start(START)
+  await $.prompt.submit({ text: 'Check the alerts cron', wait: false, origin: { kind: 'composer' } } as never)
+  await $.turn.start({ text: 'Check the alerts cron', turnId: 't1' } as never)
+  await $.session.state({ status: 'busy' } as never)
+  // test-b's message arrives while t1 runs: its prompt.submit comes first, with t1's id.
+  await $.prompt.submit({ text: peerText('status?'), wait: false, turnId: 't1', origin: { kind: 'peer' } } as never)
+  await $.turn.complete(ended('t1'))
+  expect(stored(w).needsMe).toBe(null) // the person's own turn, watched: nothing to flag
+  expect(w.banners).toEqual([])
+  // Then test-b's own turn: a peer started it, so its end needs the person, with a banner.
+  await $.turn.start({ text: peerText('status?'), turnId: 't2' } as never)
+  await $.turn.complete(ended('t2'))
+  expect(stored(w).needsMe?.reason).toBe('finished')
+  expect(w.banners.length).toBe(1)
+})
+
+test("the person typing while a peer's turn runs doesn't make that turn the person's", async ($, on) => {
+  const w = world(on, { kind: undefined })
+  on('turn.start', ($, e) => ({ turnId: e.turnId }) as never)
+  await $.session.start(START)
+  await $.prompt.submit({ text: peerText('run the tests'), wait: false, origin: { kind: 'peer' } } as never)
+  await $.turn.start({ text: peerText('run the tests'), turnId: 't1' } as never)
+  // The person types over it (queued, with t1's id): t1 is still the peer's.
+  await $.prompt.submit({ text: 'and then show me the diff', wait: false, turnId: 't1', origin: { kind: 'composer' } } as never)
+  await $.turn.complete(ended('t1'))
+  expect(stored(w).needsMe?.reason).toBe('finished')
+  expect(w.banners.length).toBe(1)
+})
+
+test("a background task's notice never names the session and doesn't answer its question", async ($, on) => {
+  const w = world(on, { kind: 'bg' })
+  await $.session.start(START)
+  const notice = '<task-notification>\nplan-progress: its classic.PermissionRequest hook was skipped.\n</task-notification>'
+  await $.prompt.submit({ text: notice, wait: false, origin: { kind: 'task-notification' } } as never)
+  expect(stored(w).title).toBe('') // seen: "<task-notification> plan-progress: its…" became a card's title
+  expect(stored(w).topic).toBe('')
+  // A question the session asked the person stays through a notice; the person's own prompt answers it.
+  await $.prompt.submit({ text: 'Fix the cron', wait: false, origin: { kind: 'composer' } } as never)
+  await $.turn.complete(turnDone('answer', 'Found it.\n\nShould I deploy the fix?'))
+  expect(stored(w).needsMe?.reason).toBe('question')
+  await $.prompt.submit({ text: notice, wait: false, origin: { kind: 'task-notification' } } as never)
+  expect(stored(w).needsMe?.reason).toBe('question')
+  expect(stored(w).title).toBe('Fix the cron')
+  await $.prompt.submit({ text: 'yes, deploy it', wait: false, origin: { kind: 'composer' } } as never)
+  expect(stored(w).needsMe).toBe(null)
+})
