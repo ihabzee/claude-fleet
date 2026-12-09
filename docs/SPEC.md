@@ -10,7 +10,7 @@
 Measured on 2026-12-07 (Claude Code 2.1.339):
 
 - 13 live interactive sessions, each its own Terminal.app window, across 8 folders; some 20 days old.
-- 4 sessions in `redcap-deploy-gcp` named `-59 / -9c / -8e / -78` — indistinguishable. 5 sessions renamed by hand.
+- 4 sessions in `webapp-deploy-gcp` named `-59 / -9c / -8e / -78` — indistinguishable. 5 sessions renamed by hand.
 - 2 background sessions from July stuck in `blocked`.
 - History: 35× `/clear`, 6× `/rename`, 2× `/resume`, 0× `claude agents` / `attach`.
 
@@ -60,7 +60,7 @@ per-folder model presets · archive/revive · fuzzy switcher · relay questions 
 | Always confirm (even as Orchestrator) | **Prod / deploy actions**, **stopping sessions** |
 | Digest | **When you open (attach to) the brain**, and on demand |
 | Launch defaults | **Inherit global** (Opus · effort xhigh · auto mode) |
-| Code home | **Local git repo** `~/claude-fleet`, registered as a plugin marketplace; remote on your **personal GitHub** (`ihabzee`), **not susom** |
+| Code home | **Local git repo** `~/claude-fleet`, registered as a plugin marketplace; public on GitHub at `ihabzee/claude-fleet` |
 | Worktree on stop | **Guard, then clean**: refuse if work would be lost; clean → remove folder, keep branch |
 | Spikes | **Throwaway sessions allowed, sandbox only** (`test-*` in `sandbox/`); real sessions never touched |
 | Name | **fleet** (`/fleet`, mod `fleet`, repo `claude-fleet`) |
@@ -87,7 +87,7 @@ per-folder model presets · archive/revive · fuzzy switcher · relay questions 
 
 | Piece | How |
 | --- | --- |
-| **Card tool** `mcp__fleet__card` | Model tool the session calls when its topic or state changes. Its description says when and states the no-PHI rule; a short reminder rides on `prompt.submit` while the card is a guess or an hour stale. (`prompt.compose` is skipped by sec-default: DECISIONS S7.) |
+| **Card tool** `mcp__fleet__card` | Model tool the session calls when its topic or state changes. Its description says when and states the no-PHI rule; a short reminder rides on `prompt.submit` while the card is a guess or an hour stale. (`prompt.compose` is skipped by a managed security plugin: DECISIONS S7.) |
 | **Heuristic fallback** | Until the session reports: last prompt (envelope stripped, cut) + first prose line of the last reply. Text that fails the privacy check becomes a placeholder. |
 | **State tracking** | `session.state` (`busy` / `waiting` + `waitingFor` / `idle`) and main-loop `turn.complete` (`answer` / `error` / `aborted`) → `needsMe`. **Default:** `finished` is set only for delegated work (a background session, or a turn the brain started by message); an interactive session answering you is just idle, so open windows don't all "need you". An answer whose last prose paragraph ends with `?` is `question` in any session, and outlasts the idle that follows (DECISIONS "Needs you"). `claude agents --json` is a cross-check (DECISIONS S3). |
 | **Naming** | The card's `title` (≤ 40 chars) is the proposed name. A mod can't set the native name (S2), so the brain sets it with `--name` at launch and migration; later re-titles show on the card. After `/clear` the card starts fresh under the new id. |
@@ -102,13 +102,13 @@ per-folder model presets · archive/revive · fuzzy switcher · relay questions 
 ```json
 {
   "v": 1, "sessionId": "97e9648a-…", "kind": "background",
-  "title": "OOM restarts on som-prod", "source": "self",
-  "topic": "Investigate OOM restarts on som-prod pods",
+  "title": "OOM restarts on web-prod", "source": "self",
+  "topic": "Investigate OOM restarts on web-prod pods",
   "state": "Raised memory limit in values-prod.yaml; checking rollout",
   "needsMe": { "reason": "permission", "since": "2026-12-07T21:58:00Z", "tool": "Bash" },
   "activity": "waiting",
-  "where": { "cwd": "~/php/redcap-deploy-gcp", "repoRoot": "~/php/redcap-deploy-gcp", "branch": "fix/oom", "worktree": null },
-  "who": "Jen", "ticket": "REDCAP-1234", "pids": [279], "ledgerOpen": 2,
+  "where": { "cwd": "~/php/webapp-deploy-gcp", "repoRoot": "~/php/webapp-deploy-gcp", "branch": "fix/oom", "worktree": null },
+  "who": "Kim", "ticket": "REDCAP-1234", "pids": [279], "ledgerOpen": 2,
   "startedAt": "…", "updatedAt": "2026-12-07T21:58:03Z", "selfReportedAt": "…", "endedAt": null
 }
 ```
@@ -154,10 +154,10 @@ session's own AskUserQuestion call, never a transcript; gone when it is answered
 
 ## 5. Flows (v1)
 
-1. **Open the brain:** `claude attach brain` → plain-text digest: "3 need you: OOM restarts (permission, 12m) · Jen
+1. **Open the brain:** `claude attach brain` → plain-text digest: "3 need you: OOM restarts (permission, 12m) · Kim
    request (question, 40m) · SSO renewal (finished)". The pane opens too if the window is wide enough; `/fleet` opens
    it at any width.
-2. **Start:** "start a session in redcap-deploy-gcp about the OOM restarts", or pane **New** → recent folders →
+2. **Start:** "start a session in webapp-deploy-gcp about the OOM restarts", or pane **New** → recent folders →
    topic. If the folder already has a live session and is a git repo, it asks: **share folder** or **new worktree**
    (branch `fleet/<slug>`). Confirm screen shows folder, name, worktree choice and first prompt. It launches with
    `claude --bg --name …` (+ `--worktree`) and sends the first prompt.
@@ -191,7 +191,7 @@ session's own AskUserQuestion call, never a transcript; gone when it is answered
                "rename": "confirm", "stop": "confirm", "migrate": "confirm" },
   "alwaysConfirm": ["prod", "stop"],
   "prodPatterns": ["kubectl", "gcloud", "helm", "docker push", "terraform apply",
-                   "deploy", "production", "\\bprod\\b", "som-prod"]
+                   "deploy", "production", "\\bprod\\b", "web-prod"]
 }
 ```
 
@@ -210,7 +210,7 @@ Orchestrator later = `"mode": "orchestrator"` + actions set to `"auto"`. `always
 
 ### 6.3 Privacy
 
-- Cards, briefs and notifications: no PHI, record values, participant names or secrets (requester names like "Jen"
+- Cards, briefs and notifications: no PHI, record values, participant names or secrets (requester names like "Kim"
   are fine). Rule enforced in the card tool's instructions and a pattern check on write.
 - The brain never reads other sessions' transcripts in v1; it only sees cards and what sessions send it.
 - Everything stays local (plugin store / files under `~`); nothing is sent to outside services.
@@ -221,7 +221,7 @@ Orchestrator later = `"mode": "orchestrator"` + actions set to `"auto"`. `always
 >   `~/claude-brain/policy.json`; each action needs my confirmation unless that policy says otherwise. This is not
 >   subagent use. Peer sessions still follow the no-subagent rule.
 
-## 7. Repo layout (`~/claude-fleet`, local git, remote `ihabzee/claude-fleet` on personal GitHub)
+## 7. Repo layout (`~/claude-fleet`, local git, remote `ihabzee/claude-fleet`)
 
 ```
 .claude-plugin/marketplace.json     marketplace "claude-fleet"
@@ -294,7 +294,5 @@ Resolved in the Q&A: worktree guard, spike sessions, name, alias (see §3).
 - The brain inherits Opus · xhigh.
 - Paths are `~/claude-fleet` and `~/claude-brain`.
 - Commits never carry a co-author line.
-- GitHub repo `ihabzee/claude-fleet` is **private**. It is created and pushed only after you OK it, because this spec
-  names your sessions, folders and requesters.
-
-**On approval:** `git init`, commit the docs, create the private GitHub repo and push, then start M0 spikes.
+- GitHub repo `ihabzee/claude-fleet` is public (MIT). Examples use made-up sessions, folders and names; real ones
+  never go into the repo.

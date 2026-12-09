@@ -13,7 +13,7 @@ PR #7 made a click on a docked row open the focus view. The person's brain is a 
   interactive session on this machine** (`ProcessRunInit.terminal`), so in the attached brain the call rejects, and
   fleet falls back to copying the command and showing a toast.
 - In the focus view (a full-window `ui.open`) that toast draws **behind** the view. Open looked like it did nothing
-  ([before](../pane/before-focus-open-attached.png), main in an attached background brain: a docked click opened the
+  (before, main in an attached background brain: a docked click opened the
   focus view, and Open there showed nothing).
 - Read only copied, so it never marked the session seen (correct, but invisible).
 - Every click landed in that full view. PR #7's "verified" came from an interactive rig brain, the wrong setup.
@@ -112,22 +112,22 @@ transcripts are never read.
   1,000 cap, a bad stored value, every `isShown` rule, the filter line at every width, the bar note, the bar height.
 - Mounted (`brain.test.tsx`): press filters, again or Show all clears, bar buttons don't filter, nothing opens full;
   real `turn.start` / `prompt.submit` / `turn.complete` / `tool.call` events tag a peer's turn, a turn that sends to
-  Jen, the person's turn while filtered (live and after), a message delivered into another's turn, and count
+  Kim, the person's turn while filtered (live and after), a message delivered into another's turn, and count
   "elsewhere"; the store holds ids, not text; Open and Read notes docked and in the focus view, gone after 3 minutes,
   Read not marking seen; the marks; the list window's counts.
 - E2E, an **attached background brain** on this branch (`claude --bg`, then `claude attach`), real peers (this
   session and throwaway `test-peer-*` sessions with their real pids in the rig's fleet), real clicks:
-  - [unfiltered, 200](../pane/filter-unfiltered-wide.png) and [110](../pane/filter-unfiltered-narrow.png);
-  - a click on a session: [filtered, 200](../pane/filter-filtered-wide.png), only its message and the reply, the
-    other peer's and the person's prompt hidden, and [110](../pane/filter-filtered-narrow.png);
-  - another session's message while filtered: [hidden, "1 new elsewhere"](../pane/filter-elsewhere-wide.png);
+  - unfiltered, 200 and 110;
+  - a click on a session: filtered, 200, only its message and the reply, the
+    other peer's and the person's prompt hidden, and 110;
+  - another session's message while filtered: hidden, "1 new elsewhere";
   - Esc cleared it once the pane held the keyboard (after a click on its header text; right after a row click it
     did nothing); Enter on a row toggled the same row four times (after the ring fix);
   - what the person typed while filtered, and the reply, stayed visible during and after the turn; a new peer
     (`test-peer-g`) resolved by its pid and its thread filtered alone;
-  - [Open docked](../pane/filter-open-copied-dock.png) and [Read in the focus view](../pane/filter-read-copied-focus.png)
+  - Open docked and Read in the focus view
     said what happened in the bar; Review still 3 (not seen);
-  - [» and ▶](../pane/filter-marks-dock.png) after a pick in the focus view;
+  - » and ▶ after a pick in the focus view;
   - the hint read `Open: copies claude attach <id> to paste in a new terminal tab` in every bar, and Open and Read said
     `Copied: …` once, in the bar, with no toast;
   - `/reload-plugins`, and a real `claude stop` then `claude attach` resume: the session's thread was still tagged.

@@ -25,14 +25,14 @@ const POLICY: Policy = {
   mode: 'dispatcher',
   actions: { start: 'confirm', send: 'confirm', handoff: 'confirm', rename: 'confirm', stop: 'confirm', migrate: 'confirm' },
   alwaysConfirm: ['prod', 'stop'],
-  prodPatterns: ['kubectl', 'gcloud', 'helm', 'docker push', 'terraform apply', 'deploy', 'production', '\\bprod\\b', 'som-prod'],
+  prodPatterns: ['kubectl', 'gcloud', 'helm', 'docker push', 'terraform apply', 'deploy', 'production', '\\bprod\\b', 'web-prod'],
 }
 const target = (name: string, payload = '') => ({ name, payload })
 
 test('dispatcher confirms every action; prod payloads are labelled', () => {
   expect(decide(POLICY, 'send', target('test-a', 'run the tests'))).toEqual({ verdict: 'confirm', isProd: false, reason: 'policy confirms send' })
   expect(decide(POLICY, 'send', target('test-a', 'kubectl rollout restart')).isProd).toBe(true)
-  expect(decide(POLICY, 'send', target('OOM on som-prod', 'check it')).isProd).toBe(true)
+  expect(decide(POLICY, 'send', target('OOM on web-prod', 'check it')).isProd).toBe(true)
   expect(decide(POLICY, 'send', target('test-a', 'reproduce it')).isProd).toBe(false)
 })
 
@@ -48,7 +48,7 @@ test('orchestrator auto-runs, but stop and prod stay confirmed', () => {
 test('a missing or invalid policy confirms everything; targetPattern denies outsiders', () => {
   expect(decide('policy.json is not valid JSON', 'send', target('x')).verdict).toBe('confirm')
   const sandbox: Policy = { ...POLICY, actions: { send: 'auto' }, alwaysConfirm: [], targetPattern: '^test-' }
-  expect(decide(sandbox, 'send', target('Jen request')).verdict).toBe('deny')
+  expect(decide(sandbox, 'send', target('Kim request')).verdict).toBe('deny')
   expect(decide(sandbox, 'send', target('test-a')).verdict).toBe('auto')
 })
 
@@ -71,7 +71,7 @@ test('payload hash is stable, hex, and differs by text', () => {
 const NOW = Date.parse('2026-12-07T22:00:00Z')
 const AGENTS_JSON = JSON.stringify([
   { id: 'aaaa1111', sessionId: 'aaaa1111-x', name: 'test-a', kind: 'background', state: 'blocked', status: 'idle', pid: 1, cwd: '/s/plain', startedAt: NOW - 60_000 },
-  { sessionId: 'bbbb2222-x', name: 'Jen request', kind: 'interactive', status: 'idle', pid: 5, cwd: '/s/redcap', startedAt: NOW - 9 * 86_400_000 },
+  { sessionId: 'bbbb2222-x', name: 'Kim request', kind: 'interactive', status: 'idle', pid: 5, cwd: '/s/webapp', startedAt: NOW - 9 * 86_400_000 },
   { id: 'cccc3333', sessionId: 'cccc3333-x', name: 'test-c', kind: 'background', state: 'working', status: 'busy', pid: 3, cwd: '/s/plain', startedAt: NOW },
   { id: 'brai0000', sessionId: 'brain-x', name: 'brain', kind: 'background', state: 'working', status: 'busy', pid: 9, cwd: '/brain', startedAt: NOW },
   { name: 'no id' },
@@ -94,22 +94,22 @@ test('agents JSON of both kinds parses; rows without a session id are dropped', 
 
 test('the join leaves out the brain, uses renames, and treats a cardless blocked session as needing you', () => {
   const cards = [cardFor('cccc3333-x', { title: 'Card title', activity: 'busy', state: 'Running tests' })]
-  const rows = joinFleet(cards, agents, { 'bbbb2222-x': 'Jen survey queue' }, 'brain-x')
-  expect(rows.map(r => r.name)).toEqual(['test-a', 'Jen survey queue', 'test-c'])
+  const rows = joinFleet(cards, agents, { 'bbbb2222-x': 'Kim survey queue' }, 'brain-x')
+  expect(rows.map(r => r.name)).toEqual(['test-a', 'Kim survey queue', 'test-c'])
   expect(rows[0]?.needsMe?.reason).toBe('permission')
   expect(rows[2]?.card?.state).toBe('Running tests')
 })
 
 test("an auto name (folder + 2 hex) gives way to the session's own card title; a real name stays", () => {
-  expect(isAutoName('redcap-deploy-gcp-8e', '/u/php/redcap-deploy-gcp')).toBe(true)
+  expect(isAutoName('webapp-deploy-gcp-8e', '/u/php/webapp-deploy-gcp')).toBe(true)
   expect(isAutoName('redca-7d', '/u/DataGripProjects/REDCa')).toBe(true)
-  expect(isAutoName('Jen request', '/u/php/redcap')).toBe(false)
-  expect(isAutoName('fix-oom-2a', '/u/php/redcap-deploy-gcp')).toBe(false)
-  const auto: Agent = { sessionId: 's1', shortId: 's1', name: 'redcap-deploy-gcp-8e', kind: 'interactive', state: 'idle', isLive: true, cwd: '/u/php/redcap-deploy-gcp', startedAt: NOW }
+  expect(isAutoName('Kim request', '/u/php/webapp')).toBe(false)
+  expect(isAutoName('fix-oom-2a', '/u/php/webapp-deploy-gcp')).toBe(false)
+  const auto: Agent = { sessionId: 's1', shortId: 's1', name: 'webapp-deploy-gcp-8e', kind: 'interactive', state: 'idle', isLive: true, cwd: '/u/php/webapp-deploy-gcp', startedAt: NOW }
   const titled = cardFor('s1', { title: 'OOM restarts', source: 'self' })
   expect(joinFleet([titled], [auto], {}, 'brain-x')[0]?.name).toBe('OOM restarts')
-  expect(joinFleet([{ ...titled, source: 'fallback' }], [auto], {}, 'brain-x')[0]?.name).toBe('redcap-deploy-gcp-8e')
-  expect(joinFleet([titled], [{ ...auto, name: 'Jen request' }], {}, 'brain-x')[0]?.name).toBe('Jen request')
+  expect(joinFleet([{ ...titled, source: 'fallback' }], [auto], {}, 'brain-x')[0]?.name).toBe('webapp-deploy-gcp-8e')
+  expect(joinFleet([titled], [{ ...auto, name: 'Kim request' }], {}, 'brain-x')[0]?.name).toBe('Kim request')
   expect(joinFleet([titled], [auto], { s1: 'Mine' }, 'brain-x')[0]?.name).toBe('Mine')
 })
 
@@ -117,7 +117,7 @@ test('targets resolve only by exact id or name; ambiguity is refused with candid
   const rows = joinFleet([], agents, {}, 'brain-x')
   expect('row' in resolveTarget(rows, 'test-a')).toBe(true)
   expect('row' in resolveTarget(rows, 'cccc3333')).toBe(true)
-  expect('row' in resolveTarget(rows, 'JEN REQUEST')).toBe(true)
+  expect('row' in resolveTarget(rows, 'KIM REQUEST')).toBe(true)
   const near = resolveTarget(rows, 'test')
   expect('error' in near && near.error).toContain('Did you mean')
   const twins = joinFleet([], [...agents, { ...agents[0]!, sessionId: 'dddd-x', shortId: 'dddd4444' }], {}, 'brain-x')
@@ -159,7 +159,7 @@ test('a stopped background session shows as stopped in the digest and pane', () 
 test('pane groups by status or by project folder', () => {
   const rows = joinFleet([cardFor('cccc3333-x', { activity: 'busy' })], agents, {}, 'brain-x')
   expect(groupRows(rows, 'status').map(g => [g.label, g.rows.length])).toEqual([['Needs you', 1], ['Working', 1], ['Idle', 1]])
-  expect(groupRows(rows, 'project').map(g => g.label)).toEqual(['plain', 'redcap'])
+  expect(groupRows(rows, 'project').map(g => g.label)).toEqual(['plain', 'webapp'])
 })
 
 test('GC: a /clear card goes at once, a closed window stays a week, a known session always stays', () => {
@@ -201,7 +201,7 @@ test('a finish is Review, apart from the asks; one marked seen needs nobody unti
   expect(groupRows(rows, 'status').map(g => [g.label, g.rows.map(r => r.name)])).toEqual([
     ['Needs you', ['test-a']],
     ['Review', ['test-c']],
-    ['Idle', ['Jen request']],
+    ['Idle', ['Kim request']],
   ])
   expect(paneHeader(rows)).toBe('Fleet · 3 · 1 needs you · 1 to review')
   const text = digest(rows, NOW)

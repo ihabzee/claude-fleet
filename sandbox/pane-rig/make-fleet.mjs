@@ -14,22 +14,22 @@ const iso = ms => new Date(ms).toISOString()
 
 // name, folder, kind, agent state, card: [activity, needs reason, tool, waited min, branch, state line]
 const FLEET = [
-  ['OOM restarts on som-prod', 'php/redcap-deploy-gcp', 'background', 'blocked', ['waiting', 'permission', 'Bash', 12, 'fix/oom-limits', 'Raising the memory limit on the web pods; needs kubectl']],
-  ['Jen request', 'php/redcap', 'interactive', 'idle', ['waiting', 'question', undefined, 40, 'main', 'Asked which survey queue setting to keep']],
-  ['SSO renewal', 'php/redcapcloud', 'background', 'idle', ['idle', 'finished', undefined, 125, 'sso-cert-2027', 'New SAML cert installed and tested on staging']],
-  ['Survey invite bounce', 'php/redcap-mailer', 'background', 'blocked', ['waiting', 'error', undefined, 3, 'main', 'SMTP relay refused the test batch']],
-  ['REDCap upgrade 15.2', 'php/redcap', 'background', 'working', ['busy', null, undefined, 0, 'upgrade-15.2', 'Running the migration tests']],
+  ['OOM restarts on web-prod', 'php/webapp-deploy-gcp', 'background', 'blocked', ['waiting', 'permission', 'Bash', 12, 'fix/oom-limits', 'Raising the memory limit on the web pods; needs kubectl']],
+  ['Kim request', 'php/webapp', 'interactive', 'idle', ['waiting', 'question', undefined, 40, 'main', 'Asked which survey queue setting to keep']],
+  ['SSO renewal', 'php/webappcloud', 'background', 'idle', ['idle', 'finished', undefined, 125, 'sso-cert-2027', 'New SAML cert installed and tested on staging']],
+  ['Survey invite bounce', 'php/webapp-mailer', 'background', 'blocked', ['waiting', 'error', undefined, 3, 'main', 'SMTP relay refused the test batch']],
+  ['Webapp upgrade 15.2', 'php/webapp', 'background', 'working', ['busy', null, undefined, 0, 'upgrade-15.2', 'Running the migration tests']],
   ['claude-fleet', 'claude-fleet', 'background', 'working', ['busy', null, undefined, 0, 'worktree-fleet-pane', 'Making the pane rows roomier']],
-  ['EM security review', 'php/em-autonotify', 'background', 'working', ['busy', null, undefined, 0, 'review', 'Psalm taint scan, 3 of 9 hooks done']],
+  ['IT security review', 'php/my-autonotify', 'background', 'working', ['busy', null, undefined, 0, 'review', 'Psalm taint scan, 3 of 9 hooks done']],
   ['Data dictionary diff', 'php/dd-tools', 'background', 'working', ['busy', null, undefined, 0, 'main', 'Comparing PID 1342 against PID 2210']],
-  ['PICD SOW', 'docs/picd', 'interactive', 'idle', ['idle', null, undefined, 0, null, 'SOW draft sent for review']],
-  ['MLM Lexie questions', 'docs/mlm', 'background', 'idle', ['idle', null, undefined, 0, null, 'Answered the API rate questions']],
-  ['Alerts cron audit', 'php/redcap-deploy-gcp', 'background', 'idle', ['idle', null, undefined, 0, 'main', 'Cron schedule documented']],
-  ['redcap-deploy-gcp-8e', 'php/redcap-deploy-gcp', 'background', 'idle', null],
-  ['Helm chart bump', 'php/redcap-helm', 'background', 'idle', ['idle', null, undefined, 0, 'chart-4.1', 'Chart 4.1 ready, waiting for the window']],
+  ['ACME SOW', 'docs/acme', 'interactive', 'idle', ['idle', null, undefined, 0, null, 'SOW draft sent for review']],
+  ['API limit questions', 'docs/api', 'background', 'idle', ['idle', null, undefined, 0, null, 'Answered the API rate questions']],
+  ['Alerts cron audit', 'php/webapp-deploy-gcp', 'background', 'idle', ['idle', null, undefined, 0, 'main', 'Cron schedule documented']],
+  ['webapp-deploy-gcp-8e', 'php/webapp-deploy-gcp', 'background', 'idle', null],
+  ['Helm chart bump', 'php/webapp-helm', 'background', 'idle', ['idle', null, undefined, 0, 'chart-4.1', 'Chart 4.1 ready, waiting for the window']],
   ['Old export cleanup', 'scratch/exports', 'interactive', 'idle', ['idle', null, undefined, 0, null, 'Deleted 14 stale export folders']],
   // Idled out (state "done", no pid, no status, as agents --all shows it); its card still says idle.
-  ['Cloud Armor prod preview', 'php/redcap-deploy-gcp', 'background', 'done', ['idle', null, undefined, 0, 'main', 'Preview policy staged on prod; waiting for the go-ahead'], 'gone'],
+  ['Cloud Armor prod preview', 'php/webapp-deploy-gcp', 'background', 'done', ['idle', null, undefined, 0, 'main', 'Preview policy staged on prod; waiting for the go-ahead'], 'gone'],
 ]
 
 // SCENARIO=review: what the person saw on 2026-12-08: two finished sessions with long results, the rest idle.

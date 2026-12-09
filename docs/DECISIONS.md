@@ -24,9 +24,9 @@ removed by recorded id.
 | S10 | Confirmations not auto-approved in auto mode? | A `tool.check` `ask` **reaches the person** in auto mode | Policy confirm = `tool.check` ask (+ `$.ui.ask` ⏳) |
 | S11 | `--bg` in an untrusted folder? | **Fails fast** (exit 1, clear message), no hang. Trust is **per git root** | Brain checks trust first and asks you to open the folder once |
 
-## The big one: sec-default skips `classic.*` and `prompt.compose`
+## The big one: a managed security plugin skips `classic.*` and `prompt.compose`
 
-This environment seats the `cc-plugin-sec-default` mod. It runs first and **passes over every user mod's
+The development environment seats a managed security plugin that runs first and **passes over every user mod's
 `classic.*` hooks (`SessionStart`, `UserPromptSubmit`, `Stop`, …) and `prompt.compose` hooks**. That's true in
 interactive and background sessions alike: the dev session shows the same notices for `session-status` and
 `plan-progress`. In the probe, the `prompt.compose` rule ("the probe word is ZEBRA-42") never reached the model.
@@ -55,7 +55,7 @@ included) and capped at 4 MiB of JSON in total, plenty for 15 cards. It also has
 **Path:** card store = `$.store` key `card:<sessionId>`, written only by that session. No file fallback needed.
 
 **Store identity is per plugin source.** The store file is `~/.claude/plugins/store/<plugin>_<source>-<hash>.json`:
-`fleet-probe_inline-…` for a `--plugin-dir` load, `fix-ledger_ihabz-mods-…` for a marketplace install. A session
+`fleet-probe_inline-…` for a `--plugin-dir` load, `fix-ledger_<marketplace>-…` for a marketplace install. A session
 that loads fleet with `--plugin-dir` and one that loads the installed `fleet@claude-fleet` see **different** stores.
 So the brain and every session must load fleet from the same source. M6 installs it once, user-wide, from the
 `claude-fleet` marketplace, and E2E runs use one `--plugin-dir` path for every session.
@@ -133,7 +133,7 @@ existing background session. **Migration guard:** resuming a session that is sti
 and tells you to close that window. The `-p` run-through above is a stand-in. ⏳ A real closed-window rehearsal
 (`test-m`) is in the manual steps.
 
-### S7 — background sessions behave like interactive ones, with the sec-default limits
+### S7 — background sessions behave like interactive ones, with the security plugin's limits
 
 Native hooks, `$.tool.register`, `$.command.register`, `$.store`, `$.state`, `$.fs`, `$.process` and `$.clock.every`
 all worked in background sessions. `session.start` reports `surfaces: ["terminal"]` even with nobody attached.
@@ -213,7 +213,7 @@ edits `~/.claude.json` itself. The install script trusts `~/claude-brain` and `s
 **Problem.** With 14 sessions, the person often pressed a button on the wrong session. Reproduced in the pane rig
 (below, `docs/TESTING.md`) as they see it, in the fullscreen dock and inline:
 
-![before, fullscreen dock](pane/before-dock-140.png)
+!before, fullscreen dock
 
 Every session drew `[ Open ][ Message ][ Hand off ][ Rename ][ Stop ]` under its name with no gap, so each bar sat
 directly above the **next** session's name and read as belonging to it. The buttons touched (`][`), Stop was one
@@ -249,16 +249,16 @@ cell from Rename, and 14 identical bars made a wall with nothing to aim at. The 
 - **Size asked for.** `ui.open` asks for `rows` (the list, inline) and `columns: 76` (the dock: the bar on one line).
   The surface caps both.
 
-![after, fullscreen dock, a row clicked then Message](pane/after-dock-clicked.png)
+!after, fullscreen dock, a row clicked then Message
 
 **Verified.** Unit tests cover the layout helpers (`hooks/pane.test.ts`). The mounted pane has 14 sessions at 24–200
 columns (`hooks/brain.test.tsx`): no line over the width, one row button per session, one marked row, the bar's keys
 all on the selected id, one Stop and last, a re-sort keeping the bar, a closed session leaving none, a window with
 no Stop. In the rig, with **real mouse clicks** in fullscreen: a row click selects it, a click on the gap between
 rows does nothing, and the bar's Message fills `Tell "<that session>": `. Keyboard: Tab to a row (the focus bar
-draws at its left), Enter picks it. More shots: [80 columns](pane/after-80.png), [44](pane/after-44.png),
-[selected session closed](pane/after-110-closed.png), [light theme](pane/after-110-light.png),
-[keyboard focus](pane/after-110-focus.png), [before at 80](pane/before-80.png).
+draws at its left), Enter picks it. More shots: 80 columns, 44,
+selected session closed, light theme,
+keyboard focus, before at 80.
 
 **Found on the way.**
 
@@ -303,7 +303,7 @@ it. The brain never lists itself (`joinFleet` drops `selfId`), so its own questi
   Every brain answer ends `finished`, so showing that would mean a line after every reply.
 - **The why.** A needs-you row's detail line leads with what the session said (its card state), then where it is.
   In the digest, a finished or errored line ends with what it reported:
-  `SSO renewal (finished, 2h) · redcapcloud — New SAML cert installed…`. The action bar has a line on how to reach
+  `SSO renewal (finished, 2h) · webappcloud — New SAML cert installed…`. The action bar has a line on how to reach
   the session: `Open attaches it · or: claude attach <id>` (since spelled out further and verified: see "Review"), or for a window,
   `A Terminal window: switch to it to answer.`
 
@@ -314,7 +314,7 @@ it. The brain never lists itself (`joinFleet` drops `selfId`), so its own questi
   asking again doesn't banner again, and a prompt clears it.
 - Mounted pane: the brain's line for a question and none for a finish, and the hint for both kinds.
 - End to end: `test-q2` (same prompt as `test-q1`, fixed code) gave card `question`, still there after idle. The rig
-  brain ending a reply with a question made its pane show the line ([shot](pane/needs-brain-question.png)).
+  brain ending a reply with a question made its pane show the line (shot).
 
 ## Review: a finished session is not an ask (2026-12-08)
 
@@ -325,7 +325,7 @@ was approved by the person through the brain.
 **Reproduced** in the rig (`SCENARIO=review node make-fleet.mjs`): two finished sessions sat under "Needs you" in alarm
 yellow, their results cut at one line, the bar showing no result, and nothing to clear them.
 
-![before](pane/review-before.png)
+!before
 
 Found while reproducing: the results go **stale** because `applyFallback` returned early for a self-reported card,
 so a turn's final answer never replaced a report made mid-turn. r2p2's card still said "waiting on DNS owner…"
@@ -348,10 +348,10 @@ after it had gone on to finish a log audit.
   never to an ask. It is view state like Group, so it isn't a policy action and isn't confirmed or audited.
 - **Open, spelled out.** The bar says `Open: this terminal switches to it; ← then Esc comes back here · or: claude
   attach <id>`. **S5 is now verified**: in the rig (fullscreen), Open on a real `test-*` session handed the terminal
-  to `claude attach` and that session filled the screen ([shot](pane/open-attached.png)). ← opened Claude Code's
+  to `claude attach` and that session filled the screen (shot). ← opened Claude Code's
   agent view, and Esc came back to the brain.
 
-![after](pane/review-after.png)
+!after
 
 **Nits from the person's review of the screenshots (same PR).**
 - **The frame is one neutral colour** (`suggestion`, blue) in every state. It used to follow the name's colour, or
@@ -360,17 +360,17 @@ after it had gone on to finish a log audit.
   review).
 - **One button row at the usual widths.** With Seen, the five buttons and Stop need 73 columns at the old spacing, so
   Stop wrapped in a 160-column terminal's dock. The bar now keeps 2 cells between buttons when the whole row fits,
-  tightens to 1 to keep one row (never `][`), and wraps only below that. Stop keeps at least 3 cells and the right
+  tightens to 1 to keep one row (never `]`), and wraps only below that. Stop keeps at least 3 cells and the right
   edge. A Review row fits one row from 68 columns (roomy from 72), others from 59 (roomy from 62). The dock asks for
   80 columns. At a 110-column terminal it wraps to two rows, with Stop at the right of the last
-  ([narrow](pane/review-narrow.png), [wide](pane/review-wide.png)).
+  ([narrow, wide).
 - **Seen is the primary button** on a Review item (Open is on every other row).
 
 **Verified.** Unit tests cover the groups, header, digest, the seen filter (this finish only; a new one shows again;
 never an ask), wrapping, the hint, Seen first in the bar, and the result at turn end. Mounted pane: the Review
 heading, the whole result in 2 lines at 82 columns, Seen storing the finish's `since`, the row leaving Review while
 staying selected, and nothing stopped or sent. In the rig, a **real click** on Seen moved r2p2 out of Review
-(`1 to review`) and kept it selected as idle ([shot](pane/review-seen.png)).
+(`1 to review`) and kept it selected as idle (shot).
 
 ## Read: open a finished session to see it, marked seen on return (2026-12-08)
 
@@ -379,7 +379,7 @@ dismiss the notification." Their decision, relayed by the brain: Read replaces S
 
 **Reproduced** (main, bdf17ef, in the rig with a real throwaway session `test-read1` that had written a report): Seen
 moved it out of Review, and its reply was never shown. Only the card's one state line was ever on screen
-([before](pane/read-before.png), [after Seen](pane/read-before-seen.png)).
+(before, after Seen).
 
 **Decision.**
 - **Read** sits on a Review item where Open sits on other rows, and is its primary (blue) button. It uses the same
@@ -388,7 +388,7 @@ moved it out of Review, and its reply was never shown. Only the card's one state
   A Review row never shows both Read and Open, because they would do the same thing.
 - **Seen only after a real attach.** If the attach fails (no terminal to hand over, or a non-zero exit), the command
   is copied and the toast says `Couldn't open it here. It stays in Review. Copied, paste in a shell: claude attach
-  <id>`, and nothing is marked ([wide](pane/read-failed.png), [narrow](pane/read-failed-narrow.png)). A Terminal
+  <id>`, and nothing is marked (wide, narrow). A Terminal
   window can't be attached: the toast says to switch to it, and it stays too.
 - **The toast fits its box.** The terminal draws a toast as a fixed box, 35 characters a line under its "fleet"
   line and at most 3 lines, at 110 and 200 columns alike. The first wording named the session and ran past it ("…or
@@ -412,9 +412,9 @@ moved it out of Review, and its reply was never shown. Only the card's one state
 bar widths as other rows. Mounted pane: Read with a failed attach (not seen, stays, the toast says why), then a
 successful one (seen, out of Review, still selected, Open back), and Dismiss (seen with no attach), with the frame
 neutral throughout. In the rig, for real: Read on `test-read1` showed its full report in this terminal
-([shot](pane/read-attached.png)); ← then Esc came back with it marked seen and still selected
-([shot](pane/read-back.png)); Read on a session that can't be attached left it in Review with the toast. Shots at
-200 ([wide](pane/read-after-wide.png)) and 110 columns ([narrow](pane/read-narrow.png)).
+(shot); ← then Esc came back with it marked seen and still selected
+(shot); Read on a session that can't be attached left it in Review with the toast. Shots at
+200 (wide) and 110 columns (narrow).
 
 ## Stopped: a session whose process is gone shows stopped everywhere (2026-12-08)
 
@@ -455,11 +455,11 @@ showed `state: "stopped"`.
 (pid, status only, neither, `stopped`, a window); a stopped row ended despite an idle card; a cardless blocked stopped
 one not a permission wait; the digest, table, pane status and detail line; fleet_send refused with the message and
 nothing asked or sent; the bar's stopped hints at every width. Reproduced first (the test failed with "Idle: Cloud Armor
-prod preview"), and in the rig on main ([before](pane/stopped-before.png)); after: [wide](pane/stopped-after.png),
-[narrow](pane/stopped-narrow.png). For real: `test-stop1` was stopped with `claude stop` (its record: `done`, no
-pid, no status) and shown as a stopped Review item ([shot](pane/stopped-review.png)). Read resumed it in this
-terminal ([shot](pane/stopped-resumed.png)): the real list then showed a pid and `idle`. Back with ← then Esc it was
-marked seen and showed live ([shot](pane/stopped-back.png)).
+prod preview"), and in the rig on main (before); after: wide,
+narrow. For real: `test-stop1` was stopped with `claude stop` (its record: `done`, no
+pid, no status) and shown as a stopped Review item (shot). Read resumed it in this
+terminal (shot): the real list then showed a pid and `idle`. Back with ← then Esc it was
+marked seen and showed live (shot).
 
 ## Focus: the main area previews the selected session, from its card (2026-12-08)
 
@@ -523,12 +523,12 @@ them through the brain first, and they approved it as written.
   - picking rows changes the left;
   - a Review item stays unseen, and a stopped one gets italic "stopped" and a primary Open;
   - no attach and no send happens while previewing.
-- Rig, with real clicks in fullscreen: [before](pane/focus-before.png) (main: selecting changes nothing on the left);
-  after at [200](pane/focus-wide.png), a [Review](pane/focus-review.png) and a [stopped](pane/focus-stopped.png)
-  selection, [110](pane/focus-narrow.png), [80, stacked](pane/focus-stacked.png); Esc returned to the brain with the
+- Rig, with real clicks in fullscreen: before (main: selecting changes nothing on the left);
+  after at 200, a Review and a stopped
+  selection, 110, 80, stacked; Esc returned to the brain with the
   docked pane.
   After the review fixes: a long list in a 30-row window, wheel-scrolled and a row picked, with the preview still in
-  place ([shot](pane/focus-scrolled.png)); the stacked view keeps the pick in view after a resize.
+  place (shot); the stacked view keeps the pick in view after a resize.
 
 ## Filter: a click on a session shows only its messages (2026-12-08)
 

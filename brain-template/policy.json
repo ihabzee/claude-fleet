@@ -9,5 +9,5 @@
     "migrate": "confirm"
   },
   "alwaysConfirm": ["prod", "stop"],
-  "prodPatterns": ["kubectl", "gcloud", "helm", "docker push", "terraform apply", "deploy", "production", "\\bprod\\b", "som-prod"]
+  "prodPatterns": ["kubectl", "gcloud", "helm", "docker push", "terraform apply", "deploy", "production", "\\bprod\\b", "web-prod"]
 }
