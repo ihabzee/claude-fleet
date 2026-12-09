@@ -104,8 +104,20 @@ declare module 'claude-code' {
       selected: string
       /** The brain's own wait (fleet.ts selfLine), '' when it waits on nobody. */
       self: string
-      /** The focus view's list window: the first item it shows (pane.ts listItems). */
+      /** The list window, docked or in the focus view: the first item it shows (pane.ts listItems). */
       focusOffset: number
+      /**
+       * The session the brain's conversation is filtered to, by id (DECISIONS "Filter"); '' shows everything. With
+       * `elsewhere`, the turns about other sessions since it went on.
+       */
+      filter: { sessionId: string; elsewhere: number }
+      /** Bumped when rows are tagged, so the transcript rows draw again (thread.ts). */
+      threadVersion: number
+      /**
+       * Open or Read couldn't switch this terminal (an attached background brain has none to hand over): what the bar
+       * says instead, for that session, until another press or a few minutes pass.
+       */
+      reach: { sessionId: string; text: string; at: number } | null
     }
     'fix-ledger': { items: { stage: string }[]; root: string }
   }

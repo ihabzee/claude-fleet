@@ -3,6 +3,8 @@ import { expect, test } from 'claude-code/testing'
 import type { PaneRow } from '../types'
 import {
   ACTIONS,
+  barHeight,
+  reachNote,
   BAR_BORDER,
   BAR_CHROME,
   MAX_WIDTH,
@@ -281,4 +283,22 @@ test("the focus view's list window: what fits, how far it goes, a scroll's step,
   expect(ensureVisible(h, 0, 2, 10)).toBe(0) // already in view: no move
   expect(ensureVisible(h, 3, -1, 10)).toBe(3)
   expect([scrollStep(1), scrollStep(-1), scrollStep(30), scrollStep(-30), scrollStep(0)]).toEqual([1, -1, 10, -10, 0])
+})
+
+test("when Open or Read can't switch, the bar says plainly what happened and what to do; Read says it stays", () => {
+  expect(reachNote({ kind: 'copied', shortId: 'ff4f69aa', stays: false })).toBe('Copied: claude attach ff4f69aa. Paste it in a new terminal tab to open it.')
+  expect(reachNote({ kind: 'copied', shortId: 'ff4f69aa', stays: true })).toBe(
+    'Copied: claude attach ff4f69aa. Paste it in a new terminal tab to open it. It stays in Review until you open it.',
+  )
+  expect(reachNote({ kind: 'run', shortId: 'ff4f69aa', stays: false })).toBe("Couldn't copy. In a new terminal tab, run: claude attach ff4f69aa")
+  expect(reachNote({ kind: 'window', shortId: 'x', stays: false })).toBe('It runs in its own Terminal window: switch to that window.')
+})
+
+test("the bar's height counts its lines as drawn: border, title, result, hint or note, buttons", () => {
+  const r = { ...row('a'), result: 'Raising the memory limit' }
+  // Docked at 110: border 2, title, one result line, the hint, one button row.
+  expect(barHeight(r, 110, false)).toBe(2 + 1 + 1 + 1 + 1)
+  expect(barHeight(r, 110, false, 2)).toBe(2 + 1 + 1 + 2 + 1) // a note on two lines
+  expect(barHeight({ ...r, result: '' }, 110, true)).toBe(2 + 0 + 0 + 1 + 1) // under the preview: no title
+  expect(barHeight(null, 110, false)).toBe(3)
 })

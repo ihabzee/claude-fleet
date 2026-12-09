@@ -379,11 +379,35 @@ export function ensureVisible(heights: readonly number[], offset: number, idx: n
 export const scrollStep = (by: number): number => (by === 0 ? 0 : Math.sign(by) * Math.max(1, Math.round(Math.abs(by) / 3)))
 
 /** The rows the focus view's preview takes at this width, as drawn: what the stacked list has to leave it. */
-export function previewRows(r: PaneRow | null, width: number): number {
-  if (r === null) return 1 + 1 + 3
-  const fields = previewLines(r).length
+export function previewRows(r: PaneRow | null, width: number, noteLines = 1): number {
+  if (r === null) return 1 + 1 + barHeight(null, width, true)
+  return 1 + 1 + 1 + 1 + previewLines(r).length + 1 + barHeight(r, width, true, noteLines)
+}
+
+/**
+ * The bar's rows as drawn: its border, its title line (docked; under the preview only a Review item's Dismiss), its
+ * result lines, the hint (or what Open just did, `noteLines`), the button lines and Stop's own line. What the list
+ * window has to leave it.
+ */
+export function barHeight(r: PaneRow | null, width: number, inPreview: boolean, noteLines = 1): number {
+  if (r === null) return 3
+  const title = inPreview ? (r.needsReason === 'finished' ? 1 : 0) : 1
   const result = r.result === '' ? 0 : wrapText(`${resultLabel(r)}: ${r.result}`, width - BAR_CHROME).length
   const layout = barLayout(width, barTail(r.kind), actionsFor(r))
-  const bar = 2 + (r.needsReason === 'finished' ? 1 : 0) + result + 1 + layout.lines.length + (layout.stopOwnLine ? 1 : 0)
-  return 1 + 1 + 1 + 1 + fields + 1 + bar
+  return 2 + title + result + noteLines + layout.lines.length + (layout.stopOwnLine ? 1 : 0)
+}
+
+/** How long the bar keeps saying what Open or Read did instead of switching (DECISIONS "Filter", Open and Read). */
+export const REACH_NOTE_MS = 3 * 60 * 1000
+
+/**
+ * What the bar says when Open or Read couldn't switch this terminal to the session: in an attached background brain
+ * there is no terminal to hand over (the host allows that only in an interactive session on this machine), so the
+ * command is copied instead. Plain about it, never a silent no-op. `stays` (Read): it stays in Review, not seen.
+ */
+export function reachNote(t: { kind: 'copied' | 'run' | 'window'; shortId: string; stays: boolean }): string {
+  const stays = t.stays ? ' It stays in Review until you open it.' : ''
+  if (t.kind === 'window') return `It runs in its own Terminal window: switch to that window.${stays}`
+  if (t.kind === 'copied') return `Copied: claude attach ${t.shortId}. Paste it in a new terminal tab to open it.${stays}`
+  return `Couldn't copy. In a new terminal tab, run: claude attach ${t.shortId}${stays}`
 }

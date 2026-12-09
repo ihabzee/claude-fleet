@@ -18,6 +18,8 @@ export type Agent = {
   isLive: boolean
   cwd: string
   startedAt: number
+  /** Its process, while it runs: a peer message's envelope names the sender's socket by it (thread.ts senderId). */
+  pid?: number
 }
 
 export function parseAgents(json: string): Agent[] {
@@ -43,6 +45,7 @@ export function parseAgents(json: string): Agent[] {
       isLive: kind === 'interactive' || (r['state'] !== 'stopped' && hasProcess),
       cwd: typeof r['cwd'] === 'string' ? r['cwd'] : '',
       startedAt: typeof r['startedAt'] === 'number' ? r['startedAt'] : 0,
+      ...(typeof r['pid'] === 'number' ? { pid: r['pid'] } : {}),
     })
   }
   return out

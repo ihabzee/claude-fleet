@@ -1,7 +1,7 @@
 // The brain's hooks: the fleet_* tools, the guard on direct session control, the pane, /fleet and the refresh timer.
 // Each hook does nothing unless this session is the brain (brain.ts `detectBrain`).
 import { read, update } from 'claude-code'
-import type { EngineInterface, On } from 'claude-code'
+import type { EngineInterface, On, SessionMessage } from 'claude-code'
 
 import type { Card, PaneRow } from '../types'
 import { clip } from './card'
@@ -18,12 +18,14 @@ import {
   migrateRun,
   rename,
   send,
+  listAgents,
   start,
   stop,
   type Brain,
 } from './brain'
-import { paneHeader, paneRows, selfLine } from './fleet'
-import { BAR_BORDER, BAR_CHROME, BUTTON_GAP, DISMISS, FOCUS_GAP, FOCUS_HEADER_BUTTONS, PREVIEW_HEADING, PREVIEW_LABEL, SCROLL_MARKS, ensureVisible, focusLayout, itemHeight, listItems, maxOffset, previewLines, previewRows, scrollStep, windowCount, STOPPED_STYLE, disabledActions, HEADER_BUTTONS, REVIEW_HINT, STOP, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, reachToast, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
+import { paneHeader, paneRows, resolveTarget, selfLine } from './fleet'
+import { BAR_BORDER, BAR_CHROME, barHeight, BUTTON_GAP, DISMISS, FOCUS_GAP, FOCUS_HEADER_BUTTONS, PREVIEW_HEADING, PREVIEW_LABEL, REACH_NOTE_MS, SCROLL_MARKS, ensureVisible, focusLayout, itemHeight, listItems, maxOffset, previewLines, previewRows, reachNote, scrollStep, windowCount, STOPPED_STYLE, disabledActions, HEADER_BUTTONS, REVIEW_HINT, STOP, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, reachToast, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
+import { emptyThread, envelopeSender, filterLine, isOwnPrompt, isShown, parseThread, senderId, SHOW_ALL, tagTurn, type Sender, type Thread } from './thread'
 
 export const PANE = 'fleet'
 const rowsRef = { plugin: 'fleet', key: 'rows' } as const
@@ -32,6 +34,10 @@ const groupRef = { plugin: 'fleet', key: 'group' } as const
 const selectedRef = { plugin: 'fleet', key: 'selected' } as const
 const selfRef = { plugin: 'fleet', key: 'self' } as const
 const focusOffsetRef = { plugin: 'fleet', key: 'focusOffset' } as const
+const filterRef = { plugin: 'fleet', key: 'filter' } as const
+const threadVersionRef = { plugin: 'fleet', key: 'threadVersion' } as const
+const reachRef = { plugin: 'fleet', key: 'reach' } as const
+const NO_FILTER = { sessionId: '', elsewhere: 0 }
 
 const DIGEST_AGAIN_MS = 10 * 60 * 1000
 const GC_EVERY_MS = 10 * 60 * 1000
@@ -113,10 +119,23 @@ export const SESSION_CONTROL = /(^|[\s;&|(`$/])claude(?![\w.-])[^\n;&|]*?(\s--bg
 
 let brain: Brain | null = null
 /**
- * The focus view's list window as last drawn (item heights, rows it has, the session id of each row item, where it
- * starts), for `ui.scroll` and a row's press to move it; null while the pane is not in the focus view.
+ * The list window as last drawn, docked or in the focus view (item heights, rows it has, the session id of each row
+ * item, where it starts), for `ui.scroll`, `ui.focus` and a row's press to move it; null before the first draw.
  */
-let focusWin: { heights: number[]; avail: number; ids: (string | null)[]; offset: number } | null = null
+let listWin: { heights: number[]; avail: number; ids: (string | null)[]; offset: number } | null = null
+/**
+ * The brain's conversation by session (thread.ts, DECISIONS "Filter"): the tagged rows, kept in the store under the
+ * brain's id (ids only), and the same as a map for the transcript rows' lookups.
+ */
+let thread: Thread = emptyThread()
+let tagMap = new Map<string, readonly string[]>()
+/** The sessions each turn in flight is about, by turn id; the one running now. */
+const turnIds = new Map<string, Set<string>>()
+let runningTurn: string | null = null
+/** A peer's name, as its messages' rows show it, to its session id (from their envelopes); lowercased. */
+const peerIds = new Map<string, string>()
+/** The newest conversation row already tagged or passed over: a finished turn's rows are the ones after it. */
+let lastRow: string | null = null
 /**
  * Whether the focus view's list window keeps the selected row in view as it draws: from a pick until the person
  * scrolls by hand (so a resize or a re-sort can't leave the selection out of sight, and a scroll isn't undone).
@@ -188,11 +207,20 @@ async function runTool($: EngineInterface, b: Brain, tool: string, input: Record
  * toast says how to get there, with `note` after it.
  */
 async function reachSession($: EngineInterface, row: PaneRow, stays = false): Promise<'attached' | 'window' | 'not-attached'> {
+  // What the bar says instead, when this terminal can't switch: the toast alone hid under the focus view.
+  const note = async (kind: 'copied' | 'run' | 'window') => {
+    const at = await $.clock.now()
+    await update($, reachRef, () => ({ sessionId: row.sessionId, text: reachNote({ kind, shortId: row.shortId, stays }), at }))
+  }
+  await update($, reachRef, () => null)
   if (row.kind === 'interactive') {
     $.ui.toast(reachToast({ kind: 'window', shortId: row.shortId, stays }))
+    await note('window')
     return 'window'
   }
   try {
+    // The host hands over the terminal only in an interactive session on this machine; an attached background brain
+    // (the person's) has none, and no other way to switch exists, so it copies the command instead.
     const r = await $.process.run(['claude', 'attach', row.shortId], { terminal: true })
     if (r.exitCode === 0) return 'attached'
   } catch {
@@ -200,6 +228,7 @@ async function reachSession($: EngineInterface, row: PaneRow, stays = false): Pr
   }
   const copied = await $.ui.copy({ text: `claude attach ${row.shortId}` }).catch(() => ({ isCopied: false }))
   $.ui.toast(reachToast({ kind: copied.isCopied ? 'copied' : 'run', shortId: row.shortId, stays }), { timeoutMs: 10_000 })
+  await note(copied.isCopied ? 'copied' : 'run')
   return 'not-attached'
 }
 
@@ -223,14 +252,143 @@ async function dismissSession($: EngineInterface, row: PaneRow): Promise<void> {
   await refresh($)
 }
 
-/** A row picked: select it, and in the focus view move the list window as little as it takes to show it. */
+/** A row picked: select it, and move the list window as little as it takes to show it. */
 async function selectRow($: EngineInterface, sessionId: string): Promise<void> {
   await update($, selectedRef, () => sessionId)
   followSelection = true
-  const win = focusWin
+  const win = listWin
   if (win === null) return
   const o = ensureVisible(win.heights, win.offset, win.ids.indexOf(sessionId), win.avail)
   if (o !== win.offset) await update($, focusOffsetRef, () => o)
+}
+
+/**
+ * A row's press in the docked pane (a click, or Enter on it): select it and filter the brain's conversation to it, or,
+ * on the session already filtered, show everything again (DECISIONS "Filter").
+ */
+async function pressRow($: EngineInterface, sessionId: string): Promise<void> {
+  await selectRow($, sessionId)
+  await update($, filterRef, f => (f?.sessionId === sessionId ? NO_FILTER : { sessionId, elsewhere: 0 }))
+  await keepRing($, sessionId)
+}
+
+async function showAll($: EngineInterface): Promise<void> {
+  const was = (await read($, filterRef))?.sessionId ?? ''
+  await update($, filterRef, () => NO_FILTER)
+  if (was !== '') await keepRing($, was)
+}
+
+/**
+ * Keeps the keyboard ring on that session's row: [ Show all ] comes and goes above the rows, and the ring would land on
+ * the row beside it (seen in the rig: a second Enter filtered the neighbour). Refused, harmlessly, when the pane doesn't
+ * hold the keys (a click from the prompt). Not awaited: a press answers at once.
+ */
+async function keepRing($: EngineInterface, sessionId: string): Promise<void> {
+  // After the redraw that adds or drops the button: moved before it, the ring shifted again as it drew.
+  void $.clock
+    .sleep(RING_AFTER_MS)
+    .then(() => $.ui.focus({ requestId: PANE, key: `row-${sessionId}` }))
+    .catch(() => undefined)
+}
+const RING_AFTER_MS = 150
+
+// --- the brain's conversation by session (thread.ts) ----------------------------------------------------------------
+
+type Messages = SessionMessage[]
+
+/**
+ * The conversation's rows after `after` (all since the last tagged turn), else its last 200: a row left behind by a
+ * compaction or a rewind is refused, and the newest then stand for the turn.
+ */
+async function conversationRows($: EngineInterface, after: string | null): Promise<Messages> {
+  const read = async (q: { after: string } | { last: number }): Promise<Messages | null> => {
+    const r = await $.session.messages(q).catch(() => null)
+    return Array.isArray(r) ? (r as Messages) : null
+  }
+  return (after === null ? null : await read({ after })) ?? (await read({ last: 200 })) ?? []
+}
+
+const threadKey = (b: Brain): string => `thread:${b.selfId}`
+
+function setThread(t: Thread): void {
+  thread = t
+  tagMap = new Map(t.tags)
+}
+
+/** Who sent a peer message: by its socket's pid among live agents, else by name; null when neither finds one. */
+async function senderOf($: EngineInterface, sender: Sender): Promise<string | null> {
+  if (brain === null) return null
+  const [agents, rows] = await Promise.all([listAgents($).catch(() => []), fleetRows($, brain).catch(() => [])])
+  const id = senderId(sender, agents, rows)
+  if (id !== null && sender.name !== '') peerIds.set(sender.name.trim().toLowerCase(), id)
+  return id
+}
+
+/** A peer's message row, by the name it shows: the sender its envelope named, else the one session so named. */
+async function peerRowId($: EngineInterface, name: string): Promise<string | null> {
+  return peerIds.get(name.trim().toLowerCase()) ?? (await read($, rowsRef) ?? []).find(r => r.name.trim().toLowerCase() === name.trim().toLowerCase())?.sessionId ?? null
+}
+
+/** A fleet tool's call joins the running turn to the sessions it names (target, source). */
+async function noteTargets($: EngineInterface, b: Brain, input: Record<string, unknown>): Promise<void> {
+  const ids = runningTurn === null ? undefined : turnIds.get(runningTurn)
+  if (ids === undefined) return
+  const named = ['target', 'source'].map(k => input[k]).filter((v): v is string => typeof v === 'string' && v.trim() !== '')
+  if (named.length === 0) return
+  const rows = await fleetRows($, b)
+  for (const q of named) {
+    const found = resolveTarget(rows, q)
+    if ('row' in found) ids.add(found.row.sessionId)
+  }
+}
+
+/** A turn starts: what it is about, from its first text (a peer's envelope; the person's prompt joins the filter). */
+async function turnStarted($: EngineInterface, turnId: string, text: string): Promise<void> {
+  const ids = new Set<string>()
+  turnIds.set(turnId, ids)
+  runningTurn = turnId
+  const sender = envelopeSender(text)
+  if (sender !== null) {
+    const id = await senderOf($, sender)
+    if (id !== null) ids.add(id)
+    return
+  }
+  const filter = (await read($, filterRef))?.sessionId ?? ''
+  if (filter !== '' && isOwnPrompt(text)) ids.add(filter)
+}
+
+/** A peer's message delivered into a running turn: that turn is about its sender too. */
+async function deliveredInto($: EngineInterface, turnId: string, text: string): Promise<void> {
+  const sender = envelopeSender(text)
+  if (sender === null) return
+  const id = await senderOf($, sender)
+  if (id !== null) turnIds.get(turnId)?.add(id)
+}
+
+/**
+ * A turn ended: its rows (the conversation's rows since the last turn, with their tool calls) are tagged with what it
+ * was about, saved, and counted "elsewhere" when the pane filters to another session.
+ */
+async function turnEnded($: EngineInterface, turnId: string): Promise<void> {
+  if (brain === null) return
+  const ids = [...(turnIds.get(turnId) ?? [])]
+  turnIds.delete(turnId)
+  if (runningTurn === turnId) runningTurn = null
+  const messages = await conversationRows($, lastRow)
+  const rowIds = [turnId]
+  for (const m of messages) {
+    if (m.uuid !== undefined) rowIds.push(m.uuid)
+    for (const t of m.toolUses) rowIds.push(t.tool_use_id)
+  }
+  lastRow = messages.at(-1)?.uuid ?? lastRow
+  if (ids.length === 0) return
+  setThread(tagTurn(thread, rowIds, ids))
+  await $.store.set(threadKey(brain), thread).catch(() => undefined)
+  await update($, threadVersionRef, v => (v ?? 0) + 1)
+  const filter = await read($, filterRef)
+  if (filter !== undefined && filter.sessionId !== '' && !ids.includes(filter.sessionId)) {
+    await update($, filterRef, f => ({ ...(f ?? NO_FILTER), elsewhere: (f?.elsewhere ?? 0) + 1 }))
+  }
 }
 
 async function fill($: EngineInterface, text: string): Promise<void> {
@@ -241,6 +399,10 @@ async function fill($: EngineInterface, text: string): Promise<void> {
 export async function brainStart($: EngineInterface): Promise<void> {
   brain = await detectBrain($).catch(() => null)
   if (brain === null) return
+  setThread(parseThread(await $.store.get(threadKey(brain)).catch(() => undefined)))
+  lastRow = (await conversationRows($, null)).at(-1)?.uuid ?? null
+  await update($, filterRef, () => NO_FILTER)
+  await update($, reachRef, () => null)
   for (const t of TOOLS) await $.tool.register({ ...t, isDeferred: false })
   await $.command.register({ name: 'fleet', description: 'The fleet pane (args: focus | digest | gc)', argumentHint: '[focus | digest | gc]' })
   await refresh($).catch(() => undefined)
@@ -281,6 +443,7 @@ export async function brainToolCall(
 ): Promise<ToolAnswer | undefined> {
   if (brain === null) return undefined
   if (TOOL_NAMES.has(e.tool)) {
+    await noteTargets($, brain, input).catch(() => undefined)
     const result = await runTool($, brain, e.tool.replace('mcp__fleet__', ''), input)
     void refresh($).catch(() => undefined)
     return { result }
@@ -291,6 +454,16 @@ export async function brainToolCall(
     return { deny: 'In the brain, start and stop sessions with fleet_start / fleet_stop (confirmed and logged), not claude on the shell.' }
   }
   return undefined
+}
+
+/** In the brain, a peer's message delivered into a running turn: that turn is about its sender too. */
+export async function brainPromptSubmit($: EngineInterface, e: { turnId?: string; text: string }): Promise<void> {
+  if (brain !== null && e.turnId !== undefined) await deliveredInto($, e.turnId, e.text).catch(() => undefined)
+}
+
+/** In the brain, a main-loop turn ended: tag its rows with the sessions it was about. */
+export async function brainTurnComplete($: EngineInterface, e: { turnId: string; agentId?: string }): Promise<void> {
+  if (brain !== null && e.agentId === undefined) await turnEnded($, e.turnId).catch(() => undefined)
 }
 
 /** In the brain, the digest rides on the first prompt after 10 minutes away. */
@@ -336,12 +509,51 @@ export function registerBrain(on: On): void {
     return { text }
   })
 
-  // The pane (SPEC §4, DECISIONS "pane rows"): a list of sessions that only selects, and one action bar under it
-  // for the selected session, bound to its id. A misclick on the list picks a row, never acts.
-  // In the focus view the pane keeps its window still (the preview stays) and moves its own list window instead: a
-  // wheel tick one item, a page key about a page. Docked, the list's own scrolling Box takes the scroll as before.
+  // The brain's conversation by session (DECISIONS "Filter"): each turn of the main loop is tagged with the sessions it
+  // is about. Turn ids, not draw order: a queued message's row can draw before the reply to the one ahead of it.
+  on('turn.start', async ($, e, next) => {
+    if (brain !== null && e.agentId === undefined) await turnStarted($, e.turnId, e.text).catch(() => undefined)
+    return next(e)
+  })
+  // prompt.submit and turn.complete: register.ts's hooks call brainPromptSubmit and brainTurnComplete.
+
+  // While filtered, a transcript row not about that session draws as nothing. Only its id is looked up, never its text.
+  on('ui.render', { component: 'UserMessage' }, ($, e, next) => threadRow($, e, () => next(e)))
+  on('ui.render', { component: 'AssistantMessage' }, ($, e, next) => threadRow($, e, () => next(e)))
+  on('ui.render', { component: 'ToolUse' }, ($, e, next) => threadRow($, e, () => next(e)))
+  on('ui.render', { component: 'TurnDuration' }, ($, e, next) => threadRow($, e, () => next(e)))
+  on('ui.render', { component: 'CommandOutput' }, ($, e, next) => threadRow($, e, () => next(e)))
+  on('ui.render', { component: 'InfoNotice' }, ($, e, next) => threadRow($, e, () => next(e)))
+  on('ui.render', { component: 'Welcome' }, ($, e, next) => threadRow($, e, () => next(e)))
+
+  // Esc on the docked pane clears the filter (and, as always, hands the keyboard back to the prompt).
+  on('ui.key', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    if (brain !== null && e.key === 'escape' && ((await read($, filterRef))?.sessionId ?? '') !== '') await showAll($)
+    return next(e)
+  })
+
+  // The pane (SPEC §4, DECISIONS "pane rows"): a list of sessions, and one action bar under it for the selected
+  // session, bound to its id. A row's press selects it (and, docked, filters the conversation to it); never acts.
+  // The keyboard ring on a row: keep it and its neighbours in the list window, so the arrows reach every session
+  // (a row outside the window isn't drawn, so the ring could not land on it).
+  on('ui.focus', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    const answer = await next(e)
+    const win = listWin
+    const key = e.element ?? ''
+    if (win === null || !key.startsWith('row-')) return answer
+    const idx = win.ids.indexOf(key.slice('row-'.length))
+    if (idx < 0) return answer
+    followSelection = false
+    let o = win.offset
+    for (const i of [idx + 1, idx - 1, idx]) if (i >= 0 && i < win.ids.length) o = ensureVisible(win.heights, o, i, win.avail)
+    if (o !== win.offset) await update($, focusOffsetRef, () => o)
+    return answer
+  })
+
+  // The pane keeps its window still and moves its own list window instead (docked and in the focus view, where the
+  // preview stays): a wheel tick one item, a page key about a page. Its marks then count sessions, not lines.
   on('ui.scroll', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
-    const win = focusWin
+    const win = listWin
     if (win === null) return next(e)
     followSelection = false
     const o = Math.min(Math.max(0, win.offset + scrollStep(e.by)), maxOffset(win.heights, win.avail))
@@ -359,19 +571,34 @@ export function registerBrain(on: On): void {
     const width = contentWidth(e.props.bodyColumns ?? 80)
     const isFocus = e.props.placement === 'full'
     const groups = [...new Set(rows.map(r => r.group))]
+    const filter = (await read($, filterRef)) ?? NO_FILTER
+    await read($, threadVersionRef) // the filtered session's count changes as its turns are tagged
+    const filtered = rows.find(r => r.sessionId === filter.sessionId) ?? null
+    const reach = await read($, reachRef)
+    const nowMs = await $.clock.now()
+    // What Open or Read just did instead of switching, for the selected session: shown in its bar, in place of the hint.
+    const noteFor = (r: PaneRow) => (reach != null && reach.sessionId === r.sessionId && nowMs - reach.at < REACH_NOTE_MS ? reach.text : '')
 
     // A card Button keeps its left column for the hover/focus bar, so a row has width - 1 to draw in.
     const rowView = (r: PaneRow, width: number) => {
       const isSelected = target?.sessionId === r.sessionId
+      // The filter shows in the docked pane only (the focus view covers the conversation it filters).
+      const isFiltered = !isFocus && filtered?.sessionId === r.sessionId
       const inner = width - 1
       const head = rowHead(r.name, r.status, inner)
       const detail = head.statusBelow ? `${r.status} · ${r.line}` : r.line
       return (
-        <Button key={`row-${r.sessionId}`} label={`${r.name}: ${r.status}`} onPress={() => selectRow($, r.sessionId)}>
+        <Button
+          key={`row-${r.sessionId}`}
+          label={`${r.name}: ${r.status}${isFiltered ? ' (filtered)' : ''}`}
+          onPress={() => (isFocus ? selectRow($, r.sessionId) : pressRow($, r.sessionId))}
+        >
           <Box flexDirection="column" width={inner}>
             <Box justifyContent="space-between" columnGap={2}>
               <Text bold color={needsColor(r)}>
-                {isSelected ? '▶ ' : '  '}
+                {/* ▶ is the selection (the bar's session); in the accent when it is also the filtered one. A filtered
+                    row not selected (picked in the focus view since) keeps an accent mark of its own. */}
+                {isSelected ? <Text {...(isFiltered ? { color: BAR_BORDER } : {})}>{'▶ '}</Text> : isFiltered ? <Text color={BAR_BORDER}>{'▸ '}</Text> : '  '}
                 {head.name}
               </Text>
               {!head.statusBelow &&
@@ -467,7 +694,17 @@ export function registerBrain(on: On): void {
               ))}
             </Box>
           )}
-          <Text dimColor>{openHint(r, width - BAR_CHROME)}</Text>
+          {noteFor(r) === '' ? (
+            <Text dimColor>{openHint(r, width - BAR_CHROME)}</Text>
+          ) : (
+            <Box key="reach" flexDirection="column">
+              {wrapText(noteFor(r), width - BAR_CHROME, 2).map((line, i) => (
+                <Text key={`reach-${i}`} color="warning">
+                  {line}
+                </Text>
+              ))}
+            </Box>
+          )}
           {layout.lines.map((ids, i) => {
             const line = (
               <Box key={`bar-line-${i}`} columnGap={layout.gap}>
@@ -508,6 +745,55 @@ export function registerBrain(on: On): void {
         </Box>
       </Box>
     )
+    // The line under the docked header: how to filter, or what the conversation is filtered to and how to undo it.
+    const filterView = (width: number) => {
+      if (rows.length === 0 && filter.sessionId === '') return null
+      const name = filter.sessionId === '' ? '' : (filtered?.name ?? 'a session no longer listed')
+      const line = filterLine({ name, turns: thread.turns[filter.sessionId] ?? 0, elsewhere: filter.elsewhere }, width)
+      if (name === '') {
+        return (
+          <Text key="filter" dimColor>
+            {line.lead}
+          </Text>
+        )
+      }
+      const label = 'Filtered:'
+      const showAllButton = <Button key="show-all" label={SHOW_ALL} onPress={() => showAll($)} />
+      const head = (
+        <Text key="filter-head">
+          <Text bold color={BAR_BORDER}>
+            {label}
+          </Text>
+          {line.lead.slice(label.length)}
+          {line.tail !== '' && <Text color="warning">{line.tail}</Text>}
+        </Text>
+      )
+      if (line.below !== null) {
+        return (
+          <Box key="filter" flexDirection="column">
+            {head}
+            <Box key="filter-below" columnGap={1}>
+              {line.below !== '' && <Text>{line.below}</Text>}
+              {line.below !== '' && <Text dimColor>·</Text>}
+              {showAllButton}
+            </Box>
+          </Box>
+        )
+      }
+      return (
+        <Box key="filter" columnGap={1}>
+          {head}
+          <Text dimColor>·</Text>
+          {showAllButton}
+        </Box>
+      )
+    }
+    /** The filter line's rows as drawn: none, one, or two when the name takes the first. */
+    const filterRows = (width: number) => {
+      if (rows.length === 0 && filter.sessionId === '') return 0
+      const name = filter.sessionId === '' ? '' : (filtered?.name ?? 'a session no longer listed')
+      return filterLine({ name, turns: thread.turns[filter.sessionId] ?? 0, elsewhere: filter.elsewhere }, width).below === null ? 1 : 2
+    }
     const selfView = (width: number) =>
       self !== '' && (
         <Box key="self" borderStyle="round" borderColor="warning" paddingX={1}>
@@ -516,26 +802,6 @@ export function registerBrain(on: On): void {
           </Text>
         </Box>
       )
-    // `scroll`: the list is the part that scrolls (header and bar stay); not in the focus view, where the preview
-    // sits beside it and a scrolling Box may have nothing beside it, so the whole pane scrolls there.
-    const listView = (width: number, scroll: boolean) => (
-      <Box key="list" flexDirection="column" {...(scroll ? { overflowY: 'scroll' as const } : {})}>
-        {rows.length === 0 && <Text dimColor>No other live sessions.</Text>}
-        {groups.map(label => {
-          const inGroup = rows.filter(r => r.group === label)
-          return (
-            <Box key={`group-${label}`} flexDirection="column" marginTop={1}>
-              <Text bold dimColor>
-                {clip(`${label} · ${inGroup.length}${label === 'Review' ? ` · ${REVIEW_HINT}` : ''}`, width)}
-              </Text>
-              <Box flexDirection="column" rowGap={1}>
-                {inGroup.map(r => rowView(r, width))}
-              </Box>
-            </Box>
-          )
-        })}
-      </Box>
-    )
     // The focus view's left side: the selected session from its card, then its bar (result, how to open it, actions).
     const previewView = (width: number) => (
       <Box key="preview" flexDirection="column" width={width}>
@@ -571,13 +837,14 @@ export function registerBrain(on: On): void {
       const selectedIdx = target === null ? -1 : items.findIndex(i => i.kind === 'row' && i.row.sessionId === target.sessionId)
       const offset = followSelection ? ensureVisible(heights, stored, selectedIdx, fit) : stored
       const n = windowCount(heights, offset, fit)
-      focusWin = { heights, avail: fit, ids: items.map(i => (i.kind === 'row' ? i.row.sessionId : null)), offset }
+      listWin = { heights, avail: fit, ids: items.map(i => (i.kind === 'row' ? i.row.sessionId : null)), offset }
       const sessions = (from: number, to: number) => items.slice(from, to).filter(i => i.kind === 'row').length
       const above = sessions(0, offset)
       const below = sessions(offset + n, items.length)
       return (
         <Box key="list" flexDirection="column">
-          <Text dimColor>{above > 0 ? `↑ ${above} more` : ' '}</Text>
+          {/* An empty mark keeps its row as a Box: a Text space drew one cell of the pane's background. */}
+          {above > 0 ? <Text dimColor>{`↑ ${above} more`}</Text> : <Box key="above" height={1} />}
           {rows.length === 0 && <Text dimColor>No other live sessions.</Text>}
           {items.slice(offset, offset + n).map(item =>
             item.kind === 'group' ? (
@@ -592,7 +859,7 @@ export function registerBrain(on: On): void {
               </Box>
             ),
           )}
-          <Text dimColor>{below > 0 ? `↓ ${below} more` : ' '}</Text>
+          {below > 0 ? <Text dimColor>{`↓ ${below} more`}</Text> : <Box key="below" height={1} />}
         </Box>
       )
     }
@@ -608,7 +875,7 @@ export function registerBrain(on: On): void {
             {headerView(w)}
             {selfView(w)}
             <Box marginTop={1}>{previewView(w)}</Box>
-            {await focusList(w, bodyRows - chrome(w) - 1 - previewRows(target, w))}
+            {await focusList(w, bodyRows - chrome(w) - 1 - previewRows(target, w, target === null || noteFor(target) === '' ? 1 : wrapText(noteFor(target), w - BAR_CHROME, 2).length))}
           </Box>
         )
       }
@@ -623,17 +890,49 @@ export function registerBrain(on: On): void {
         </Box>
       )
     }
-    focusWin = null
-
+    // Docked: the same list window, so its marks count sessions (a scrolling Box's own mark counts lines), sized to the
+    // rows the header, the filter line and the bar leave.
+    const bodyRows = e.props.scroll?.bodyRows ?? 40
+    const headerRows = header.length + HEADER_BUTTONS <= width ? 1 : 2
+    const note = target === null ? '' : noteFor(target)
+    const noteLines = note === '' ? 1 : wrapText(note, width - BAR_CHROME, 2).length
+    const used = headerRows + filterRows(width) + (self === '' ? 0 : 3) + (rows.length > 0 ? barHeight(target, width, false, noteLines) : 0)
     return (
       <Box flexDirection="column" width={width}>
         {headerView(width)}
+        {filterView(width)}
         {selfView(width)}
-        {listView(width, true)}
+        {await focusList(width, bodyRows - used)}
         {rows.length > 0 && bar(target, width)}
       </Box>
     )
   })
+}
+
+/**
+ * A transcript row while the conversation is filtered: drawn as the host draws it, or as nothing when it isn't about
+ * the filtered session (thread.ts isShown). It reads the row's id and, on a peer's message, its sender's name only.
+ */
+async function threadRow<E extends { component: string; requestId: string; props: unknown }, R>(
+  $: EngineInterface,
+  e: E,
+  draw: () => Promise<R>,
+): Promise<R | ReturnType<typeof emptyRow>> {
+  if (brain === null) return draw()
+  const filter = (await read($, filterRef))?.sessionId ?? ''
+  if (filter === '') return draw()
+  await read($, threadVersionRef) // drawn again when rows are tagged
+  const props = (e.props ?? {}) as { origin?: { kind?: string }; from?: { name?: string } }
+  const peerName = e.component === 'UserMessage' && props.origin?.kind === 'peer' ? (props.from?.name ?? '') : undefined
+  const peer = peerName === undefined ? null : await peerRowId($, peerName)
+  const running = runningTurn === null ? null : (turnIds.get(runningTurn) ?? null)
+  if (isShown({ component: e.component, requestId: e.requestId, peerName }, filter, { tags: tagMap, running, peerId: () => peer })) return draw()
+  return emptyRow($, e)
+}
+
+function emptyRow($: EngineInterface, e: unknown) {
+  const { Box } = $.ui.resolve(e as Parameters<EngineInterface['ui']['resolve']>[0])
+  return <Box />
 }
 
 /** A name's color: red when it blocks on you (permission, error), yellow for a question, blue for a finish to review. */

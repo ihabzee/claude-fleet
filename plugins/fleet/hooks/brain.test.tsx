@@ -280,13 +280,14 @@ const MORE = [
 ].map(([id, name, state, folder], i) => ({ id, sessionId: `${id}-x`, name, kind: 'background', state, status: state === 'working' ? 'busy' : 'idle', pid: 100 + i, cwd: `/Users/me/php/${folder}`, startedAt: NOW - i * 60_000 }))
 const FLEET14 = [...AGENTS, ...MORE] // 14 sessions and the brain
 
-const paneAt = (columns: number) =>
+// Tall by default, so the whole list is drawn; a short one tests the list window.
+const paneAt = (columns: number, bodyRows = 120) =>
   ({
     plugin: 'fleet',
     component: 'Pane',
     requestId: 'fleet',
     surface: 'terminal',
-    props: { title: 'Fleet', isFocused: true, bodyColumns: columns, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
+    props: { title: 'Fleet', isFocused: true, bodyColumns: columns, placement: 'dock', scroll: { offset: 0, bodyRows }, view: {} },
   }) as never
 
 type Found = { key: string | undefined }
@@ -651,4 +652,210 @@ test('helpers: launch output, marker, slugs, the shell pattern, worktree problem
     '1 commit(s) on no other branch and no remote: abc123 wip',
   ])
   expect(worktreeProblems('', '')).toEqual([])
+})
+
+// --- the conversation filter (DECISIONS "Filter") ---------------------------------------------------------------------
+
+/** The brain's conversation as `$.session.messages` gives it, by uuid; `after` reads on from one, `last` the newest. */
+function conversation(on: On) {
+  const rows: { role: 'user' | 'assistant'; text: string; uuid: string; toolUses: { tool_use_id: string; tool: string }[] }[] = []
+  on('prompt.submit', ($, e) => ({ text: e.text }) as never)
+  on('turn.start', ($, e) => ({ turnId: e.turnId }) as never)
+  on('turn.complete', () => ({ text: 'ok' }) as never)
+  on('session.messages', ($, e) => {
+    const q = e as { after?: string; last?: number }
+    if (q.after !== undefined) return { value: rows.slice(rows.findIndex(r => r.uuid === q.after) + 1) } as never
+    return { value: rows.slice(-(q.last ?? rows.length)) } as never
+  })
+  return {
+    rows,
+    add: (role: 'user' | 'assistant', uuid: string, tools: string[] = []) =>
+      rows.push({ role, text: 'not read', uuid, toolUses: tools.map(t => ({ tool_use_id: t, tool: 'Bash' })) }),
+  }
+}
+const peer = (pid: number, name: string, body: string) => `<cross-session-message from="uds:/tmp/cc-socks/${pid}.sock" from-name="${name}">\n${body}`
+/** A found element's text: a Text's own, else every string under it. */
+const textOf = (el: unknown): string => {
+  const e = el as { text?: unknown; children?: unknown } | undefined
+  if (e === undefined) return ''
+  if (typeof e.text === 'string') return e.text
+  if (Array.isArray(e.children)) return e.children.map(textOf).join('')
+  return allText(e.children ?? '')
+}
+const done = (turnId: string) => ({ turnId, reason: 'answer', answer: 'ok', durationMs: 1, isAborted: false }) as never
+type Kit = { ui: { mount: (t: never) => Promise<{ drawn: () => Promise<unknown>; unmount: () => Promise<unknown> }> } }
+/** Whether a transcript row draws while filtered: a hidden one is an empty Box. */
+async function draws($: Kit, component: string, requestId: string, props: Record<string, unknown> = {}) {
+  const ui = await $.ui.mount({ plugin: 'fleet', component, requestId, surface: 'terminal', props: { text: 'x', ...props } } as never)
+  const tree = (await ui.drawn()) as { type?: string; children?: unknown[] }
+  await ui.unmount()
+  return !(tree.type === 'Box' && (tree.children ?? []).length === 0)
+}
+
+test('a docked row press filters the conversation to that session; again, or Show all, shows everything', async ($, on) => {
+  const w = world(on, { agents: FLEET14 })
+  await $.session.start(START)
+  const ui = await $.ui.mount(paneAt(110))
+  const line = async () => textOf(await ui.find({ key: 'filter' }))
+  const hint = async () => (await ui.find({ type: 'Text', text: 'Click a session to show only its messages on the left' })) !== undefined
+  expect(await hint()).toBe(true)
+  await ui.press({ key: 'row-eeee5555-x' })
+  expect(await line()).toBe('Filtered: EM security review · nothing from it yet·Show all')
+  expect(await ui.find({ key: 'show-all' })).toBeDefined()
+  // The filtered row is selected and its bar shows; nothing opened in the full window.
+  expect(actions(await ui.findAll({ type: 'Button' })).every(a => a[1] === 'eeee5555-x')).toBe(true)
+  expect(w.opened.filter(o => o['placement'] === 'full')).toEqual([])
+  // Its row again: everything.
+  await ui.press({ key: 'row-eeee5555-x' })
+  expect(await hint()).toBe(true)
+  expect(await ui.find({ key: 'show-all' })).toBeUndefined()
+  // Show all. (Esc on the pane, a ui.key event the kit can't raise, is checked in the rig: docs/TESTING.md.)
+  await ui.press({ key: 'row-ffff6666-x' })
+  await ui.press({ key: 'show-all' })
+  expect(await ui.find({ key: 'show-all' })).toBeUndefined()
+  // The bar's buttons don't filter.
+  await ui.press({ key: 'msg-ffff6666-x' })
+  expect(w.filled.at(-1)).toBe('Tell "Data dictionary diff": ')
+  expect(await ui.find({ key: 'show-all' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test("filtered, the brain's rows show only that session's thread, tagged by turn, and the rest counts as elsewhere", async ($, on) => {
+  const w = world(on, { agents: FLEET14, answer: 'Cancel' })
+  const c = conversation(on)
+  await $.session.start(START)
+  // test-a (pid 11) messages the brain: its turn's reply and tool call join test-a's thread.
+  await $.prompt.submit({ text: peer(11, 'test-a', 'tests pass'), wait: false, origin: { kind: 'peer' } } as never)
+  await $.turn.start({ text: peer(11, 'test-a', 'tests pass'), turnId: 't1' } as never)
+  c.add('assistant', 'a1', ['tu1'])
+  await $.turn.complete(done('t1'))
+  // Jen request (pid 4, a window) asks something: its own thread.
+  await $.turn.start({ text: peer(4, 'Jen request', 'which queue?'), turnId: 't2' } as never)
+  c.add('assistant', 'a2')
+  await $.turn.complete(done('t2'))
+  // The person's own question, unfiltered: about no one.
+  await $.turn.start({ text: 'what needs me?', turnId: 't3' } as never)
+  c.add('user', 'u3')
+  c.add('assistant', 'a3')
+  await $.turn.complete(done('t3'))
+  // The person asks to message Jen: a turn that sends to it is about it.
+  await $.turn.start({ text: 'tell Jen the queue is B', turnId: 't4' } as never)
+  await $.tool.call(fleetTool('fleet_send', { target: 'Jen request', text: 'queue B' }))
+  c.add('user', 'u4')
+  c.add('assistant', 'a4', ['tu4'])
+  await $.turn.complete(done('t4'))
+
+  const ui = await $.ui.mount(paneAt(110))
+  await ui.press({ key: 'row-aaaa1111-x' })
+  const line = async () => textOf(await ui.find({ key: 'filter' }))
+  expect(await line()).toBe('Filtered: test-a · 1 message·Show all')
+  expect(await draws($, 'UserMessage', 'p1', { origin: { kind: 'peer' }, from: { name: 'test-a' } })).toBe(true)
+  expect(await draws($, 'AssistantMessage', 'a1')).toBe(true)
+  expect(await draws($, 'ToolUse', 'tu1', { tool: 'Bash', tool_use_id: 'tu1' })).toBe(true)
+  expect(await draws($, 'UserMessage', 'p2', { origin: { kind: 'peer' }, from: { name: 'Jen request' } })).toBe(false)
+  for (const id of ['a2', 'u3', 'a3', 'u4', 'a4']) expect(await draws($, 'AssistantMessage', id)).toBe(false)
+  expect(await draws($, 'Welcome', 'welcome')).toBe(false)
+
+  // While filtered to test-a, what the person types joins test-a's thread (live while it runs, then tagged).
+  await $.turn.start({ text: 'ask it to rerun them', turnId: 't5' } as never)
+  expect(await draws($, 'ToolUse', 'tu5-live', { tool: 'Bash', tool_use_id: 'tu5-live' })).toBe(true)
+  c.add('user', 'u5')
+  c.add('assistant', 'a5')
+  await $.turn.complete(done('t5'))
+  expect(await draws($, 'AssistantMessage', 'a5')).toBe(true)
+  // Jen writes again: hidden, counted elsewhere. test-a's message delivered into Jen's running turn joins test-a too.
+  await $.turn.start({ text: peer(4, 'Jen request', 'and the other one?'), turnId: 't6' } as never)
+  await $.prompt.submit({ text: peer(11, 'test-a', 'rerun done'), wait: false, turnId: 't6', origin: { kind: 'peer' } } as never)
+  c.add('assistant', 'a6')
+  await $.turn.complete(done('t6'))
+  expect(await draws($, 'AssistantMessage', 'a6')).toBe(true) // about both
+  await $.turn.start({ text: peer(4, 'Jen request', 'thanks'), turnId: 't7' } as never)
+  c.add('assistant', 'a7')
+  await $.turn.complete(done('t7'))
+  expect(await draws($, 'AssistantMessage', 'a7')).toBe(false)
+  expect(await line()).toBe('Filtered: test-a · 3 messages · 1 new elsewhere·Show all')
+
+  // Switched to Jen: its thread, the send to it included.
+  await ui.press({ key: 'row-cccc3333-x' })
+  for (const id of ['a2', 'u4', 'a4', 'tu4', 'a6', 'a7']) expect(await draws($, 'AssistantMessage', id)).toBe(true)
+  for (const id of ['a1', 'a3', 'a5']) expect(await draws($, 'AssistantMessage', id)).toBe(false)
+  // Show all: everything draws.
+  await ui.press({ key: 'show-all' })
+  for (const id of ['a1', 'a2', 'a3', 'welcome']) expect(await draws($, 'AssistantMessage', id)).toBe(true)
+
+  // Kept for a reload: row and tool ids to session ids, and turn counts; never a message's text.
+  const kept = JSON.stringify(w.store.get('thread:brain-x'))
+  expect(kept).toContain('"a1",["aaaa1111-x"]')
+  expect(kept).not.toContain('not read')
+  expect(kept).not.toContain('tests pass')
+  expect(kept).not.toContain('queue B')
+  await ui.unmount()
+})
+
+test("in an attached brain Open and Read say in the bar what they did, docked and in the focus view; Read doesn't mark seen", async ($, on) => {
+  const w = world(on, { agents: FLEET14, attachExit: 1 })
+  w.store.set('card:dddd4444-x', finishedCard())
+  await $.session.start(START)
+  const ui = await $.ui.mount(paneAt(110))
+  const bar = async () => allText((await ui.find({ key: 'bar' }))?.children ?? '')
+  await ui.press({ key: 'row-eeee5555-x' })
+  await ui.press({ key: 'open-eeee5555-x' })
+  await w.clock.settle()
+  expect(await bar()).toContain('Copied: claude attach eeee5555. Paste it in a new terminal tab to open it.')
+  // Read on a finished one: copied, says it stays in Review, not seen.
+  await ui.press({ key: 'row-dddd4444-x' })
+  expect(await bar()).not.toContain('Copied')
+  await ui.press({ key: 'read-dddd4444-x' })
+  await w.clock.settle()
+  expect(await bar()).toContain('Copied: claude attach dddd4444. Paste it in a new terminal tab to open it. It stays in Review until you')
+  expect(w.store.get('seen')).toBeUndefined()
+  await ui.unmount()
+  // The focus view's bar says it too (a toast hid under it).
+  const focus = await $.ui.mount(focusAt(200))
+  expect(allText((await focus.find({ key: 'bar' }))?.children ?? '')).toContain('Paste it in a new terminal tab')
+  await focus.unmount()
+  // A few minutes on, the bar is back to its hint.
+  await w.clock.advance(4 * 60 * 1000)
+  const later = await $.ui.mount(paneAt(110))
+  expect(allText((await later.find({ key: 'bar' }))?.children ?? '')).toContain('Read: this terminal switches to it')
+  await later.unmount()
+})
+
+test("the list window's marks count hidden sessions, docked and in the focus view", async ($, on) => {
+  world(on, { agents: FLEET14 })
+  await $.session.start(START)
+  for (const mount of [paneAt(110, 30), focusShort(200, 24)]) {
+    const ui = await $.ui.mount(mount)
+    const shown = (await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('row-')).length
+    expect(shown).toBeGreaterThan(0)
+    expect(shown).toBeLessThan(14) // a short pane: the window hides some
+    const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+    const below = texts.map(t => /^↓ (\d+) more$/.exec(t)?.[1]).find(Boolean)
+    const above = texts.map(t => /^↑ (\d+) more$/.exec(t)?.[1]).find(Boolean)
+    expect(below).toBeDefined()
+    // Sessions, not lines: shown + above + below is the whole fleet.
+    expect(shown + Number(above ?? 0) + Number(below ?? 0)).toBe(14)
+    await ui.unmount()
+  }
+})
+
+test('one ▶, the selection; a filtered row picked away from in the focus view keeps its own mark, docked only', async ($, on) => {
+  world(on, { agents: FLEET14 })
+  await $.session.start(START)
+  const dock = await $.ui.mount(paneAt(110))
+  await dock.press({ key: 'row-eeee5555-x' })
+  const marks = async (ui: { findAll: (q: { type: string }) => Promise<{ text: string }[]> }) =>
+    (await ui.findAll({ type: 'Text' })).map(t => t.text).filter(t => t === '▶ ' || t === '▸ ')
+  expect(await marks(dock)).toEqual(['▶ ']) // selected and filtered: one mark
+  await dock.unmount()
+  // In the focus view another pick: one ▶ there, no filter mark (it covers the conversation it filters).
+  const focus = await $.ui.mount(focusAt(200))
+  await focus.press({ key: 'row-ffff6666-x' })
+  expect(await marks(focus)).toEqual(['▶ '])
+  await focus.unmount()
+  // Back docked: ▶ on the selection, ▸ on the filtered row, and the line still names it.
+  const back = await $.ui.mount(paneAt(110))
+  expect((await marks(back)).sort()).toEqual(['▶ ', '▸ '])
+  expect(textOf(await back.find({ key: 'filter' }))).toContain('Filtered: EM security review')
+  await back.unmount()
 })

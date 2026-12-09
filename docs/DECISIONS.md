@@ -109,6 +109,11 @@ pane's **Run claude attach** button is the empirical test.
 **Path:** **Open** copies `claude attach <name>` with `$.ui.copy` and says "copied; press ← then pick it, or paste".
 Native agent view (←) is the switch path, as the spec's fallback says.
 
+**Update (2026-12-08, "Filter"):** `$.process.run(['claude', 'attach', id], { terminal: true })` does switch, but the
+host hands a terminal over only in an interactive session on this machine. In a background brain viewed with
+`claude attach` (the person's) it rejects, and still no other way exists. So there Open and Read copy the command and
+the **bar** says so (a toast alone hid under the focus view).
+
 ### S6 — SendMessage and resume: yes
 
 - A SendMessage from the dev session (auto mode) to a background session in default mode was **not held**. The
@@ -524,3 +529,26 @@ them through the brain first, and they approved it as written.
   docked pane.
   After the review fixes: a long list in a 30-row window, wheel-scrolled and a row picked, with the preview still in
   place ([shot](pane/focus-scrolled.png)); the stacked view keeps the pick in view after a resize.
+
+## Filter: a click on a session shows only its messages (2026-12-08)
+
+The whole record (cause, host facts, design, verification, screenshots): [decisions/filter.md](decisions/filter.md).
+This file is long; new sections go under `decisions/`.
+
+- **Why.** PR #7 (a docked click opened the focus view) got the person stuck: their brain is a background session
+  viewed with `claude attach`, where Open can't switch and its toast hid under the full view. They asked instead for
+  the docked layout to stay and a click to filter the brain's conversation. Plan and mockups approved first.
+- **PR #7 reverted.** A docked row's press (click or Enter) selects it and filters the conversation to it; again,
+  `[ Show all ]` or Esc shows everything. `[ Focus ]` and `/fleet focus` stay; there a pick only previews.
+- **Tagged by turn, not draw order.** A row is about S when it is S's message (envelope socket pid, else a unique name),
+  in a turn S's message started or was delivered into, in a turn whose fleet tool names S, or typed while filtered
+  to S. Rows drawn while a turn runs show when that turn is about S.
+- **The pane line:** `Filtered: <name> · N messages · N new elsewhere · [ Show all ]`, on two lines when narrow;
+  `▶` is the selection, `▸` a filtered row not selected.
+- **Open and Read where this terminal can't switch:** the bar says `Copied: claude attach <id>. Paste it in a new
+  terminal tab to open it.` (Read: it stays in Review). Read marks seen only after a real attach.
+- **Docked list window:** its marks count hidden sessions, not lines.
+- **Privacy:** ids only (message and tool ids to session ids, turn counts), never text; the newest 1,000 rows in the
+  store under `thread:<brain id>`.
+- **Can't:** hide the host's command echo and `∷` notices; tag history from before this (peer messages aren't in
+  `session.messages`).
