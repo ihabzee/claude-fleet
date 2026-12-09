@@ -348,13 +348,13 @@ async function turnStarted($: EngineInterface, turnId: string, text: string): Pr
   turnIds.set(turnId, ids)
   runningTurn = turnId
   const sender = envelopeSender(text)
+  const filter = (await read($, filterRef))?.sessionId ?? ''
   if (sender !== null) {
     const id = await senderOf($, sender)
     if (id !== null) ids.add(id)
-    return
-  }
-  const filter = (await read($, filterRef))?.sessionId ?? ''
-  if (filter !== '' && isOwnPrompt(text)) ids.add(filter)
+  } else if (filter !== '' && isOwnPrompt(text)) ids.add(filter)
+  // Rows of this turn may have drawn before its sessions were known (the sender resolves after a `claude agents`).
+  if (filter !== '' && ids.has(filter)) await update($, threadVersionRef, v => (v ?? 0) + 1)
 }
 
 /** A peer's message delivered into a running turn: that turn is about its sender too. */
@@ -362,7 +362,9 @@ async function deliveredInto($: EngineInterface, turnId: string, text: string): 
   const sender = envelopeSender(text)
   if (sender === null) return
   const id = await senderOf($, sender)
-  if (id !== null) turnIds.get(turnId)?.add(id)
+  if (id === null) return
+  turnIds.get(turnId)?.add(id)
+  if (((await read($, filterRef))?.sessionId ?? '') === id) await update($, threadVersionRef, v => (v ?? 0) + 1)
 }
 
 /**

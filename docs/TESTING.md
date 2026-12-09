@@ -122,7 +122,8 @@ each added to `out/agents.json` with its real `pid`. Clicks are SGR mouse events
 
 Before (main): a docked click opened the focus view, and Open there showed nothing. After: a click filtered the
 left to that session (others' messages and the person's prompt hidden), another peer's message while filtered was
-hidden and counted, Esc on the pane (after a click on it) and Enter on a row toggled it, Open and Read said
+hidden and counted, Esc (once the pane held the keyboard: a click on its header text; not right after a row
+click) and Enter on a row toggled it, Open and Read said
 "Copied: …" in the bar docked and in the focus view, and the tags survived `/reload-plugins` and a `claude stop`
 then `claude attach`. Esc can't be driven in the unit kit (no `ui.key` raiser), so it is checked here.
 

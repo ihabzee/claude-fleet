@@ -138,7 +138,7 @@ finished, then longest wait first. `needsMe` never carries command text (it can 
     return. A quiet **Dismiss** clears it without opening it. A **click on a session** (or Enter on it) **filters the
     brain's own conversation** on the left to that session: its messages, the brain's replies, and turns that send to
     it; the line under the header says `Filtered: <name> · N messages · N new elsewhere · [ Show all ]`, and the same
-    row again, Show all or Esc shows everything (DECISIONS "Filter"). Where this terminal can't switch (a background
+    row again or Show all shows everything (Esc too while the pane holds the keyboard; DECISIONS "Filter"). Where this terminal can't switch (a background
     brain viewed with `claude attach`), Open and Read copy `claude attach <id>` and the bar says so. **Focus**
     (`[ Focus ]` or `/fleet focus`) opens the pane in
     the whole window: the list on the right, a card-only preview of the selected session on the left (DECISIONS "Focus"). When the brain itself waits on you (question, permission, error), a line at the top says so. The bar is bound to the session id (DECISIONS "Pane rows"). A pane opened automatically only appears when the terminal is at

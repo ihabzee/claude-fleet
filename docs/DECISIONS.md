@@ -538,8 +538,8 @@ This file is long; new sections go under `decisions/`.
 - **Why.** PR #7 (a docked click opened the focus view) got the person stuck: their brain is a background session
   viewed with `claude attach`, where Open can't switch and its toast hid under the full view. They asked instead for
   the docked layout to stay and a click to filter the brain's conversation. Plan and mockups approved first.
-- **PR #7 reverted.** A docked row's press (click or Enter) selects it and filters the conversation to it; again,
-  `[ Show all ]` or Esc shows everything. `[ Focus ]` and `/fleet focus` stay; there a pick only previews.
+- **PR #7 reverted.** A docked row's press (click or Enter) selects it and filters the conversation to it; again or
+  `[ Show all ]` shows everything, and Esc too while the pane holds the keyboard (not right after a row click). `[ Focus ]` and `/fleet focus` stay; there a pick only previews.
 - **Tagged by turn, not draw order.** A row is about S when it is S's message (envelope socket pid, else a unique name),
   in a turn S's message started or was delivered into, in a turn whose fleet tool names S, or typed while filtered
   to S. Rows drawn while a turn runs show when that turn is about S.
@@ -550,5 +550,5 @@ This file is long; new sections go under `decisions/`.
 - **Docked list window:** its marks count hidden sessions, not lines.
 - **Privacy:** ids only (message and tool ids to session ids, turn counts), never text; the newest 1,000 rows in the
   store under `thread:<brain id>`.
-- **Can't:** hide the host's command echo and `∷` notices; tag history from before this (peer messages aren't in
+- **Can't:** hide the host's command echo, `∷` notices and the newest turn's duration line; tag history from before this (peer messages aren't in
   `session.messages`).

@@ -758,6 +758,7 @@ test("filtered, the brain's rows show only that session's thread, tagged by turn
 
   // While filtered to test-a, what the person types joins test-a's thread (live while it runs, then tagged).
   await $.turn.start({ text: 'ask it to rerun them', turnId: 't5' } as never)
+  expect(await draws($, 'UserMessage', 'u5', { origin: { kind: 'composer' } })).toBe(true) // the prompt, mid-turn
   expect(await draws($, 'ToolUse', 'tu5-live', { tool: 'Bash', tool_use_id: 'tu5-live' })).toBe(true)
   c.add('user', 'u5')
   c.add('assistant', 'a5')

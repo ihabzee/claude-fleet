@@ -37,10 +37,13 @@ own conversation** to that session. They approved a plan with mockups (rig probe
   by draw order gave session A's reply to session B (seen with the probe).
 - **`$.session.messages`** lists the person's prompts, the brain's replies (with their `toolUses`) and tool results by
   uuid, and reads on `{ after: uuid }`. **Peer messages are not in it**, so old history can't be tagged after the fact.
-- **It can't hide** the host's own rows: the slash-command echo (`❯ /fleet`) and notices such as `∷ <plugin>: its …
-  hook was skipped` and `∷ fleet: reloaded`. A click types no command, so only notices stay.
+- **It can't hide** the host's own rows: the slash-command echo (`❯ /fleet`), notices such as `∷ <plugin>: its …
+  hook was skipped` and `∷ fleet: reloaded`, and the newest turn's `Brewed for 4s · done 4:40 PM` line (logged: the
+  hook hid every TurnDuration row it was handed, and that one still drew). Older duration lines hide. A click types
+  no command, so only notices and that one line stay.
 - **No "N hidden" marker** can go inside the transcript. Counts go in the pane.
-- **Keys.** `ui.key` hears Esc on the pane while it holds the keyboard (a click on the pane takes it). The focus ring
+- **Keys.** `ui.key` hears Esc on the pane only while the pane holds the keyboard. A click on a row did not leave the
+  keyboard there (Esc right after it did nothing); a click on the pane's header text did. The focus ring
   goes by position: a Button added above the rows moves it onto the next row (seen: a second Enter filtered the
   neighbour), so fleet puts it back with `$.ui.focus` after the redraw.
 - **No other way to switch sessions** from an attached client: nothing on `$` attaches another session, and
@@ -49,7 +52,8 @@ own conversation** to that session. They approved a plan with mockups (rig probe
 ## Decision
 
 **A row's press in the docked pane** (a click, or Enter on it) selects it and filters the brain's conversation to that
-session. The same row again, `[ Show all ]`, or Esc on the pane shows everything. Another row switches. The pane
+session. The same row again or `[ Show all ]` shows everything, always; Esc does too while the pane holds the
+  keyboard (not right after a click on a row, which leaves it at the prompt). Another row switches. The pane
 stays docked; the focus view opens only from `[ Focus ]` or `/fleet focus`, and there a pick only changes the preview.
 
 **The line under the header** (`thread.ts` `filterLine`):
@@ -110,7 +114,10 @@ transcripts are never read.
   - a click on a session: [filtered, 200](../pane/filter-filtered-wide.png), only its message and the reply, the
     other peer's and the person's prompt hidden, and [110](../pane/filter-filtered-narrow.png);
   - another session's message while filtered: [hidden, "1 new elsewhere"](../pane/filter-elsewhere-wide.png);
-  - Esc on the pane cleared it; Enter on a row toggled the same row four times (after the ring fix);
+  - Esc cleared it once the pane held the keyboard (after a click on its header text; right after a row click it
+    did nothing); Enter on a row toggled the same row four times (after the ring fix);
+  - what the person typed while filtered, and the reply, stayed visible during and after the turn; a new peer
+    (`test-peer-g`) resolved by its pid and its thread filtered alone;
   - [Open docked](../pane/filter-open-copied-dock.png) and [Read in the focus view](../pane/filter-read-copied-focus.png)
     said what happened in the bar; Review still 3 (not seen);
   - [▶ and ▸](../pane/filter-marks-dock.png) after a pick in the focus view;
