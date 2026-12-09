@@ -32,7 +32,7 @@ type World = {
   clock: ReturnType<typeof mock.clock>
 }
 
-function world(on: On, opts: { answer?: string; policy?: unknown; agents?: unknown[]; attachExit?: number } = {}): World {
+function world(on: On, opts: { answer?: string; policy?: unknown; agents?: unknown[]; attachExit?: number; brainKind?: string } = {}): World {
   const files = new Map<string, string>([
     [`${HOME}/.fleet-brain`, '{"pluginDirs": []}'],
     [`${HOME}/policy.json`, JSON.stringify(opts.policy ?? POLICY)],
@@ -49,7 +49,7 @@ function world(on: On, opts: { answer?: string; policy?: unknown; agents?: unkno
   on('session.id', () => ({ value: 'brain-x' }))
   on('session.root', () => ({ value: HOME }))
   on('session.cwd', () => ({ value: HOME }))
-  on('env.get', () => ({ value: 'bg' }))
+  on('env.get', ($, e) => ({ value: (e as { name?: string }).name === 'CLAUDE_CODE_SESSION_KIND' ? (opts.brainKind ?? 'bg') : 'bg' }) as never)
   on('fs.exists', ($, e) => ({ value: files.has(e.path as string) }) as never)
   on('fs.stat', ($, e) => ({ value: { kind: 'file', size: (files.get(e.path as string) ?? '').length, mtimeMs: 0, isLink: false } }) as never)
   on('fs.rename', ($, e) => {
@@ -73,6 +73,8 @@ function world(on: On, opts: { answer?: string; policy?: unknown; agents?: unkno
     if (argv[0] === 'claude' && argv[1] === 'agents') return { value: { exitCode: 0, stdout: JSON.stringify(w.agents), stderr: '' } } as never
     if (argv[0] === 'claude' && (argv[1] === 'stop' || argv[1] === 'rm')) return { value: { exitCode: 0, stdout: 'ok', stderr: '' } } as never
     // `claude attach` returns when the person comes back; exit 0 means it really attached.
+    // -1: no terminal to hand over (a background brain), as the host rejects `terminal: true` there.
+    if (argv[0] === 'claude' && argv[1] === 'attach' && w.attachExit === -1) throw new Error('no terminal to hand over')
     if (argv[0] === 'claude' && argv[1] === 'attach') return { value: { exitCode: w.attachExit, stdout: '', stderr: '' } } as never
     return { value: { exitCode: 1, stdout: '', stderr: '' } } as never
   })
@@ -390,8 +392,8 @@ test("the brain's own question shows at the top of its pane; a finish doesn't; t
   await $.session.start(START)
   const ui = await $.ui.mount(paneAt(110))
   expect((await ui.find({ key: 'self' }))?.text).toBe('This brain needs you (question, 3m): answer below.')
-  // The bar says how to get to the selected session.
-  expect(await ui.find({ type: 'Text', text: 'Open: this terminal switches to it; ← then Esc comes back here · or: claude attach aaaa1111' })).toBeDefined()
+  // The bar says how to get to the selected session: from a background brain, Open copies the command.
+  expect(await ui.find({ type: 'Text', text: 'Open: copies claude attach aaaa1111 to paste in a new terminal tab' })).toBeDefined()
   await ui.press({ key: 'row-cccc3333-x' })
   expect(await ui.find({ type: 'Text', text: 'A Terminal window: switch to it to answer.' })).toBeDefined()
   // The brain finished (every brain answer does): no line.
@@ -427,7 +429,7 @@ test('a finished session is under Review with its whole result; Read is its one 
   expect(await ui.find({ key: 'open-dddd4444-x' })).toBeUndefined()
   expect((await ui.find({ key: 'dismiss-dddd4444-x' }))?.props).toMatchObject({ plain: true, dimColor: true })
   expect(await ui.find({ key: 'bar-stop' })).toBeUndefined()
-  expect(await ui.find({ type: 'Text', text: /^Read: opens it here, marks it seen; ← then Esc returns/ })).toBeDefined() // the short wording at 82
+  expect(await ui.find({ type: 'Text', text: 'Read: copies claude attach dddd4444 to paste in a new terminal tab' })).toBeDefined()
   // Other rows keep Open, primary.
   await ui.press({ key: 'row-aaaa1111-x' })
   expect((await ui.find({ key: 'open-aaaa1111-x' }))?.props['variant']).toBe('primary')
@@ -448,7 +450,8 @@ test('Read opens the session here and marks it seen once back; a failed attach l
   expect(attaches(w)).toEqual(['dddd4444'])
   expect(w.store.get('seen')).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: /^Review · 1/ })).toBeDefined()
-  expect(w.toasts.at(-1)).toBe("Couldn't open it here. It stays in Review. Copied, paste in a shell: claude\u00a0attach\u00a0dddd4444")
+  expect(w.toasts).toEqual([]) // said once, in the bar
+  expect(allText((await ui.find({ key: 'bar' }))?.children ?? '')).toContain('Copied: claude attach dddd4444.')
   // It attaches (and returns when the person comes back): now seen, out of Review, still selected.
   w.attachExit = 0
   await ui.press({ key: 'read-dddd4444-x' })
@@ -526,7 +529,7 @@ test('a background session whose process is gone shows stopped everywhere; a sen
   const ui = await $.ui.mount(paneAt(110))
   await ui.press({ key: 'row-ee211aa1-x' })
   expect((await ui.find({ type: 'Text', text: 'stopped' }))?.props).toMatchObject({ color: 'merged', italic: true })
-  expect(await ui.find({ type: 'Text', text: /^Stopped: Open resumes it here .*Message and Hand off need it running$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Stopped: Open copies claude attach ee211aa1 to resume it in a new terminal tab/ })).toBeDefined()
   // Message and Hand off are disabled: plain dim text, no Button to press. Open (primary), Rename and Stop stay.
   const keys = actions(await ui.findAll({ type: 'Button' })).filter(a => a[1] === 'ee211aa1-x').map(a => a[0])
   expect(keys).toEqual(['open', 'ren', 'stop'])
@@ -823,7 +826,8 @@ test("in an attached brain Open and Read say in the bar what they did, docked an
   // A few minutes on, the bar is back to its hint.
   await w.clock.advance(4 * 60 * 1000)
   const later = await $.ui.mount(paneAt(110))
-  expect(allText((await later.find({ key: 'bar' }))?.children ?? '')).toContain('Read: this terminal switches to it')
+  expect(allText((await later.find({ key: 'bar' }))?.children ?? '')).toContain('Read: copies claude attach dddd4444')
+  expect(w.toasts).toEqual([]) // the bar said it, once
   await later.unmount()
 })
 
@@ -845,25 +849,46 @@ test("the list window's marks count hidden sessions, docked and in the focus vie
   }
 })
 
-test('one ▶, the selection; a filtered row picked away from in the focus view keeps its own mark, docked only', async ($, on) => {
+test('the filtered row has its own accent mark, wherever the selection is, docked and in the focus view', async ($, on) => {
   world(on, { agents: FLEET14 })
   await $.session.start(START)
+  const marks = async (ui: { findAll: (q: { type: string }) => Promise<{ text: string; props: Record<string, unknown> }[]> }) =>
+    (await ui.findAll({ type: 'Text' })).filter(t => t.text === '▶ ' || t.text === '» ').map(t => `${t.text}${t.props['color'] ?? ''}`)
   const dock = await $.ui.mount(paneAt(110))
+  expect(await marks(dock)).toEqual(['▶ ']) // unfiltered: the selection
   await dock.press({ key: 'row-eeee5555-x' })
-  const marks = async (ui: { findAll: (q: { type: string }) => Promise<{ text: string }[]> }) =>
-    (await ui.findAll({ type: 'Text' })).map(t => t.text).filter(t => t === '▶ ' || t === '▸ ')
-  expect(await marks(dock)).toEqual(['▶ ']) // selected and filtered: one mark
+  expect(await marks(dock)).toEqual(['» suggestion']) // filtered and selected: the filter mark, in the accent
   await dock.unmount()
-  // In the focus view another pick: one ▶ there, no filter mark (it covers the conversation it filters).
+  // In the focus view another pick: ▶ there, and the filtered row keeps its mark.
   const focus = await $.ui.mount(focusAt(200))
   await focus.press({ key: 'row-ffff6666-x' })
-  expect(await marks(focus)).toEqual(['▶ '])
+  expect((await marks(focus)).sort()).toEqual(['» suggestion', '▶ '])
   await focus.unmount()
-  // Back docked: ▶ on the selection, ▸ on the filtered row, and the line still names it.
   const back = await $.ui.mount(paneAt(110))
-  expect((await marks(back)).sort()).toEqual(['▶ ', '▸ '])
+  expect((await marks(back)).sort()).toEqual(['» suggestion', '▶ '])
   expect(textOf(await back.find({ key: 'filter' }))).toContain('Filtered: EM security review')
   await back.unmount()
+})
+
+test('the hint says what Open does: switch in an interactive brain, copy in a background one, as attaches show', async ($, on) => {
+  const w = world(on, { agents: FLEET14, brainKind: 'interactive', attachExit: -1 })
+  await $.session.start(START)
+  const ui = await $.ui.mount(paneAt(110))
+  const hint = async (text: string | RegExp) => (await ui.find({ type: 'Text', text })) !== undefined
+  expect(await hint('Open: this terminal switches to it; ← then Esc comes back here · or: claude attach aaaa1111')).toBe(true)
+  // An attach that can't hand over the terminal: copied, said once in the bar, and the hint says copy from then on.
+  await ui.press({ key: 'open-aaaa1111-x' })
+  await w.clock.settle()
+  expect(w.toasts).toEqual([])
+  expect(allText((await ui.find({ key: 'bar' }))?.children ?? '')).toContain('Copied: claude attach aaaa1111.')
+  await ui.press({ key: 'row-eeee5555-x' })
+  expect(await hint('Open: copies claude attach eeee5555 to paste in a new terminal tab')).toBe(true)
+  // One that does switch: the switch wording is back.
+  w.attachExit = 0
+  await ui.press({ key: 'open-eeee5555-x' })
+  await w.clock.settle()
+  expect(await hint(/^Open: this terminal switches to it/)).toBe(true)
+  await ui.unmount()
 })
 
 test("fleet_stop guards and deletes only the worktree a session created, never one it runs in a subfolder of", async ($, on) => {

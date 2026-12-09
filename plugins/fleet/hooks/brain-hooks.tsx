@@ -24,7 +24,7 @@ import {
   type Brain,
 } from './brain'
 import { paneHeader, paneRows, resolveTarget, selfLine } from './fleet'
-import { BAR_BORDER, BAR_CHROME, barHeight, BUTTON_GAP, DISMISS, FOCUS_GAP, FOCUS_HEADER_BUTTONS, PREVIEW_HEADING, PREVIEW_LABEL, REACH_NOTE_MS, SCROLL_MARKS, ensureVisible, focusLayout, itemHeight, listItems, maxOffset, previewLines, previewRows, reachNote, scrollStep, windowCount, STOPPED_STYLE, disabledActions, HEADER_BUTTONS, REVIEW_HINT, STOP, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, reachToast, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
+import { BAR_BORDER, BAR_CHROME, barHeight, BUTTON_GAP, DISMISS, FOCUS_GAP, FOCUS_HEADER_BUTTONS, PREVIEW_HEADING, PREVIEW_LABEL, REACH_NOTE_MS, SCROLL_MARKS, ensureVisible, focusLayout, itemHeight, listItems, maxOffset, previewLines, previewRows, reachNote, scrollStep, windowCount, STOPPED_STYLE, disabledActions, HEADER_BUTTONS, REVIEW_HINT, STOP, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
 import { emptyThread, envelopeSender, filterLine, isOwnPrompt, isShown, parseThread, senderId, SHOW_ALL, tagTurn, type Sender, type Thread } from './thread'
 
 export const PANE = 'fleet'
@@ -37,7 +37,10 @@ const focusOffsetRef = { plugin: 'fleet', key: 'focusOffset' } as const
 const filterRef = { plugin: 'fleet', key: 'filter' } as const
 const threadVersionRef = { plugin: 'fleet', key: 'threadVersion' } as const
 const reachRef = { plugin: 'fleet', key: 'reach' } as const
+const canSwitchRef = { plugin: 'fleet', key: 'canSwitch' } as const
 const NO_FILTER = { sessionId: '', elsewhere: 0 }
+/** The filtered session's row mark (DECISIONS "Filter"): one cell in every terminal font, unlike ▶ the selection. */
+export const FILTER_MARK = '\u00bb '
 
 const DIGEST_AGAIN_MS = 10 * 60 * 1000
 const GC_EVERY_MS = 10 * 60 * 1000
@@ -203,18 +206,18 @@ async function runTool($: EngineInterface, b: Brain, tool: string, input: Record
 
 /**
  * Switches this terminal to a session (DECISIONS S5): `claude attach` gets the terminal, and the call returns when the
- * person comes back (← then Esc). `attached` only when that ran and exited 0; otherwise the command is copied and a
- * toast says how to get there, with `note` after it.
+ * person comes back (← then Esc). `attached` only when that ran and exited 0; otherwise the command is copied and the
+ * bar says so (reachNote), once: no toast.
  */
 async function reachSession($: EngineInterface, row: PaneRow, stays = false): Promise<'attached' | 'window' | 'not-attached'> {
-  // What the bar says instead, when this terminal can't switch: the toast alone hid under the focus view.
+  // What the bar says instead, when this terminal can't switch.
   const note = async (kind: 'copied' | 'run' | 'window') => {
     const at = await $.clock.now()
     await update($, reachRef, () => ({ sessionId: row.sessionId, text: reachNote({ kind, shortId: row.shortId, stays }), at }))
   }
   await update($, reachRef, () => null)
+  // No toast: the bar says it, once, where the person is looking (a toast also hid under the focus view).
   if (row.kind === 'interactive') {
-    $.ui.toast(reachToast({ kind: 'window', shortId: row.shortId, stays }))
     await note('window')
     return 'window'
   }
@@ -222,12 +225,15 @@ async function reachSession($: EngineInterface, row: PaneRow, stays = false): Pr
     // The host hands over the terminal only in an interactive session on this machine; an attached background brain
     // (the person's) has none, and no other way to switch exists, so it copies the command instead.
     const r = await $.process.run(['claude', 'attach', row.shortId], { terminal: true })
-    if (r.exitCode === 0) return 'attached'
+    if (r.exitCode === 0) {
+      await update($, canSwitchRef, () => true)
+      return 'attached'
+    }
   } catch {
-    // no terminal to hand over (an attached background brain, a remote surface): copy instead
+    // no terminal to hand over (an attached background brain, a remote surface): copy instead, and say so from now on
+    await update($, canSwitchRef, () => false)
   }
   const copied = await $.ui.copy({ text: `claude attach ${row.shortId}` }).catch(() => ({ isCopied: false }))
-  $.ui.toast(reachToast({ kind: copied.isCopied ? 'copied' : 'run', shortId: row.shortId, stays }), { timeoutMs: 10_000 })
   await note(copied.isCopied ? 'copied' : 'run')
   return 'not-attached'
 }
@@ -405,6 +411,10 @@ export async function brainStart($: EngineInterface): Promise<void> {
   lastRow = (await conversationRows($, null)).at(-1)?.uuid ?? null
   await update($, filterRef, () => NO_FILTER)
   await update($, reachRef, () => null)
+  // A background brain (the person's, viewed with `claude attach`) can't hand its terminal to another session: the
+  // host does that only in an interactive session on this machine. Its bar says Open copies the command instead.
+  const isBackground = (await $.env.get('CLAUDE_CODE_SESSION_KIND').catch(() => undefined)) === 'bg'
+  await update($, canSwitchRef, () => !isBackground)
   for (const t of TOOLS) await $.tool.register({ ...t, isDeferred: false })
   await $.command.register({ name: 'fleet', description: 'The fleet pane (args: focus | digest | gc)', argumentHint: '[focus | digest | gc]' })
   await refresh($).catch(() => undefined)
@@ -577,6 +587,7 @@ export function registerBrain(on: On): void {
     await read($, threadVersionRef) // the filtered session's count changes as its turns are tagged
     const filtered = rows.find(r => r.sessionId === filter.sessionId) ?? null
     const reach = await read($, reachRef)
+    const canSwitch = (await read($, canSwitchRef)) ?? true
     const nowMs = await $.clock.now()
     // What Open or Read just did instead of switching, for the selected session: shown in its bar, in place of the hint.
     const noteFor = (r: PaneRow) => (reach != null && reach.sessionId === r.sessionId && nowMs - reach.at < REACH_NOTE_MS ? reach.text : '')
@@ -584,8 +595,7 @@ export function registerBrain(on: On): void {
     // A card Button keeps its left column for the hover/focus bar, so a row has width - 1 to draw in.
     const rowView = (r: PaneRow, width: number) => {
       const isSelected = target?.sessionId === r.sessionId
-      // The filter shows in the docked pane only (the focus view covers the conversation it filters).
-      const isFiltered = !isFocus && filtered?.sessionId === r.sessionId
+      const isFiltered = filtered?.sessionId === r.sessionId
       const inner = width - 1
       const head = rowHead(r.name, r.status, inner)
       const detail = head.statusBelow ? `${r.status} · ${r.line}` : r.line
@@ -598,9 +608,8 @@ export function registerBrain(on: On): void {
           <Box flexDirection="column" width={inner}>
             <Box justifyContent="space-between" columnGap={2}>
               <Text bold color={needsColor(r)}>
-                {/* ▶ is the selection (the bar's session); in the accent when it is also the filtered one. A filtered
-                    row not selected (picked in the focus view since) keeps an accent mark of its own. */}
-                {isSelected ? <Text {...(isFiltered ? { color: BAR_BORDER } : {})}>{'▶ '}</Text> : isFiltered ? <Text color={BAR_BORDER}>{'▸ '}</Text> : '  '}
+                {/* The filtered session's own mark, in the accent, wherever the selection is; ▶ is the selection. */}
+                {isFiltered ? <Text color={BAR_BORDER}>{FILTER_MARK}</Text> : isSelected ? <Text>{'▶ '}</Text> : '  '}
                 {head.name}
               </Text>
               {!head.statusBelow &&
@@ -697,7 +706,7 @@ export function registerBrain(on: On): void {
             </Box>
           )}
           {noteFor(r) === '' ? (
-            <Text dimColor>{openHint(r, width - BAR_CHROME)}</Text>
+            <Text dimColor>{openHint(r, width - BAR_CHROME, canSwitch)}</Text>
           ) : (
             <Box key="reach" flexDirection="column">
               {wrapText(noteFor(r), width - BAR_CHROME, 2).map((line, i) => (

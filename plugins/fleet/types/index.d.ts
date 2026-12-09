@@ -118,6 +118,11 @@ declare module 'claude-code' {
        * says instead, for that session, until another press or a few minutes pass.
        */
       reach: { sessionId: string; text: string; at: number } | null
+      /**
+       * Whether Open and Read can switch this terminal to a session: false in a background brain (no terminal to hand
+       * over), and after an attach that couldn't; true after one that did. The bar's hint says which.
+       */
+      canSwitch: boolean
     }
     'fix-ledger': { items: { stage: string }[]; root: string }
   }

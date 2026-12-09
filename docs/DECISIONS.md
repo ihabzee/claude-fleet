@@ -544,9 +544,10 @@ This file is long; new sections go under `decisions/`.
   in a turn S's message started or was delivered into, in a turn whose fleet tool names S, or typed while filtered
   to S. Rows drawn while a turn runs show when that turn is about S.
 - **The pane line:** `Filtered: <name> · N messages · N new elsewhere · [ Show all ]`, on two lines when narrow;
-  `▶` is the selection, `▸` a filtered row not selected.
-- **Open and Read where this terminal can't switch:** the bar says `Copied: claude attach <id>. Paste it in a new
-  terminal tab to open it.` (Read: it stays in Review). Read marks seen only after a real attach.
+  `»` (accent) marks the filtered row wherever the selection `▶` is.
+- **Open and Read where this terminal can't switch** (a background brain): the hint says `Open: copies claude attach
+  <id> to paste in a new terminal tab`, and after a press the bar says `Copied: …` once (Read: it stays in Review), no
+  toast. Read marks seen only after a real attach. This replaces the toast "Read" describes.
 - **Docked list window:** its marks count hidden sessions, not lines.
 - **Privacy:** ids only (message and tool ids to session ids, turn counts), never text; the newest 1,000 rows in the
   store under `thread:<brain id>`.

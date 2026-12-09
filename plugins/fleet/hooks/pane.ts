@@ -218,9 +218,23 @@ export const resultLabel = (r: Pick<PaneRow, 'needsReason'>): string => (r.needs
  * How Open (or Read, for a finished one) gets you there, as seen in the rig (DECISIONS "Review", "Read"): this
  * terminal switches to the session, and then left arrow and Esc come back to the brain. The longest wording that fits
  * wins; the shell command is added when it fits too. A window can't be attached.
+ *
+ * `canSwitch` false: this terminal can't be handed over (a background brain viewed with `claude attach`: the host gives
+ * a terminal only to an interactive session on this machine), so Open and Read copy `claude attach <id>`, and the hint
+ * says that instead (DECISIONS "Filter").
  */
-export function openHint(r: Pick<PaneRow, 'kind' | 'shortId' | 'needsReason' | 'isStopped'>, room: number): string {
+export function openHint(r: Pick<PaneRow, 'kind' | 'shortId' | 'needsReason' | 'isStopped'>, room: number, canSwitch = true): string {
   if (r.kind === 'interactive') return clip('A Terminal window: switch to it to answer.', room)
+  const verb = r.needsReason === 'finished' ? 'Read' : 'Open'
+  const command = `claude attach ${r.shortId}`
+  if (!canSwitch) {
+    const wordings = r.isStopped
+      ? [`Stopped: ${verb} copies ${command} to resume it in a new terminal tab; Message and Hand off need it running`,
+          `Stopped: ${verb} copies ${command} to resume it in a new terminal tab`, `Stopped: ${verb} copies ${command}`,
+          `Stopped: ${verb} copies its attach command`]
+      : [`${verb}: copies ${command} to paste in a new terminal tab`, `${verb}: copies ${command}`, `${verb}: copies its attach command`]
+    return clip(wordings.find(w => w.length <= room) ?? wordings.at(-1) ?? '', room)
+  }
   const wordings = r.isStopped
     ? r.needsReason === 'finished'
       ? ['Stopped: Read resumes it and marks it seen; Message and Hand off need it running',
@@ -233,31 +247,13 @@ export function openHint(r: Pick<PaneRow, 'kind' | 'shortId' | 'needsReason' | '
           'Read: opens it here, marks it seen; \u2190 then Esc returns',
           'Read: opens it here and marks it seen']
       : ['Open: this terminal switches to it; \u2190 then Esc comes back here', 'Open: switches this terminal to it']
-  const shell = ` \u00b7 or: claude attach ${r.shortId}`
+  const shell = ` \u00b7 or: ${command}`
   const base = wordings.find(w => w.length <= room) ?? wordings.at(-1) ?? ''
   return base.length + shell.length <= room ? base + shell : clip(base, room)
 }
 
 /** The Review group's heading, after its count: what to do with these. */
 export const REVIEW_HINT = 'done: Read to open the result'
-
-/** The floating toast box the terminal draws: 35 characters a line (after its "fleet" line), at most 3 lines, at 110 and 200 columns alike (seen in the rig); 34 for a margin. */
-export const TOAST_COLUMNS = 34
-const NBSP_COMMAND = (id: string): string => `claude\u00a0attach\u00a0${id}`
-export const TOAST_LINES = 3
-
-/**
- * What a toast says when Open or Read can't switch this terminal to a session. No session name: the selected row
- * already says which, and a long name pushed the rest out of the box. The command stays whole; `stays` (Read) says
- * the item is still in Review.
- */
-export function reachToast(t: { kind: 'copied' | 'run' | 'window'; shortId: string; stays: boolean }): string {
-  const stays = t.stays ? ' It stays in Review.' : ''
-  if (t.kind === 'window') return `It runs in its own Terminal window: switch to it.${stays}`
-  const how = t.kind === 'copied' ? 'Copied, paste in a shell:' : 'Run in a shell:'
-  // Non-breaking spaces: the terminal wraps at ordinary spaces only, so the command stays on one line.
-  return `Couldn't open it here.${stays} ${how} ${NBSP_COMMAND(t.shortId)}`
-}
 
 /**
  * The bar's buttons that can't work for this row, drawn dim and not pressable (a Button has no disabled state, so

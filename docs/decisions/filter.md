@@ -63,9 +63,9 @@ stays docked; the focus view opens only from `[ Focus ]` or `/fleet focus`, and 
   first, then the count, "new elsewhere" and the button (the news first when only one fits);
 - `nothing from it yet` when the session has no tagged turn.
 
-**Marks.** `▶` is the selection (the bar's session), in the accent when it is also the filtered one. A filtered row
-that isn't selected (a pick in the focus view since) gets `▸` in the accent. The focus view shows no filter mark,
-since it covers the conversation it filters.
+**Marks.** The filtered session's row has its own mark, `»` in the accent, wherever the selection is, docked and in
+the focus view; `▶` is the selection (the bar's session). When both are the same row, `»` shows. (The first build used
+`▶` for both, in the accent when filtered; the person found it read as a plain selection.)
 
 **What belongs to session S** (`brain-hooks.tsx` turnStarted, deliveredInto, noteTargets, turnEnded):
 1. a peer message from S: its envelope's socket pid matched to S, else its name if exactly one session has it;
@@ -84,8 +84,15 @@ tool calls and the turn id. While it runs, its rows aren't tagged yet: they show
 
 **Open and Read, when this terminal can't switch.** The bar says it, in place of its hint, for that session, for 3
 minutes: `Copied: claude attach <id>. Paste it in a new terminal tab to open it.` Read adds `It stays in Review until
-you open it.`, and marks seen only after a real attach. The toast stays too (docked it shows). If the copy fails:
-`Couldn't copy. In a new terminal tab, run: claude attach <id>`.
+you open it.`, and marks seen only after a real attach. If the copy fails: `Couldn't copy. In a new terminal tab,
+run: claude attach <id>`. **Said once:** the toast is gone (the first build showed it and the bar line, the same thing
+twice); the bar is always in view where Open and Read are pressed.
+
+**The hint says what Open really does.** A background brain (`CLAUDE_CODE_SESSION_KIND=bg`) can't hand its terminal
+over, so from the start its bar's hint reads `Open: copies claude attach <id> to paste in a new terminal tab` (Read
+and stopped sessions likewise), never "this terminal switches to it; ← then Esc comes back". An interactive brain keeps
+the switch wording. An attach that couldn't hand over the terminal turns the copy wording on; one that worked turns the
+switch wording back (`canSwitch`).
 
 **The list window docked too.** The docked list draws its own window (as the focus view does), so its marks count
 hidden **sessions**, not lines (`↓ 9 more`), and `ui.focus` keeps the keyboard ring's row and its neighbours in view.
@@ -120,5 +127,7 @@ transcripts are never read.
     (`test-peer-g`) resolved by its pid and its thread filtered alone;
   - [Open docked](../pane/filter-open-copied-dock.png) and [Read in the focus view](../pane/filter-read-copied-focus.png)
     said what happened in the bar; Review still 3 (not seen);
-  - [▶ and ▸](../pane/filter-marks-dock.png) after a pick in the focus view;
+  - [» and ▶](../pane/filter-marks-dock.png) after a pick in the focus view;
+  - the hint read `Open: copies claude attach <id> to paste in a new terminal tab` in every bar, and Open and Read said
+    `Copied: …` once, in the bar, with no toast;
   - `/reload-plugins`, and a real `claude stop` then `claude attach` resume: the session's thread was still tagged.

@@ -36,9 +36,6 @@ import {
   openHint,
   previewLines,
   PREVIEW_HEADING,
-  reachToast,
-  TOAST_COLUMNS,
-  TOAST_LINES,
   primaryAction,
   resultLabel,
   rowHead,
@@ -187,20 +184,22 @@ test('a finished row has Read in place of Open (never both); the hints say what 
   expect(openHint({ kind: 'interactive', shortId: 'x', needsReason: null, isStopped: false }, 104)).toBe('A Terminal window: switch to it to answer.')
 })
 
-test("a can't-open toast fits the 34 x 3 box whole, with the command intact on one line", () => {
-  for (const kind of ['copied', 'run', 'window'] as const) {
-    for (const stays of [true, false]) {
-      const text = reachToast({ kind, shortId: '1ab7a221', stays })
-      const lines = wrapText(text, TOAST_COLUMNS, 99)
-      expect(lines.length).toBeLessThanOrEqual(TOAST_LINES)
-      expect(lines.join(' ')).toBe(text) // nothing cut
-      if (kind !== 'window') expect(lines.some(l => l.includes('claude\u00a0attach\u00a01ab7a221'))).toBe(true)
-      if (stays) expect(text).toContain('It stays in Review.')
-    }
-  }
-  expect(reachToast({ kind: 'copied', shortId: '1ab7a221', stays: true })).toBe(
-    "Couldn't open it here. It stays in Review. Copied, paste in a shell: claude\u00a0attach\u00a01ab7a221",
-  )
+test("where this terminal can't switch, the hint says Open and Read copy the attach command, at every width", () => {
+  const bg = { kind: 'background' as const, shortId: '1ab7a221', needsReason: null, isStopped: false }
+  expect(openHint(bg, 104, false)).toBe('Open: copies claude attach 1ab7a221 to paste in a new terminal tab')
+  expect(openHint(bg, 40, false)).toBe('Open: copies claude attach 1ab7a221')
+  expect(openHint(bg, 34, false)).toBe('Open: copies its attach command')
+  const done = { ...bg, needsReason: 'finished' as const }
+  expect(openHint(done, 104, false)).toBe('Read: copies claude attach 1ab7a221 to paste in a new terminal tab')
+  const stopped = { ...bg, isStopped: true }
+  expect(openHint(stopped, 120, false)).toBe('Stopped: Open copies claude attach 1ab7a221 to resume it in a new terminal tab; Message and Hand off need it running')
+  expect(openHint(stopped, 104, false)).toBe('Stopped: Open copies claude attach 1ab7a221 to resume it in a new terminal tab')
+  expect(openHint({ ...stopped, needsReason: 'finished' as const }, 50, false)).toBe('Stopped: Read copies claude attach 1ab7a221')
+  for (const w of [20, 30, 44, 60, 80, 104]) for (const r of [bg, done, stopped]) expect(openHint(r, w, false).length).toBeLessThanOrEqual(w)
+  // Never the switch wording, never the arrow-and-Esc way back.
+  for (const r of [bg, done, stopped]) expect(openHint(r, 104, false)).not.toMatch(/switch|\u2190|Esc/)
+  // A Terminal window is the same either way.
+  expect(openHint({ ...bg, kind: 'interactive' }, 104, false)).toBe('A Terminal window: switch to it to answer.')
 })
 
 test('a stopped session says Open (or Read) resumes it and why Message and Hand off wait, at every width', () => {
