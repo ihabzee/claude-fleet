@@ -214,6 +214,10 @@ export function wrapText(text: string, width: number, max = RESULT_LINES): strin
 /** What the bar calls the selected row's latest state: a finished one's is its result. */
 export const resultLabel = (r: Pick<PaneRow, 'needsReason'>): string => (r.needsReason === 'finished' ? 'Result' : 'Latest')
 
+/** The bar's text line for a row: what its question dialog asks when one waits, else its latest state or result. */
+export const barText = (r: Pick<PaneRow, 'needsReason' | 'result' | 'ask'>): string =>
+  r.ask !== '' ? `Asks: ${r.ask}` : r.result === '' ? '' : `${resultLabel(r)}: ${r.result}`
+
 /**
  * How Open (or Read, for a finished one) gets you there, as seen in the rig (DECISIONS "Review", "Read"): this
  * terminal switches to the session, and then left arrow and Esc come back to the brain. The longest wording that fits
@@ -223,7 +227,7 @@ export const resultLabel = (r: Pick<PaneRow, 'needsReason'>): string => (r.needs
  * a terminal only to an interactive session on this machine), so Open and Read copy `claude attach <id>`, and the hint
  * says that instead (DECISIONS "Filter").
  */
-export function openHint(r: Pick<PaneRow, 'kind' | 'shortId' | 'needsReason' | 'isStopped'>, room: number, canSwitch = true): string {
+export function openHint(r: Pick<PaneRow, 'kind' | 'shortId' | 'needsReason' | 'isStopped' | 'ask'>, room: number, canSwitch = true): string {
   if (r.kind === 'interactive') return clip('A Terminal window: switch to it to answer.', room)
   const verb = r.needsReason === 'finished' ? 'Read' : 'Open'
   const command = `claude attach ${r.shortId}`
@@ -232,7 +236,9 @@ export function openHint(r: Pick<PaneRow, 'kind' | 'shortId' | 'needsReason' | '
       ? [`Stopped: ${verb} copies ${command} to resume it in a new terminal tab; Message and Hand off need it running`,
           `Stopped: ${verb} copies ${command} to resume it in a new terminal tab`, `Stopped: ${verb} copies ${command}`,
           `Stopped: ${verb} copies its attach command`]
-      : [`${verb}: copies ${command} to paste in a new terminal tab`, `${verb}: copies ${command}`, `${verb}: copies its attach command`]
+      : r.needsReason === 'question' && r.ask !== ''
+        ? [`${verb}: copies ${command} to answer it in a new terminal tab`, `${verb}: copies ${command}`, `${verb}: copies its attach command`]
+        : [`${verb}: copies ${command} to paste in a new terminal tab`, `${verb}: copies ${command}`, `${verb}: copies its attach command`]
     return clip(wordings.find(w => w.length <= room) ?? wordings.at(-1) ?? '', room)
   }
   const wordings = r.isStopped
@@ -242,6 +248,8 @@ export function openHint(r: Pick<PaneRow, 'kind' | 'shortId' | 'needsReason' | '
       : ['Stopped: Open resumes it here (\u2190 then Esc returns); Message and Hand off need it running',
           'Stopped: Open resumes it; Message and Hand off need it running', 'Stopped: Open first to Message, Hand off',
           'Stopped: Open resumes it']
+    : r.needsReason === 'question' && r.ask !== ''
+      ? ['Open answers it here: this terminal switches to it; \u2190 then Esc comes back', 'Open answers it here (\u2190 then Esc returns)', 'Open answers it here']
     : r.needsReason === 'finished'
       ? ['Read: this terminal switches to it and marks it seen; \u2190 then Esc comes back here',
           'Read: opens it here, marks it seen; \u2190 then Esc returns',
@@ -290,7 +298,7 @@ export const PREVIEW_HEADING = 'Previewing \u00b7 card only (Open shows the sess
 /**
  * The preview's fields for one session, from its card and `claude agents` only (DECISIONS "Focus"): never its
  * transcript, its last reply beyond the card's one state line, tool output or diffs. Fields it doesn't have are left
- * out. The latest state itself is in the bar below the fields, whole.
+ * out. The latest state, or what a question dialog asks, is in the bar below the fields, whole (not twice).
  */
 export function previewLines(
   r: Pick<PaneRow, 'kind' | 'folder' | 'branch' | 'shortId' | 'isStopped' | 'status' | 'name' | 'result' | 'preview'>,
@@ -382,15 +390,15 @@ export function previewRows(r: PaneRow | null, width: number, noteLines = 1): nu
 
 /**
  * The bar's rows as drawn: its border, its title line (docked; under the preview only a Review item's Dismiss), its
- * result lines, the hint (or what Open just did, `noteLines`), the button lines and Stop's own line. What the list
+ * text lines (barText), the hint (or what Open just did, `noteLines`), the button lines and Stop's own line. What the list
  * window has to leave it.
  */
 export function barHeight(r: PaneRow | null, width: number, inPreview: boolean, noteLines = 1): number {
   if (r === null) return 3
   const title = inPreview ? (r.needsReason === 'finished' ? 1 : 0) : 1
-  const result = r.result === '' ? 0 : wrapText(`${resultLabel(r)}: ${r.result}`, width - BAR_CHROME).length
+  const text = barText(r) === '' ? 0 : wrapText(barText(r), width - BAR_CHROME).length
   const layout = barLayout(width, barTail(r.kind), actionsFor(r))
-  return 2 + title + result + noteLines + layout.lines.length + (layout.stopOwnLine ? 1 : 0)
+  return 2 + title + text + noteLines + layout.lines.length + (layout.stopOwnLine ? 1 : 0)
 }
 
 /** How long the bar keeps saying what Open or Read did instead of switching (DECISIONS "Filter", Open and Read). */

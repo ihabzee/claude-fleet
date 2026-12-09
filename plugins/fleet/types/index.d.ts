@@ -10,6 +10,12 @@ export type NeedsMe = {
   since: string
   /** The tool whose call caused the wait: its name only, never its input. */
   tool?: string
+  /**
+   * For a question dialog (AskUserQuestion): what it asks, from the session's own tool call. The first question
+   * clipped to 120 characters, its option labels when they fit, `(+N more)` for more questions; the privacy check
+   * run over all of it, `ASK_HIDDEN` when that fails. Never an answer. Gone when the dialog is answered or dismissed.
+   */
+  ask?: string
 }
 
 /** What the session is doing, from `session.state` and `session.end`. */
@@ -71,6 +77,8 @@ export type PaneRow = {
   result: string
   /** Its process is gone (stopped, or idled out): Open or Read resumes it. */
   isStopped: boolean
+  /** What its question dialog asks (NeedsMe.ask), checked and clipped on the card; '' when none waits. */
+  ask: string
   /** What the focus view's preview shows: card data only, each field as the card holds it (privacy-checked there). */
   preview: PanePreview
 }

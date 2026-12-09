@@ -7,6 +7,8 @@ import {
   applySelfReport,
   applyState,
   applyTurnComplete,
+  askSummary,
+  ASK_HIDDEN,
   cardAfterClear,
   clip,
   compareForDigest,
@@ -289,4 +291,35 @@ test('digest order: permission, question, error, finished, busy, idle, ended; lo
 test('open ledger items exclude verified and dropped', () => {
   expect(ledgerOpenCount([{ stage: 'pushed' }, { stage: 'verified-prod' }, { stage: 'dropped' }, { stage: 'changed' }])).toBe(2)
   expect(ledgerOpenCount(undefined)).toBe(0)
+})
+
+test('what a question dialog asks: the first question, its options when they fit, more questions counted, PHI hidden', () => {
+  const q = (question: string, labels: string[] = []) => ({ question, header: 'x', options: labels.map(label => ({ label, description: 'never stored' })) })
+  expect(askSummary({ questions: [q('Apply rule 1500 to prod (preview) and dev?', ['Apply both', 'Dev only', 'Cancel'])] })).toBe(
+    'Apply rule 1500 to prod (preview) and dev? [Apply both / Dev only / Cancel]',
+  )
+  expect(askSummary({ questions: [q('Which one?', ['A', 'B']), q('And then?'), q('Last?')] })).toBe('Which one? [A / B] (+2 more)')
+  // Long options are left out rather than cut; a long question is clipped to 120.
+  expect(askSummary({ questions: [q('Pick?', ['x'.repeat(24), 'y'.repeat(24), 'z'.repeat(24)])] })).toBe('Pick?')
+  expect(askSummary({ questions: [q('w '.repeat(100))] })?.length).toBeLessThanOrEqual(120)
+  // The check runs over every question and label: PHI anywhere hides it all.
+  expect(askSummary({ questions: [q('Update the record for MRN 12345678?', ['Yes'])] })).toBe(ASK_HIDDEN)
+  expect(askSummary({ questions: [q('Proceed?'), q('Call 650-555-0134 first?')] })).toBe(ASK_HIDDEN)
+  expect(askSummary({ questions: [] })).toBeUndefined()
+  expect(askSummary({})).toBeUndefined()
+  // Descriptions are never part of it.
+  expect(askSummary({ questions: [q('Go?', ['Yes'])] })).not.toContain('never stored')
+})
+
+test('a question wait carries what it asks; an answer or a dismissal clears it; a permission never carries it', () => {
+  const asked = applyState(fresh(), { status: 'waiting', waitingFor: 'dialog open' }, 'AskUserQuestion', T0, false, 'Apply both? [Yes / No]')
+  expect(asked.needsMe).toEqual({ reason: 'question', since: T0, tool: 'AskUserQuestion', ask: 'Apply both? [Yes / No]' })
+  expect(applyState(asked, { status: 'busy' }, undefined, T1).needsMe).toBe(null) // answered
+  expect(applyState(asked, { status: 'idle' }, undefined, T1).needsMe).toBe(null) // dismissed
+  // A second dialog in the same wait: the new text, the first wait's time.
+  expect(applyState(asked, { status: 'waiting', waitingFor: 'dialog open' }, 'AskUserQuestion', T1, false, 'Then?').needsMe).toEqual({
+    reason: 'question', since: T0, tool: 'AskUserQuestion', ask: 'Then?',
+  })
+  const perm = applyState(fresh(), { status: 'waiting', waitingFor: 'permission prompt' }, 'Bash', T0, false, 'ignored')
+  expect(perm.needsMe?.ask).toBeUndefined()
 })

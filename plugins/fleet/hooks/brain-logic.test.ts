@@ -258,3 +258,21 @@ test('a background session is live only while its process runs: no pid and no st
   expect(needsLine(row, NOW)).toBe('c (stopped) (finished, 30m) · plain')
   expect(paneRows(done, 'status', NOW).find(r => r.sessionId === 'c-x')?.line).toContain('stopped')
 })
+
+test('a question that says what it asks: in the needs line, the pane row and the preview, without the tool name', () => {
+  const rows = joinFleet(
+    [cardFor('aaaa1111-x', { needsMe: { reason: 'question', since: '2026-12-07T21:49:00Z', tool: 'AskUserQuestion', ask: 'Apply rule 1500 to prod (preview) and dev?' } })],
+    agents,
+    {},
+    'brain-x',
+  )
+  const row = rows.find(r => r.sessionId === 'aaaa1111-x')!
+  expect(needsLine(row, NOW)).toBe('test-a (question, 11m) · plain — Apply rule 1500 to prod (preview) and dev?')
+  const pane = paneRows(rows, 'status', NOW).find(r => r.sessionId === 'aaaa1111-x')!
+  expect(pane.status).toBe('question · 11m')
+  expect(pane.line.startsWith('Apply rule 1500 to prod (preview) and dev?')).toBe(true)
+  expect(pane.ask).toBe('Apply rule 1500 to prod (preview) and dev?')
+  // Without the text (an older card, or a text question): as before.
+  const plain = joinFleet([cardFor('aaaa1111-x', { needsMe: { reason: 'question', since: '2026-12-07T21:49:00Z', tool: 'AskUserQuestion' } })], agents, {}, 'brain-x')
+  expect(paneRows(plain, 'status', NOW).find(r => r.sessionId === 'aaaa1111-x')?.status).toBe('question: AskUserQuestion · 11m')
+})
