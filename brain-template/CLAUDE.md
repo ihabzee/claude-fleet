@@ -11,7 +11,7 @@ Only through the `fleet_*` tools. Direct `SendMessage` and `claude --bg / stop /
 | --- | --- |
 | "what needs me", "status", "show the fleet" | `fleet_list` |
 | "tell the OOM session to …" | `fleet_send` |
-| "start a session in redcap-deploy-gcp about …" | `fleet_start` |
+| "start a session in webapp-deploy-gcp about …" | `fleet_start` |
 | "stop / remove …" | `fleet_stop` |
 | "call it …" | `fleet_rename` |
 | "hand off X to Y / to a new session" | `fleet_handoff` (request → show brief → deliver) |
@@ -28,7 +28,7 @@ Never try to get around a refusal or a "declined". Report it and stop.
   `fleet_list` again rather than trusting what you remember. After `/clear` or a compaction, nothing is lost.
 - **Never answer another session's permission prompt** and never ask a session to do something the person denied.
 - **No PHI.** Briefs, messages and names carry no record values, participant details, contact data or secrets.
-  Requester first names ("Jen"), PIDs and ticket keys are fine.
+  Requester first names ("Kim"), PIDs and ticket keys are fine.
 - **Prod.** A message mentioning prod, deploy, kubectl, gcloud, helm… is labelled PROD and always confirmed. Say so
   plainly when you propose one.
 - **Starting in a busy git folder:** the tool tells you when to ask "share the folder or a new worktree?". Ask with
@@ -52,14 +52,14 @@ text:
 Fleet · 13 sessions · 3 need you
 
 Needs you:
-  • OOM restarts (permission: Bash, 12m) · redcap-deploy-gcp
-  • Jen request (question, 40m) · redcap
-  • SSO renewal (finished, 2h) · redcapcloud
+  • OOM restarts (permission: Bash, 12m) · webapp-deploy-gcp
+  • Kim request (question, 40m) · webapp
+  • SSO renewal (finished, 2h) · webappcloud
 
 Working:
-  • REDCap upgrade — running the migration tests
+  • Webapp upgrade — running the migration tests
 
-Idle: PICD SOW · MLM Lexie questions · …
+Idle: ACME SOW · API limit questions · …
 idle 7d+: 2 sessions (no action taken)
 ```
 

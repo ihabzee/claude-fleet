@@ -5,12 +5,12 @@ Summary in [DECISIONS.md](../DECISIONS.md) "Question text". Code: `card.ts` `ask
 
 ## Why
 
-The person's case: `redcap-deploy-gcp-78` sat 11+ minutes on a question dialog, probably a prod-apply confirmation,
+The person's case: `webapp-deploy-gcp-78` sat 11+ minutes on a question dialog, probably a prod-apply confirmation,
 and the card, the digest and the pane said only `question: AskUserQuestion, 11m`. Nobody could tell what it asked
 without attaching, and a message to it waits until the dialog is answered.
 
 **Reproduced** (main 2ca141a, rig, two real sessions waiting on an AskUserQuestion dialog): both rows and digest lines
-read `question: AskUserQuestion` ([before](../pane/ask-before.png)).
+read `question: AskUserQuestion` (before).
 
 ## Decision
 
@@ -43,8 +43,8 @@ Rebased onto #8 and #9: #8's docked list window and copy-mode hints stay; the ba
   - cards: `Apply rule 1500 to prod (preview) and dev? [Apply both / Cancel]`; a made-up `MRN 12345678` question:
     `(hidden: looks sensitive)`, and the value nowhere in the store (its fallback title hidden too); a three-question
     dialog: `Rotate the SSO cert on staging now? [Now / Later] (+2 more)`;
-  - [docked, 200](../pane/ask-dock-wide.png) (rows, the digest on the left, the bar's `Asks:`), and
-    [110](../pane/ask-dock-narrow.png); [focus preview, 200](../pane/ask-focus-wide.png) and
-    [110](../pane/ask-focus-narrow.png);
+  - docked, 200 (rows, the digest on the left, the bar's `Asks:`), and
+    110; focus preview, 200 and
+    110;
   - answered for real (attached to it, picked Cancel): the card's question cleared (`finished`, no `ask`), and the
     row moved to Review with "You chose Cancel…".

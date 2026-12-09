@@ -47,8 +47,8 @@ import {
 } from './pane'
 
 const row = (id: string, group = 'Idle', kind: PaneRow['kind'] = 'background'): PaneRow => ({
-  sessionId: id, shortId: id.slice(0, 8), name: `session ${id}`, kind, folder: 'redcap', branch: null,
-  status: 'idle', line: 'redcap', needsReason: null, group, result: '', isStopped: false, ask: '',
+  sessionId: id, shortId: id.slice(0, 8), name: `session ${id}`, kind, folder: 'webapp', branch: null,
+  status: 'idle', line: 'webapp', needsReason: null, group, result: '', isStopped: false, ask: '',
   preview: { hasCard: false, title: '', topic: '', who: null, ticket: null, pids: [], ledgerOpen: 0, worktree: null, startedAgo: '', updatedAgo: '' },
 })
 
@@ -113,8 +113,8 @@ test('the selection follows the session id, never a position, and never slides t
 })
 
 test('the bar title keeps the name whole and drops the rest before cutting it', () => {
-  const r = { name: 'OOM restarts on som-prod', status: 'permission: Bash · 12m', folder: 'redcap-deploy-gcp' }
-  expect(barTitle(r, 120)).toEqual({ name: r.name, suffix: '· permission: Bash · 12m · redcap-deploy-gcp' })
+  const r = { name: 'OOM restarts on web-prod', status: 'permission: Bash · 12m', folder: 'webapp-deploy-gcp' }
+  expect(barTitle(r, 120)).toEqual({ name: r.name, suffix: '· permission: Bash · 12m · webapp-deploy-gcp' })
   const narrow = barTitle(r, 60)
   expect(narrow.name).toBe(r.name)
   expect(2 + narrow.name.length + 1 + narrow.suffix.length).toBeLessThanOrEqual(60 - BAR_CHROME)
@@ -135,7 +135,7 @@ test('content width is clamped to 22..120; the pane asks for its rows, capped', 
 })
 
 test('a row head fits its width: name first, then status, else the status moves to the detail line', () => {
-  const name = 'OOM restarts on som-prod'
+  const name = 'OOM restarts on web-prod'
   const status = 'permission: Bash · 12m'
   expect(rowHead(name, status, 119)).toEqual({ name, status, statusBelow: false })
   for (const inner of [21, 29, 37, 45, 60, 79, 119]) {
@@ -146,7 +146,7 @@ test('a row head fits its width: name first, then status, else the status moves 
     if (h.statusBelow) expect(h.status).toBe(status)
   }
   expect(rowHead(name, status, 21).statusBelow).toBe(true)
-  expect(rowHead('Jen request', 'question · 40m', 37)).toEqual({ name: 'Jen request', status: 'question · 40m', statusBelow: false })
+  expect(rowHead('Kim request', 'question · 40m', 37)).toEqual({ name: 'Kim request', status: 'question · 40m', statusBelow: false })
 })
 
 test('a result wraps into at most 3 lines of the bar, each inside its width, cut with … when longer', () => {
@@ -244,27 +244,27 @@ test('the focus view splits the window: preview left, list right (44 to 64), sta
 
 test('the preview holds card data only, leaves out what the card lacks, and says how to see the session itself', () => {
   const full = {
-    kind: 'background' as const, folder: 'redcap-deploy-gcp', branch: 'fix/oom', shortId: '1ab7a221', isStopped: false,
+    kind: 'background' as const, folder: 'webapp-deploy-gcp', branch: 'fix/oom', shortId: '1ab7a221', isStopped: false,
     status: 'permission: Bash · 12m', name: 'OOM restarts', result: 'Raising the memory limit', ask: '',
-    preview: { hasCard: true, title: 'OOM restarts', topic: 'Investigate OOM restarts on som-prod', who: 'Jen', ticket: 'RSSD-1',
+    preview: { hasCard: true, title: 'OOM restarts', topic: 'Investigate OOM restarts on web-prod', who: 'Kim', ticket: 'RSSD-1',
       pids: [1342], ledgerOpen: 2, worktree: '/x/wt', startedAgo: '2h', updatedAgo: '3m' },
   }
   expect(previewLines(full)).toEqual([
     { label: 'Status', value: 'permission: Bash · 12m' },
-    { label: 'Topic', value: 'Investigate OOM restarts on som-prod' },
-    { label: 'Where', value: 'redcap-deploy-gcp · ⎇ fix/oom · worktree' },
+    { label: 'Topic', value: 'Investigate OOM restarts on web-prod' },
+    { label: 'Where', value: 'webapp-deploy-gcp · ⎇ fix/oom · worktree' },
     { label: 'Kind', value: 'background' },
-    { label: 'For', value: 'Jen · RSSD-1 · PID 1342' },
+    { label: 'For', value: 'Kim · RSSD-1 · PID 1342' },
     { label: 'Fix-ledger', value: '2 open items' },
     { label: 'When', value: 'started 2h ago · card updated 3m ago' },
     { label: 'Id', value: '1ab7a221 · claude attach 1ab7a221' },
   ])
   // No card, a window, stopped, the topic the same as the result: each says so or is left out.
-  const bare = { ...full, kind: 'interactive' as const, branch: null, isStopped: true, name: 'redcap', result: 'same',
+  const bare = { ...full, kind: 'interactive' as const, branch: null, isStopped: true, name: 'webapp', result: 'same',
     preview: { hasCard: false, title: '', topic: 'same', who: null, ticket: null, pids: [], ledgerOpen: 0, worktree: null, startedAgo: '', updatedAgo: '' } }
   expect(previewLines(bare)).toEqual([
     { label: 'Status', value: 'stopped (its process is gone; Open resumes it)' },
-    { label: 'Where', value: 'redcap-deploy-gcp' },
+    { label: 'Where', value: 'webapp-deploy-gcp' },
     { label: 'Kind', value: 'Terminal window' },
     { label: 'Card', value: 'none: the fleet mod is not loaded in it' },
     { label: 'Id', value: '1ab7a221' },

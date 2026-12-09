@@ -41,7 +41,8 @@ async function iso($: EngineInterface): Promise<string> {
 export async function detectBrain($: EngineInterface): Promise<Brain | null> {
   const home = await $.session.root()
   if (!(await $.fs.exists(`${home}/${MARKER}`))) return null
-  const pluginDirs = parseMarker(await $.fs.read(`${home}/${MARKER}`).catch(() => ''))
+  // `~/…` works there too: each folder goes to `claude --plugin-dir` as argv, where no shell expands it.
+  const pluginDirs = await Promise.all(parseMarker(await $.fs.read(`${home}/${MARKER}`).catch(() => '')).map(d => expandHome($, d)))
   return { home, selfId: await $.session.id(), pluginDirs }
 }
 

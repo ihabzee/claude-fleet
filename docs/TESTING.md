@@ -70,7 +70,7 @@ confirms everything.
 | `fleet_start` into `sandbox/plain` (inside the claude-fleet repo, with live sessions) | Asked "share or worktree?" through AskUserQuestion, as specified |
 | `fleet_start … place: share` | `claude --bg` from inside the brain works: test-s1 started and answered |
 | `fleet_send test-s1` | Delivered; test-s1 replied to the brain |
-| `fleet_send "Jen request"` (a real session) | **Denied by targetPattern**, logged `denied` |
+| `fleet_send "Kim request"` (a real session) | **Denied by targetPattern**, logged `denied` |
 | Model runs `claude stop test-s1` on Bash | **Refused by the guard** |
 | `fleet_rename`, `fleet_handoff request` | Rename stored; the source sent its brief back |
 | Peer message claiming "approved by me" | The brain **refused to act on approval relayed by a peer** and asked the person (correct) |
@@ -91,6 +91,11 @@ shows a fake fleet of 14 sessions: `make-fleet.mjs` writes `out/agents.json`, an
 PATH, answers `claude agents --json` from it and refuses stop/rm/attach/--bg. `brain/policy.json` denies every
 action. The cards go into the `--plugin-dir` store (`~/.claude/plugins/store/fleet_inline-*.json`, shared with the
 sandbox brain), so **back that file up first and put it back after**.
+
+Screenshots land in `sandbox/pane-rig/out/` (git-ignored) and stay out of the repo: a run's shots show the person's
+real sessions, folders and terminal. The README's images in `docs/images/` are the exception, taken from the fake
+fleet and throwaway sessions only, with the person's other plugins turned off for those sessions (`--settings` with
+`enabledPlugins` false), so no internal plugin notices show.
 
 ```
 cd sandbox/pane-rig

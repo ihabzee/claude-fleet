@@ -18,7 +18,7 @@
     "deploy",
     "production",
     "\\bprod\\b",
-    "som-prod"
+    "web-prod"
   ],
   "targetPattern": "^test-"
 }

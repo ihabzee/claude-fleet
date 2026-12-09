@@ -3,7 +3,10 @@
   "version": "0.1.0",
   "description": "Session cards for the claude-fleet brain: each session reports its topic, state and whether it needs you",
   "author": {
-    "name": "ihabz"
+    "name": "Ihab Zeedia",
+    "url": "https://github.com/ihabzee"
   },
+  "license": "MIT",
+  "repository": "https://github.com/ihabzee/claude-fleet",
   "types": "./types/index.d.ts"
 }

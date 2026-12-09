@@ -18,12 +18,12 @@ test('the sender is the live agent with that pid; else the one session of that n
   ]
   const rows = [
     { sessionId: 'a-x', name: 'test-open3' },
-    { sessionId: 'b-x', name: 'Jen request' },
+    { sessionId: 'b-x', name: 'Kim request' },
     { sessionId: 'c-x', name: 'twin' },
     { sessionId: 'd-x', name: 'Twin' },
   ]
   expect(senderId({ pid: 67553, name: 'renamed since' }, agents, rows)).toBe('a-x') // a pid beats a name
-  expect(senderId({ pid: 999, name: 'JEN REQUEST' }, agents, rows)).toBe('b-x') // gone pid: by name, case aside
+  expect(senderId({ pid: 999, name: 'KIM REQUEST' }, agents, rows)).toBe('b-x') // gone pid: by name, case aside
   expect(senderId({ pid: null, name: 'twin' }, agents, rows)).toBe(null) // two of that name: nobody, not a guess
   expect(senderId({ pid: null, name: '' }, agents, rows)).toBe(null)
 })
@@ -67,7 +67,7 @@ test("filtered, a row shows when it is about that session: peers by sender, tagg
   const ctx = {
     tags: new Map([['a1', ['a-x']], ['a2', ['b-x']]]),
     running: new Set(['a-x']),
-    peerId: (name: string) => ({ 'test-open3': 'a-x', 'Jen request': 'b-x' })[name] ?? null,
+    peerId: (name: string) => ({ 'test-open3': 'a-x', 'Kim request': 'b-x' })[name] ?? null,
   }
   const row = (component: string, requestId: string, peerName?: string) => ({ component, requestId, peerName })
   // Nothing filtered: everything draws.
@@ -76,7 +76,7 @@ test("filtered, a row shows when it is about that session: peers by sender, tagg
   // Filtered to a-x.
   expect(isShown(row('Welcome', 'w'), 'a-x', ctx)).toBe(false)
   expect(isShown(row('UserMessage', 'p1', 'test-open3'), 'a-x', ctx)).toBe(true)
-  expect(isShown(row('UserMessage', 'p2', 'Jen request'), 'a-x', ctx)).toBe(false)
+  expect(isShown(row('UserMessage', 'p2', 'Kim request'), 'a-x', ctx)).toBe(false)
   expect(isShown(row('AssistantMessage', 'a1'), 'a-x', ctx)).toBe(true)
   expect(isShown(row('AssistantMessage', 'a2'), 'a-x', ctx)).toBe(false)
   expect(isShown(row('ToolUse', 'live'), 'a-x', ctx)).toBe(true) // untagged, in the running turn about a-x
@@ -108,7 +108,7 @@ test('the filter line: how to filter, or what it shows and what came elsewhere, 
   expect(filterLine({ ...long, elsewhere: 0 }, 37).below).toBe('1 message')
   expect(filterLine(long, 50)).toEqual({ lead: 'Filtered: Fleet pane: clearer session rows', tail: '', below: '1 message \u00b7 2 new elsewhere' })
   for (const room of [22, 26, 37, 54, 80]) {
-    const l = filterLine({ name: 'OOM restarts on som-prod pods and memory', turns: 12, elsewhere: 3 }, room)
+    const l = filterLine({ name: 'OOM restarts on web-prod pods and memory', turns: 12, elsewhere: 3 }, room)
     const button = ' \u00b7 [ Show all ]'.length
     if (l.below === null) expect(l.lead.length + l.tail.length + button).toBeLessThanOrEqual(room)
     else {

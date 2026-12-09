@@ -1,5 +1,5 @@
 // What must never reach a card, digest or notification (SPEC §6.3): secrets, plus PHI-shaped values.
-// Pure: no engine calls. Requester names ("Jen"), REDCap PIDs ("PID 279") and tickets ("REDCAP-1234") are fine.
+// Pure: no engine calls. Requester names ("Kim"), REDCap PIDs ("PID 279") and tickets ("REDCAP-1234") are fine.
 import { findSecrets } from './secrets'
 
 type Rule = { kind: string; pattern: RegExp; accept?: (match: string) => boolean }

@@ -31,7 +31,7 @@ const TOOL_DESCRIPTION = [
   "Your session's card for the fleet brain, which shows the person all their Claude sessions at once.",
   'Call it once you know what this session is about, and again only when the topic or state changes',
   '(a new task, a milestone, now blocked or done), not every turn.',
-  "title: a short name for the session's work (max 40 chars, e.g. 'OOM restarts on som-prod').",
+  "title: a short name for the session's work (max 40 chars, e.g. 'OOM restarts on web-prod').",
   'topic: one line on the task. state: one line on where it stands now.',
   "who / ticket / pids: the requester's first name, a ticket key, REDCap project ids, when known.",
   'Never put PHI, record values, participant names or contact details, or secrets in any field:',

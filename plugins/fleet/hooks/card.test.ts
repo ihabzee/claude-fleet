@@ -29,15 +29,15 @@ import { findSensitive, HIDDEN } from './privacy'
 
 const T0 = '2026-12-07T21:00:00.000Z'
 const T1 = '2026-12-07T21:05:00.000Z'
-const WHERE = { cwd: '/Users/me/php/redcap-deploy-gcp', repoRoot: '/Users/me/php/redcap-deploy-gcp', branch: 'main', worktree: null }
+const WHERE = { cwd: '/Users/me/php/webapp-deploy-gcp', repoRoot: '/Users/me/php/webapp-deploy-gcp', branch: 'main', worktree: null }
 const fresh = (kind: Card['kind'] = 'background'): Card => newCard('sid-1', kind, WHERE, T0)
 
 // --- privacy -------------------------------------------------------------------------------
 
 test('work descriptions with requester names, PIDs, tickets and times pass', () => {
   for (const text of [
-    'Investigate OOM restarts on som-prod pods',
-    'Jen request: survey queue for PID 279',
+    'Investigate OOM restarts on web-prod pods',
+    'Kim request: survey queue for PID 279',
     'REDCAP-1234 hotfix, commit 871d6ac pushed',
     'Raised memory limit in values-prod.yaml at 1796683917 (epoch)',
     'Timestamp 1796683917748 in the log',
@@ -61,10 +61,10 @@ test('PHI-shaped values and secrets are found by kind', () => {
 
 test('a self report is clipped and marks the card self-reported', () => {
   const report = parseSelfReport({
-    title: 'OOM restarts on som-prod pods, memory limits and the rollout',
+    title: 'OOM restarts on web-prod pods, memory limits and the rollout',
     topic: 'Investigate OOM restarts',
     state: 'Raised memory limit; checking rollout',
-    who: 'Jen',
+    who: 'Kim',
     ticket: 'REDCAP-1234',
     pids: [279, 279],
   })
@@ -75,7 +75,7 @@ test('a self report is clipped and marks the card self-reported', () => {
   const card = applySelfReport(fresh(), report, T1)
   expect(card.source).toBe('self')
   expect(card.selfReportedAt).toBe(T1)
-  expect(card.who).toBe('Jen')
+  expect(card.who).toBe('Kim')
 })
 
 test('a self report missing fields or holding PHI is refused without echoing the value', () => {
@@ -264,7 +264,7 @@ test("a self-reported card takes the final answer's first substantive line as it
 
 test('banner text names the session and reason, folder when untitled', () => {
   expect(notification(fresh(), { reason: 'permission', since: T0, tool: 'Bash' })).toEqual({
-    title: 'redcap-deploy-gcp',
+    title: 'webapp-deploy-gcp',
     text: 'needs permission (Bash)',
   })
   expect(displayName({ ...fresh(), title: 'OOM restarts' })).toBe('OOM restarts')

@@ -1,7 +1,7 @@
 {
   "name": "claude-fleet",
   "description": "Manage many Claude Code sessions from one brain session",
-  "owner": { "name": "ihabz" },
+  "owner": { "name": "Ihab Zeedia", "url": "https://github.com/ihabzee" },
   "plugins": [
     {
       "name": "fleet",

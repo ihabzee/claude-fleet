@@ -9,21 +9,21 @@ import { ownWorktree, worktreeProblems } from './worktree'
 
 const HOME = '/Users/me/claude-brain'
 const NOW = Date.parse('2026-12-07T22:00:00Z')
-const LONG = 'OOM restarts on som-prod pods and memory'
+const LONG = 'OOM restarts on web-prod pods and memory'
 // As `claude agents --json --all` gives them: a live background session has its process (`pid`) and a `status`.
 const AGENTS = [
   { id: 'aaaa1111', sessionId: 'aaaa1111-x', name: 'test-a', kind: 'background', state: 'blocked', status: 'idle', pid: 11, cwd: '/Users/me/sandbox/plain', startedAt: NOW - 60_000 },
-  { id: 'bbbb2222', sessionId: 'bbbb2222-x', name: LONG, kind: 'background', state: 'working', status: 'busy', pid: 12, cwd: '/Users/me/php/redcap-deploy-gcp', startedAt: NOW },
-  { sessionId: 'cccc3333-x', name: 'Jen request', kind: 'interactive', status: 'idle', pid: 4, cwd: '/Users/me/php/redcap', startedAt: NOW - 3_600_000 },
+  { id: 'bbbb2222', sessionId: 'bbbb2222-x', name: LONG, kind: 'background', state: 'working', status: 'busy', pid: 12, cwd: '/Users/me/php/webapp-deploy-gcp', startedAt: NOW },
+  { sessionId: 'cccc3333-x', name: 'Kim request', kind: 'interactive', status: 'idle', pid: 4, cwd: '/Users/me/php/webapp', startedAt: NOW - 3_600_000 },
   { id: 'brain000', sessionId: 'brain-x', name: 'brain', kind: 'background', state: 'working', status: 'busy', pid: 13, cwd: HOME, startedAt: NOW },
 ]
 /** A background session that idled out: its process is gone (no `pid`, no `status`), its last `state` kept. */
-const GONE = { id: 'ee211aa1', sessionId: 'ee211aa1-x', name: 'Cloud Armor prod preview', kind: 'background', state: 'done', cwd: '/Users/me/php/redcap-deploy-gcp', startedAt: NOW - 7_200_000 }
+const GONE = { id: 'ee211aa1', sessionId: 'ee211aa1-x', name: 'Cloud Armor prod preview', kind: 'background', state: 'done', cwd: '/Users/me/php/webapp-deploy-gcp', startedAt: NOW - 7_200_000 }
 const POLICY = {
   mode: 'dispatcher',
   actions: { start: 'confirm', send: 'confirm', handoff: 'confirm', rename: 'confirm', stop: 'confirm', migrate: 'confirm' },
   alwaysConfirm: ['prod', 'stop'],
-  prodPatterns: ['kubectl', '\\bprod\\b', 'som-prod'],
+  prodPatterns: ['kubectl', '\\bprod\\b', 'web-prod'],
 }
 
 type World = {
@@ -49,7 +49,10 @@ function world(on: On, opts: { answer?: string; policy?: unknown; agents?: unkno
   on('session.id', () => ({ value: 'brain-x' }))
   on('session.root', () => ({ value: HOME }))
   on('session.cwd', () => ({ value: HOME }))
-  on('env.get', ($, e) => ({ value: (e as { name?: string }).name === 'CLAUDE_CODE_SESSION_KIND' ? (opts.brainKind ?? 'bg') : 'bg' }) as never)
+  on('env.get', ($, e) => {
+    const name = (e as { name?: string }).name
+    return { value: name === 'CLAUDE_CODE_SESSION_KIND' ? (opts.brainKind ?? 'bg') : name === 'HOME' ? '/Users/me' : 'bg' } as never
+  })
   on('fs.exists', ($, e) => ({ value: files.has(e.path as string) }) as never)
   on('fs.stat', ($, e) => ({ value: { kind: 'file', size: (files.get(e.path as string) ?? '').length, mtimeMs: 0, isLink: false } }) as never)
   on('fs.rename', ($, e) => {
@@ -158,7 +161,7 @@ test('a declined or dismissed confirmation does nothing and is logged as decline
 test('a prod payload is labelled PROD in the question', async ($, on) => {
   const w = world(on, { answer: 'Do it' })
   await $.session.start(START)
-  await $.tool.call(fleetTool('fleet_send', { target: 'test-a', text: 'kubectl rollout restart deploy/redcap' }))
+  await $.tool.call(fleetTool('fleet_send', { target: 'test-a', text: 'kubectl rollout restart deploy/webapp' }))
   expect(w.asked[0]?.startsWith('PROD · Send this to')).toBe(true)
   expect(auditLines(w)[0]).toMatchObject({ isProd: true })
 })
@@ -174,7 +177,7 @@ test('ambiguous or unknown targets are refused before any question', async ($, o
 test('stop refuses interactive sessions, and asks then stops and removes a background one', async ($, on) => {
   const w = world(on, { answer: 'Do it' })
   await $.session.start(START)
-  const refused = await $.tool.call(fleetTool('fleet_stop', { target: 'Jen request' }))
+  const refused = await $.tool.call(fleetTool('fleet_stop', { target: 'Kim request' }))
   expect(String(refused.result)).toContain("can't stop it")
   const r = await $.tool.call(fleetTool('fleet_stop', { target: 'test-a' }))
   expect(String(r.result)).toContain('Stopped and removed "test-a"')
@@ -238,8 +241,8 @@ test('migrate run refuses while the window is still open', async ($, on) => {
   const w = world(on, { answer: 'Do it' })
   await $.session.start(START)
   const listed = await $.tool.call(fleetTool('fleet_migrate', { action: 'list' }))
-  expect(String(listed.result)).toContain('Jen request — cccc3333-x')
-  const r = await $.tool.call(fleetTool('fleet_migrate', { action: 'run', sessionId: 'cccc3333-x', name: 'Jen request' }))
+  expect(String(listed.result)).toContain('Kim request — cccc3333-x')
+  const r = await $.tool.call(fleetTool('fleet_migrate', { action: 'run', sessionId: 'cccc3333-x', name: 'Kim request' }))
   expect(String(r.result)).toContain('still open in its window')
   expect(w.asked).toEqual([])
 })
@@ -268,17 +271,17 @@ test('the pane fits 110, 144 and 200 columns without cutting names', async ($, o
 // --- the pane: layout and click targets (DECISIONS "pane rows") -----------------------------
 
 const MORE = [
-  ['dddd4444', 'REDCap upgrade 15.2', 'working', 'redcap'],
-  ['eeee5555', 'EM security review', 'working', 'em-autonotify'],
+  ['dddd4444', 'Webapp upgrade 15.2', 'working', 'webapp'],
+  ['eeee5555', 'IT security review', 'working', 'my-autonotify'],
   ['ffff6666', 'Data dictionary diff', 'working', 'dd-tools'],
-  ['abab7777', 'Survey invite bounce', 'blocked', 'redcap-mailer'],
-  ['acac8888', 'SSO renewal', 'idle', 'redcapcloud'],
-  ['adad9999', 'MLM Lexie questions', 'idle', 'mlm'],
-  ['aeae0000', 'Alerts cron audit', 'idle', 'redcap-deploy-gcp'],
-  ['afaf1111', 'Helm chart bump', 'idle', 'redcap-helm'],
+  ['abab7777', 'Survey invite bounce', 'blocked', 'webapp-mailer'],
+  ['acac8888', 'SSO renewal', 'idle', 'webappcloud'],
+  ['adad9999', 'API limit questions', 'idle', 'api'],
+  ['aeae0000', 'Alerts cron audit', 'idle', 'webapp-deploy-gcp'],
+  ['afaf1111', 'Helm chart bump', 'idle', 'webapp-helm'],
   ['baba2222', 'Old export cleanup', 'idle', 'exports'],
-  ['bcbc3333', 'redcap-deploy-gcp-8e', 'idle', 'redcap-deploy-gcp'],
-  ['bdbd4444', 'PICD SOW', 'idle', 'picd'],
+  ['bcbc3333', 'webapp-deploy-gcp-8e', 'idle', 'webapp-deploy-gcp'],
+  ['bdbd4444', 'ACME SOW', 'idle', 'acme'],
 ].map(([id, name, state, folder], i) => ({ id, sessionId: `${id}-x`, name, kind: 'background', state, status: state === 'working' ? 'busy' : 'idle', pid: 100 + i, cwd: `/Users/me/php/${folder}`, startedAt: NOW - i * 60_000 }))
 const FLEET14 = [...AGENTS, ...MORE] // 14 sessions and the brain
 
@@ -364,7 +367,7 @@ test('a re-sort keeps the bar on its session; a closed session leaves no actions
   await $.session.start(START)
   const ui = await $.ui.mount(paneAt(110))
   await ui.press({ key: 'row-eeee5555-x' })
-  // EM security review starts waiting on a permission: it moves up into "Needs you".
+  // IT security review starts waiting on a permission: it moves up into "Needs you".
   w.agents = FLEET14.map(a => (a.sessionId === 'eeee5555-x' ? { ...a, state: 'blocked' } : a))
   await refreshPane(ui)
   expect(await ui.find({ type: 'Text', text: /^Needs you · 3/ })).toBeDefined()
@@ -405,8 +408,8 @@ test("the brain's own question shows at the top of its pane; a finish doesn't; t
 
 const REVIEW_RESULT = 'Log audit done: no legit traffic blocked in 24h; 3 bot IPs denied; frontend flipped at 11:40 and the 403 rate is flat'
 const finishedCard = () => ({
-  ...newCard('dddd4444-x', 'background', { cwd: '/Users/me/php/redcap', repoRoot: null, branch: null, worktree: null }, '2026-12-07T21:00:00Z'),
-  title: 'REDCap upgrade 15.2',
+  ...newCard('dddd4444-x', 'background', { cwd: '/Users/me/php/webapp', repoRoot: null, branch: null, worktree: null }, '2026-12-07T21:00:00Z'),
+  title: 'Webapp upgrade 15.2',
   state: REVIEW_RESULT,
   needsMe: { reason: 'finished' as const, since: '2026-12-07T21:15:00Z' },
 })
@@ -490,7 +493,7 @@ test('a Terminal window gets no Stop button, a note in its place; project groupi
   world(on, { agents: FLEET14 })
   await $.session.start(START)
   const ui = await $.ui.mount(paneAt(82))
-  await ui.press({ key: 'row-cccc3333-x' }) // Jen request, interactive
+  await ui.press({ key: 'row-cccc3333-x' }) // Kim request, interactive
   expect(actions(await ui.findAll({ type: 'Button' })).map(a => a[0])).toEqual(['open', 'msg', 'hand', 'ren'])
   expect(await ui.find({ type: 'Text', text: 'close its window to stop' })).toBeDefined()
   await ui.press({ key: 'group' })
@@ -511,7 +514,7 @@ test('a background session whose process is gone shows stopped everywhere; a sen
   await $.session.start(START)
   const listed = String((await $.tool.call(fleetTool('fleet_list'))).result)
   expect(listed).toContain('Cloud Armor prod preview (stopped)')
-  expect(listed).toContain('Cloud Armor prod preview | ee211aa1 | background | /Users/me/php/redcap-deploy-gcp | stopped')
+  expect(listed).toContain('Cloud Armor prod preview | ee211aa1 | background | /Users/me/php/webapp-deploy-gcp | stopped')
   // The send is refused up front with how to resume it: no question, nothing sent.
   const r = String((await $.tool.call(fleetTool('fleet_send', { target: 'ee211aa1', text: 'rerun the preview' }))).result)
   expect(r).toBe(
@@ -576,11 +579,11 @@ test('Focus opens the pane in the full window; there the left previews the picke
   for (const t of await ui.findAll({ type: 'Text' })) for (const line of t.text.split('\n')) expect(line.length).toBeLessThanOrEqual(198)
   // Picking another row changes the left; it never attaches.
   await ui.press({ key: 'row-cccc3333-x' })
-  expect(await ui.find({ type: 'Text', text: 'Jen request' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Kim request' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: 'Terminal window' })).toBeDefined()
   // A Review item: its result shown, Read offered, and previewing it does not mark it seen.
   await ui.press({ key: 'row-dddd4444-x' })
-  expect(await ui.find({ type: 'Text', text: 'REDCap upgrade 15.2' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Webapp upgrade 15.2' })).toBeDefined()
   expect(await ui.find({ key: 'read-dddd4444-x' })).toBeDefined()
   expect(w.store.get('seen')).toBeUndefined()
   // A stopped one: shown stopped, offered Open, not resumed.
@@ -644,7 +647,7 @@ test('helpers: launch output, marker, slugs, the shell pattern, worktree problem
   expect(launchedId('Workspace not trusted.')).toBe(null)
   expect(parseMarker('{"pluginDirs": ["/a"]}')).toEqual(['/a'])
   expect(parseMarker('plain text marker')).toEqual([])
-  expect(slug('Jen request: survey queue!')).toBe('jen-request-survey-queue')
+  expect(slug('Kim request: survey queue!')).toBe('kim-request-survey-queue')
   expect(SESSION_CONTROL.test('claude --bg -n x "hi"')).toBe(true)
   expect(SESSION_CONTROL.test('ls && claude rm 1234')).toBe(true)
   expect(SESSION_CONTROL.test('claude agents --json')).toBe(false)
@@ -708,7 +711,7 @@ test('a docked row press filters the conversation to that session; again, or Sho
   const hint = async () => (await ui.find({ type: 'Text', text: 'Click a session to show only its messages on the left' })) !== undefined
   expect(await hint()).toBe(true)
   await ui.press({ key: 'row-eeee5555-x' })
-  expect(await line()).toBe('Filtered: EM security review · nothing from it yet·Show all')
+  expect(await line()).toBe('Filtered: IT security review · nothing from it yet·Show all')
   expect(await ui.find({ key: 'show-all' })).toBeDefined()
   // The filtered row is selected and its bar shows; nothing opened in the full window.
   expect(actions(await ui.findAll({ type: 'Button' })).every(a => a[1] === 'eeee5555-x')).toBe(true)
@@ -737,8 +740,8 @@ test("filtered, the brain's rows show only that session's thread, tagged by turn
   await $.turn.start({ text: peer(11, 'test-a', 'tests pass'), turnId: 't1' } as never)
   c.add('assistant', 'a1', ['tu1'])
   await $.turn.complete(done('t1'))
-  // Jen request (pid 4, a window) asks something: its own thread.
-  await $.turn.start({ text: peer(4, 'Jen request', 'which queue?'), turnId: 't2' } as never)
+  // Kim request (pid 4, a window) asks something: its own thread.
+  await $.turn.start({ text: peer(4, 'Kim request', 'which queue?'), turnId: 't2' } as never)
   c.add('assistant', 'a2')
   await $.turn.complete(done('t2'))
   // The person's own question, unfiltered: about no one.
@@ -746,9 +749,9 @@ test("filtered, the brain's rows show only that session's thread, tagged by turn
   c.add('user', 'u3')
   c.add('assistant', 'a3')
   await $.turn.complete(done('t3'))
-  // The person asks to message Jen: a turn that sends to it is about it.
-  await $.turn.start({ text: 'tell Jen the queue is B', turnId: 't4' } as never)
-  await $.tool.call(fleetTool('fleet_send', { target: 'Jen request', text: 'queue B' }))
+  // The person asks to message Kim: a turn that sends to it is about it.
+  await $.turn.start({ text: 'tell Kim the queue is B', turnId: 't4' } as never)
+  await $.tool.call(fleetTool('fleet_send', { target: 'Kim request', text: 'queue B' }))
   c.add('user', 'u4')
   c.add('assistant', 'a4', ['tu4'])
   await $.turn.complete(done('t4'))
@@ -760,7 +763,7 @@ test("filtered, the brain's rows show only that session's thread, tagged by turn
   expect(await draws($, 'UserMessage', 'p1', { origin: { kind: 'peer' }, from: { name: 'test-a' } })).toBe(true)
   expect(await draws($, 'AssistantMessage', 'a1')).toBe(true)
   expect(await draws($, 'ToolUse', 'tu1', { tool: 'Bash', tool_use_id: 'tu1' })).toBe(true)
-  expect(await draws($, 'UserMessage', 'p2', { origin: { kind: 'peer' }, from: { name: 'Jen request' } })).toBe(false)
+  expect(await draws($, 'UserMessage', 'p2', { origin: { kind: 'peer' }, from: { name: 'Kim request' } })).toBe(false)
   for (const id of ['a2', 'u3', 'a3', 'u4', 'a4']) expect(await draws($, 'AssistantMessage', id)).toBe(false)
   expect(await draws($, 'Welcome', 'welcome')).toBe(false)
 
@@ -772,19 +775,19 @@ test("filtered, the brain's rows show only that session's thread, tagged by turn
   c.add('assistant', 'a5')
   await $.turn.complete(done('t5'))
   expect(await draws($, 'AssistantMessage', 'a5')).toBe(true)
-  // Jen writes again: hidden, counted elsewhere. test-a's message delivered into Jen's running turn joins test-a too.
-  await $.turn.start({ text: peer(4, 'Jen request', 'and the other one?'), turnId: 't6' } as never)
+  // Kim writes again: hidden, counted elsewhere. test-a's message delivered into Kim's running turn joins test-a too.
+  await $.turn.start({ text: peer(4, 'Kim request', 'and the other one?'), turnId: 't6' } as never)
   await $.prompt.submit({ text: peer(11, 'test-a', 'rerun done'), wait: false, turnId: 't6', origin: { kind: 'peer' } } as never)
   c.add('assistant', 'a6')
   await $.turn.complete(done('t6'))
   expect(await draws($, 'AssistantMessage', 'a6')).toBe(true) // about both
-  await $.turn.start({ text: peer(4, 'Jen request', 'thanks'), turnId: 't7' } as never)
+  await $.turn.start({ text: peer(4, 'Kim request', 'thanks'), turnId: 't7' } as never)
   c.add('assistant', 'a7')
   await $.turn.complete(done('t7'))
   expect(await draws($, 'AssistantMessage', 'a7')).toBe(false)
   expect(await line()).toBe('Filtered: test-a · 3 messages · 1 new elsewhere·Show all')
 
-  // Switched to Jen: its thread, the send to it included.
+  // Switched to Kim: its thread, the send to it included.
   await ui.press({ key: 'row-cccc3333-x' })
   for (const id of ['a2', 'u4', 'a4', 'tu4', 'a6', 'a7']) expect(await draws($, 'AssistantMessage', id)).toBe(true)
   for (const id of ['a1', 'a3', 'a5']) expect(await draws($, 'AssistantMessage', id)).toBe(false)
@@ -866,7 +869,7 @@ test('the filtered row has its own accent mark, wherever the selection is, docke
   await focus.unmount()
   const back = await $.ui.mount(paneAt(110))
   expect((await marks(back)).sort()).toEqual(['» suggestion', '▶ '])
-  expect(textOf(await back.find({ key: 'filter' }))).toContain('Filtered: EM security review')
+  expect(textOf(await back.find({ key: 'filter' }))).toContain('Filtered: IT security review')
   await back.unmount()
 })
 
@@ -911,4 +914,16 @@ test("fleet_stop guards and deletes only the worktree a session created, never o
   })
   const root = String((await $.tool.call(fleetTool('fleet_stop', { target: 'test-a' }))).result)
   expect(root).toContain(`Refused: stopping "test-a" would remove its worktree ${tree}`)
+})
+
+test("the brain marker's plugin folders may start with ~: sessions it starts get them expanded", async ($, on) => {
+  const w = world(on, { answer: 'Do it' })
+  w.files.set(`${HOME}/.fleet-brain`, '{"pluginDirs": ["~/claude-fleet/plugins/fleet", "/opt/mods/other"]}')
+  w.files.set('/Users/me/sandbox/new', '') // the folder exists
+  await $.session.start(START)
+  await $.tool.call(fleetTool('fleet_start', { folder: '/Users/me/sandbox/new', title: 'test-new', prompt: 'hello' }))
+  const launch = w.argv.find(a => a.includes('--bg')) ?? []
+  expect(launch).toContain('/Users/me/claude-fleet/plugins/fleet')
+  expect(launch).toContain('/opt/mods/other')
+  expect(launch.join(' ')).not.toContain('~')
 })

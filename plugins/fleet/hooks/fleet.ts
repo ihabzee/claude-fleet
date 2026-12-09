@@ -69,7 +69,7 @@ export type Row = {
 const folderOf = (cwd: string): string => cwd.replace(/\/+$/, '').split('/').pop() ?? cwd
 
 /**
- * Claude Code's own placeholder name: the folder (or its start) plus two hex digits, e.g. `redcap-deploy-gcp-8e`,
+ * Claude Code's own placeholder name: the folder (or its start) plus two hex digits, e.g. `webapp-deploy-gcp-8e`,
  * `redca-7d` in REDCa. Such a name says nothing, so a self-reported card title wins over it.
  */
 export function isAutoName(name: string, cwd: string): boolean {
@@ -174,8 +174,8 @@ export const IDLE_LONG_MS = 7 * 24 * 60 * 60 * 1000
 const lastSeen = (r: Row): number => Date.parse(r.card?.updatedAt ?? '') || r.startedAt
 
 /**
- * One line per session that needs you, with why: `OOM restarts (permission: Bash, 12m) · redcap-deploy-gcp`, and for
- * a finished one what it reported: `SSO renewal (finished, 2h) · redcapcloud — New SAML cert installed`.
+ * One line per session that needs you, with why: `OOM restarts (permission: Bash, 12m) · webapp-deploy-gcp`, and for
+ * a finished one what it reported: `SSO renewal (finished, 2h) · webappcloud — New SAML cert installed`.
  */
 export function needsLine(r: Row, nowMs: number): string {
   const n = r.needsMe
