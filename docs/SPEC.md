@@ -135,7 +135,12 @@ finished, then longest wait first. `needsMe` never carries command text (it can 
     Terminal window), with a line on getting there (`claude attach <id>`). A needs-you row leads its detail line with
     what the session said. Finished sessions are a separate **Review** group (not "Needs you"): the bar shows the
     whole result, and **Read** (in Open's place) opens the session here to read its last reply, marking it seen on
-    return. A quiet **Dismiss** clears it without opening it. **Focus** (a click on a docked row, `[ Focus ]` or `/fleet focus`) opens the pane in
+    return. A quiet **Dismiss** clears it without opening it. A **click on a session** (or Enter on it) **filters the
+    brain's own conversation** on the left to that session: its messages, the brain's replies, and turns that send to
+    it; the line under the header says `Filtered: <name> · N messages · N new elsewhere · [ Show all ]`, and the same
+    row again or Show all shows everything (Esc too while the pane holds the keyboard; DECISIONS "Filter"). Where this terminal can't switch (a background
+    brain viewed with `claude attach`), Open and Read copy `claude attach <id>` and the bar says so. **Focus**
+    (`[ Focus ]` or `/fleet focus`) opens the pane in
     the whole window: the list on the right, a card-only preview of the selected session on the left (DECISIONS "Focus"). When the brain itself waits on you (question, permission, error), a line at the top says so. The bar is bound to the session id (DECISIONS "Pane rows"). A pane opened automatically only appears when the terminal is at
     least 110–144 columns wide, and Terminal.app defaults to 80. So **`/fleet` is the reliable way in** (it opens at
     any width). The brain auto-opens the pane only when the window is wide enough.
@@ -162,7 +167,9 @@ finished, then longest wait first. `needsMe` never carries command text (it can 
    `~/claude-brain/handoffs/`.
 6. **Stop:** confirm (always) → `claude stop` + `claude rm` → card dropped. Interactive (not yet migrated) sessions
    can't be stopped by the brain; it tells you to close the window.
-   **Sessions in a worktree** (proposed default, see open question 1): before stopping, the brain checks the worktree.
+   **Sessions in a worktree** (proposed default, see open question 1): before stopping, the brain checks the worktree
+   the session **created**, the one it runs at the root of (`claude -w`, EnterWorktree). A session in a subfolder of a
+   worktree is just stopped: `claude rm` leaves that worktree, so there is nothing to guard (DECISIONS "Stop").
    - Uncommitted changes, or commits not merged or pushed anywhere: **refuse** and list what would be lost. You choose
      commit, keep the worktree, or discard (discard is a second, explicit confirmation).
    - Clean: stop the session and remove the worktree folder. The `fleet/<slug>` branch is **kept**.

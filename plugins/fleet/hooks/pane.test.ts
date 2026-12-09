@@ -3,6 +3,8 @@ import { expect, test } from 'claude-code/testing'
 import type { PaneRow } from '../types'
 import {
   ACTIONS,
+  barHeight,
+  reachNote,
   BAR_BORDER,
   BAR_CHROME,
   MAX_WIDTH,
@@ -24,7 +26,6 @@ import {
   nextSelection,
   STOPPED_STYLE,
   disabledActions,
-  dockHint,
   ensureVisible,
   focusLayout,
   itemHeight,
@@ -35,9 +36,6 @@ import {
   openHint,
   previewLines,
   PREVIEW_HEADING,
-  reachToast,
-  TOAST_COLUMNS,
-  TOAST_LINES,
   primaryAction,
   resultLabel,
   rowHead,
@@ -186,20 +184,22 @@ test('a finished row has Read in place of Open (never both); the hints say what 
   expect(openHint({ kind: 'interactive', shortId: 'x', needsReason: null, isStopped: false }, 104)).toBe('A Terminal window: switch to it to answer.')
 })
 
-test("a can't-open toast fits the 34 x 3 box whole, with the command intact on one line", () => {
-  for (const kind of ['copied', 'run', 'window'] as const) {
-    for (const stays of [true, false]) {
-      const text = reachToast({ kind, shortId: '1ab7a221', stays })
-      const lines = wrapText(text, TOAST_COLUMNS, 99)
-      expect(lines.length).toBeLessThanOrEqual(TOAST_LINES)
-      expect(lines.join(' ')).toBe(text) // nothing cut
-      if (kind !== 'window') expect(lines.some(l => l.includes('claude\u00a0attach\u00a01ab7a221'))).toBe(true)
-      if (stays) expect(text).toContain('It stays in Review.')
-    }
-  }
-  expect(reachToast({ kind: 'copied', shortId: '1ab7a221', stays: true })).toBe(
-    "Couldn't open it here. It stays in Review. Copied, paste in a shell: claude\u00a0attach\u00a01ab7a221",
-  )
+test("where this terminal can't switch, the hint says Open and Read copy the attach command, at every width", () => {
+  const bg = { kind: 'background' as const, shortId: '1ab7a221', needsReason: null, isStopped: false }
+  expect(openHint(bg, 104, false)).toBe('Open: copies claude attach 1ab7a221 to paste in a new terminal tab')
+  expect(openHint(bg, 40, false)).toBe('Open: copies claude attach 1ab7a221')
+  expect(openHint(bg, 34, false)).toBe('Open: copies its attach command')
+  const done = { ...bg, needsReason: 'finished' as const }
+  expect(openHint(done, 104, false)).toBe('Read: copies claude attach 1ab7a221 to paste in a new terminal tab')
+  const stopped = { ...bg, isStopped: true }
+  expect(openHint(stopped, 120, false)).toBe('Stopped: Open copies claude attach 1ab7a221 to resume it in a new terminal tab; Message and Hand off need it running')
+  expect(openHint(stopped, 104, false)).toBe('Stopped: Open copies claude attach 1ab7a221 to resume it in a new terminal tab')
+  expect(openHint({ ...stopped, needsReason: 'finished' as const }, 50, false)).toBe('Stopped: Read copies claude attach 1ab7a221')
+  for (const w of [20, 30, 44, 60, 80, 104]) for (const r of [bg, done, stopped]) expect(openHint(r, w, false).length).toBeLessThanOrEqual(w)
+  // Never the switch wording, never the arrow-and-Esc way back.
+  for (const r of [bg, done, stopped]) expect(openHint(r, 104, false)).not.toMatch(/switch|\u2190|Esc/)
+  // A Terminal window is the same either way.
+  expect(openHint({ ...bg, kind: 'interactive' }, 104, false)).toBe('A Terminal window: switch to it to answer.')
 })
 
 test('a stopped session says Open (or Read) resumes it and why Message and Hand off wait, at every width', () => {
@@ -284,9 +284,20 @@ test("the focus view's list window: what fits, how far it goes, a scroll's step,
   expect([scrollStep(1), scrollStep(-1), scrollStep(30), scrollStep(-30), scrollStep(0)]).toEqual([1, -1, 10, -10, 0])
 })
 
-test('the docked hint says how to preview, in the longest wording that fits', () => {
-  expect(dockHint(120)).toBe('Click a session (or Enter on it) to preview it on the left · Esc returns')
-  expect(dockHint(58)).toBe('Click a session to preview it on the left')
-  expect(dockHint(35)).toBe('Click a session to preview it')
-  expect(dockHint(20).length).toBeLessThanOrEqual(20)
+test("when Open or Read can't switch, the bar says plainly what happened and what to do; Read says it stays", () => {
+  expect(reachNote({ kind: 'copied', shortId: 'ff4f69aa', stays: false })).toBe('Copied: claude attach ff4f69aa. Paste it in a new terminal tab to open it.')
+  expect(reachNote({ kind: 'copied', shortId: 'ff4f69aa', stays: true })).toBe(
+    'Copied: claude attach ff4f69aa. Paste it in a new terminal tab to open it. It stays in Review until you open it.',
+  )
+  expect(reachNote({ kind: 'run', shortId: 'ff4f69aa', stays: false })).toBe("Couldn't copy. In a new terminal tab, run: claude attach ff4f69aa")
+  expect(reachNote({ kind: 'window', shortId: 'x', stays: false })).toBe('It runs in its own Terminal window: switch to that window.')
+})
+
+test("the bar's height counts its lines as drawn: border, title, result, hint or note, buttons", () => {
+  const r = { ...row('a'), result: 'Raising the memory limit' }
+  // Docked at 110: border 2, title, one result line, the hint, one button row.
+  expect(barHeight(r, 110, false)).toBe(2 + 1 + 1 + 1 + 1)
+  expect(barHeight(r, 110, false, 2)).toBe(2 + 1 + 1 + 2 + 1) // a note on two lines
+  expect(barHeight({ ...r, result: '' }, 110, true)).toBe(2 + 0 + 0 + 1 + 1) // under the preview: no title
+  expect(barHeight(null, 110, false)).toBe(3)
 })

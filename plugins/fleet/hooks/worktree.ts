@@ -4,6 +4,18 @@ import type { EngineInterface } from 'claude-code'
 export type WorktreeCheck = { isClean: boolean; problems: string[] }
 
 /**
+ * The worktree a session owns, the one `claude rm` deletes with it: a session runs at the root of the worktree it
+ * created (`claude -w`, EnterWorktree). A session in a subfolder of a worktree didn't create it, and `claude rm` leaves
+ * it (seen: a session in `<worktree>/sub`, stopped and removed, left the worktree), so stopping it guards nothing and
+ * deletes nothing: null. `worktree` is the card's (the git top level of its folder).
+ */
+export function ownWorktree(cwd: string, worktree: string | null): string | null {
+  if (worktree === null) return null
+  const norm = (p: string) => p.replace(/\/+$/, '')
+  return norm(cwd) === norm(worktree) ? worktree : null
+}
+
+/**
  * Pure: `git status --porcelain` output and the commits no other branch or remote holds → what would be lost.
  * Only counts and file names, never contents.
  */

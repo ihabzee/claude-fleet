@@ -20,7 +20,7 @@ import {
   shouldNotify,
   stripEnvelope,
 } from './card'
-import { brainContext, brainStart, brainToolCall, isBrain, registerBrain } from './brain-hooks'
+import { brainContext, brainPromptSubmit, brainStart, brainToolCall, brainTurnComplete, isBrain, registerBrain } from './brain-hooks'
 
 export const TOOL = 'mcp__fleet__card'
 export const cardKey = (sessionId: string): string => `card:${sessionId}`
@@ -197,6 +197,7 @@ export const register: Register = on => {
 
   on('prompt.submit', async ($, e, next) => {
     isTurnFromPeer = isPeerPrompt(e.text)
+    await brainPromptSubmit($, e)
     const card = await change($, (c, now) => applyFallback(applyPrompt(c, now, isTurnFromPeer), { prompt: e.text }, now))
     const text = stripEnvelope(e.text)
     const nowMs = await $.clock.now()
@@ -235,6 +236,7 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId !== undefined) return next(e)
+    await brainTurnComplete($, e)
     const open = await ledgerOpen($)
     await changeAndNotify($, (card, now) =>
       applyFallback(

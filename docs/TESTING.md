@@ -113,11 +113,19 @@ export PLAYWRIGHT=~/.npm/_npx/<hash>/node_modules/playwright     # any playwrigh
   that session's id, name and messaging socket.
 - The rig session is interactive and real (it shows in `claude agents`). Stop it when done.
 
-### Run, 2026-12-08: focus from a docked click
+### Run, 2026-12-08: filter (attached background brain)
 
-On main (5edfa40) a docked row click only selected the row. After the change, at 200 and 110 columns, a real click on
-a docked row opened the focus view with that session on the left. A click on the bar's `[ Message ]` only filled the
-prompt. Esc went back.
+The person's setup: a background brain (`claude --bg`) viewed with `claude attach`, in tmux server `attachrig`, on
+this branch's `plugins/fleet` (`--plugin-dir`), the rig's `bin/claude` shim and fake fleet. Real peers so a sender
+resolves by pid: this session and throwaway `test-peer-*` background sessions started with one SendMessage to do,
+each added to `out/agents.json` with its real `pid`. Clicks are SGR mouse events sent to the tmux pane.
+
+Before (main): a docked click opened the focus view, and Open there showed nothing. After: a click filtered the
+left to that session (others' messages and the person's prompt hidden), another peer's message while filtered was
+hidden and counted, Esc (once the pane held the keyboard: a click on its header text; not right after a row
+click) and Enter on a row toggled it, Open and Read said
+"Copied: …" in the bar docked and in the focus view, and the tags survived `/reload-plugins` and a `claude stop`
+then `claude attach`. Esc can't be driven in the unit kit (no `ui.key` raiser), so it is checked here.
 
 ### Run, 2026-12-08: focus
 

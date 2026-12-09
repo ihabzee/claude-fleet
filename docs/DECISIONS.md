@@ -109,6 +109,11 @@ pane's **Run claude attach** button is the empirical test.
 **Path:** **Open** copies `claude attach <name>` with `$.ui.copy` and says "copied; press ← then pick it, or paste".
 Native agent view (←) is the switch path, as the spec's fallback says.
 
+**Update (2026-12-08, "Filter"):** `$.process.run(['claude', 'attach', id], { terminal: true })` does switch, but the
+host hands a terminal over only in an interactive session on this machine. In a background brain viewed with
+`claude attach` (the person's) it rejects, and still no other way exists. So there Open and Read copy the command and
+the **bar** says so (a toast alone hid under the focus view).
+
 ### S6 — SendMessage and resume: yes
 
 - A SendMessage from the dev session (auto mode) to a background session in default mode was **not held**. The
@@ -525,34 +530,33 @@ them through the brain first, and they approved it as written.
   After the review fixes: a long list in a 30-row window, wheel-scrolled and a row picked, with the preview still in
   place ([shot](pane/focus-scrolled.png)); the stacked view keeps the pick in view after a resize.
 
-## Focus from a docked click (2026-12-08)
+## Filter: a click on a session shows only its messages (2026-12-08)
 
-The person, after #6: "Nothing changed on the left pane. What I asked for is: when I click a session in the right
-pane, display it on the left." They hadn't found `[ Focus ]`. Told the host limit (no live view of another session),
-they chose this behaviour, relayed by the brain.
+The whole record (cause, host facts, design, verification, screenshots): [decisions/filter.md](decisions/filter.md).
+This file is long; new sections go under `decisions/`.
 
-**Reproduced** (main 5edfa40, rig, a real click): clicking SSO renewal in the docked pane only selected it, and the
-left stayed the brain's chat ([before](pane/click-before.png)).
+- **Why.** PR #7 (a docked click opened the focus view) got the person stuck: their brain is a background session
+  viewed with `claude attach`, where Open can't switch and its toast hid under the full view. They asked instead for
+  the docked layout to stay and a click to filter the brain's conversation. Plan and mockups approved first.
+- **PR #7 reverted.** A docked row's press (click or Enter) selects it and filters the conversation to it; again or
+  `[ Show all ]` shows everything, and Esc too while the pane holds the keyboard (not right after a row click). `[ Focus ]` and `/fleet focus` stay; there a pick only previews.
+- **Tagged by turn, not draw order.** A row is about S when it is S's message (envelope socket pid, else a unique name),
+  in a turn S's message started or was delivered into, in a turn whose fleet tool names S, or typed while filtered
+  to S. Rows drawn while a turn runs show when that turn is about S.
+- **The pane line:** `Filtered: <name> · N messages · N new elsewhere · [ Show all ]`, on two lines when narrow;
+  `»` (accent) marks the filtered row wherever the selection `▶` is.
+- **Open and Read where this terminal can't switch** (a background brain): the hint says `Open: copies claude attach
+  <id> to paste in a new terminal tab`, and after a press the bar says `Copied: …` once (Read: it stays in Review), no
+  toast. Read marks seen only after a real attach. This replaces the toast "Read" describes.
+- **Docked list window:** its marks count hidden sessions, not lines.
+- **Privacy:** ids only (message and tool ids to session ids, turn counts), never text; the newest 1,000 rows in the
+  store under `thread:<brain id>`.
+- **Can't:** hide the host's command echo, `∷` notices and the newest turn's duration line; tag history from before this (peer messages aren't in
+  `session.messages`).
 
-**Decision.**
-- **A row's press in the docked pane selects it and opens the focus view**, with its card-only preview on the
-  left and the list on the right. A row's press is a click on it, or Enter while it holds the focus ring; the arrows
-  and Tab only move the ring, so moving through the list doesn't jump to the full window. In the focus view a press
-  only changes the preview, as before. Esc returns.
-- **The bar's buttons are separate Buttons**: Open/Read, Message, Hand off, Rename, Stop and Dismiss act as before
-  and never open the focus view.
-- **Discoverable:** under the docked header, `Click a session (or Enter on it) to preview it on the left · Esc
-  returns`, shorter when narrow (`dockHint`). `[ Focus ]` and `/fleet focus` stay.
-- **This changes "rows only select"** ("Pane rows"): a misclick on a row now opens the preview. That is harmless (a
-  preview acts on nothing, and Esc goes back), and the bar keeps every action one deliberate click away.
-- Card only, as in "Focus".
+## Stop: only the worktree a session created (2026-12-08)
 
-**Verified.** Mounted test:
-- a bar button (Message) fills the prompt and opens nothing;
-- a row press opens `placement: "full"`, focused, with that row selected;
-- the focus view previews it, and another pick there opens nothing new;
-- the docked hint shows in the dock only.
-
-Rig, with real clicks: at 200 and 110 columns, a docked row click opened the focus view with that session
-([wide](pane/click-focus-wide.png), [narrow](pane/click-focus-narrow.png)). A click on `[ Message ]` only filled the
-prompt. The docked hint: [wide](pane/click-dock-wide.png), [narrow](pane/click-dock-narrow.png).
+Record: [decisions/stop-worktree.md](decisions/stop-worktree.md). `fleet_stop` treated a session in a subfolder of
+another session's worktree as owning it: it refused to stop it, or would have said it deletes it. Reproduced:
+`claude rm` of such a session leaves the worktree. Now a worktree is a session's own only when it runs at its root;
+from a subfolder, a stop just stops and removes the session.
