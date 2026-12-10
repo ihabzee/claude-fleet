@@ -62,7 +62,11 @@ FLEET.forEach(([name, folder, kind, state, c, gone], i) => {
     v: 1, sessionId, kind, title: name, source: 'self', topic: line, state: line,
     needsMe: reason === null ? null : { reason, since: iso(now - waited * min), ...(tool ? { tool } : {}) },
     activity, where: { cwd, repoRoot: branch === null ? null : cwd, branch, worktree: null },
-    who: null, ticket: null, pids: [], ledgerOpen: 0, startedAt: iso(startedAt), updatedAt: iso(now - min),
+    // How long it has been working or idle (the pane's age); EM security review has written nothing for 45 minutes
+    // while working, so it draws as quiet.
+    who: null, ticket: null, pids: [], ledgerOpen: 0, startedAt: iso(startedAt),
+    updatedAt: iso(now - (name === 'EM security review' ? 45 : 1) * min),
+    activitySince: iso(now - (activity === 'busy' ? 12 + i * 9 : 60 + i * 37) * min),
     selfReportedAt: iso(now - min), endedAt: null,
   }
 })
