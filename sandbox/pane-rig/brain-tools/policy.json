@@ -1,0 +1,7 @@
+{
+  "mode": "dispatcher",
+  "actions": { "start": "deny", "send": "deny", "handoff": "deny", "rename": "deny", "stop": "deny", "migrate": "deny" },
+  "alwaysConfirm": ["stop"],
+  "prodPatterns": ["\\bprod\\b"],
+  "targetPattern": "^never-match-anything$"
+}

@@ -113,6 +113,15 @@ export PLAYWRIGHT=~/.npm/_npx/<hash>/node_modules/playwright     # any playwrigh
   that session's id, name and messaging socket.
 - The rig session is interactive and real (it shows in `claude agents`). Stop it when done.
 
+### Run, 2026-12-10: filter and tool rows (attached background brain, the person's plugins on)
+
+`sandbox/pane-rig/brain-tools` is a rig brain that may call the fleet tools: the fleet is fake and its policy refuses
+every action. It was started with `--plugin-dir` this branch and `--settings '{"enabledPlugins":{"fleet@claude-fleet":
+false}}'`, so the person's other plugins stayed on. Before the fix, a hidden turn's tool results stayed on screen.
+After it, they hid with their turn. The pane's ✕ cleared the filter. `/exit` and `claude attach` brought the pane
+back showing the filter. A terminal attach raises no `session.attach`, and the kit can raise neither `ui.close` nor
+`session.attach` for a terminal, so the ✕ case is checked here.
+
 ### Run, 2026-12-08: question text
 
 Three real background sessions on this branch's `plugins/fleet`, each started with a prompt to open one

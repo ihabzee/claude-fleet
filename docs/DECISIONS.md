@@ -575,3 +575,11 @@ only `question: AskUserQuestion`. Now its card holds what it asks (`needsMe.ask`
 never a transcript: the first question clipped to 120 characters, option labels when short, `(+N more)`, privacy-checked
 whole with `(hidden: looks sensitive)` as the fallback, gone when answered. The row, the digest, the bar (`Asks: …`)
 and the focus preview say it.
+
+## Filter: a turn's tool rows hide with it; the filter is never on unseen (2026-12-10)
+
+Record: [decisions/filter-tool-rows.md](decisions/filter-tool-rows.md). Under a filter, a hidden turn's prompt, calls
+and reply hid but its tool results stayed (the host draws them as `ToolResult`, and folded runs as `ToolGroup`, which
+the filter didn't hook), so the person saw tool output with no replies. Now those rows follow their turn. Closing the
+pane clears the filter. The person's own prompt, known by its origin, keeps its turn on screen even when it lands in
+a running one.
