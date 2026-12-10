@@ -64,9 +64,17 @@ export type Row = {
   activity: Card['activity'] | 'unknown'
   cwd: string
   startedAt: number
+  /**
+   * A cardless session that `claude agents` lists as blocked: probably a permission wait, but nothing says since when
+   * or why. It shows no wait time and sorts after the carded asks (docs/ux/content.md §7).
+   */
+  isGuessedWait: boolean
 }
 
 const folderOf = (cwd: string): string => cwd.replace(/\/+$/, '').split('/').pop() ?? cwd
+
+/** The `since` of a guessed wait (Row.isGuessedWait): later than any real one, so it sorts last among the asks. */
+export const GUESSED_SINCE = '9999-12-31T00:00:00.000Z'
 
 /**
  * Claude Code's own placeholder name: the folder (or its start) plus two hex digits, e.g. `redcap-deploy-gcp-8e`,
@@ -97,7 +105,8 @@ export function joinFleet(
         card?.needsMe ??
         // Cardless and blocked reads as a permission wait, but only while its process runs: a stopped one shows
         // `blocked` too (seen in agents --all), and nothing waits in it.
-        (card === null && a.isLive && a.state === 'blocked' ? { reason: 'permission' as const, since: new Date(a.startedAt).toISOString() } : null)
+        // No time is known: it sorts after every carded wait (the far-off `since`) and shows none.
+        (card === null && a.isLive && a.state === 'blocked' ? { reason: 'permission' as const, since: GUESSED_SINCE } : null)
       // A finish the person marked seen (Seen in the pane) needs nobody until the session finishes again.
       const needsMe = raw?.reason === 'finished' && seen[a.sessionId] === raw.since ? null : raw
       const selfTitle = card?.source === 'self' && card.title !== '' ? card.title : null
@@ -118,6 +127,7 @@ export function joinFleet(
           : (card?.activity ?? (a.state === 'working' || a.state === 'busy' ? 'busy' : a.state === 'blocked' ? 'waiting' : 'unknown')),
         cwd: card?.where.cwd ?? a.cwd,
         startedAt: a.startedAt,
+        isGuessedWait: card === null && raw !== null,
       }
     })
 }
@@ -129,7 +139,7 @@ export function sortRows(rows: readonly Row[]): Row[] {
       v: 1, sessionId: r.sessionId, kind: r.kind, title: '', source: 'fallback', topic: '', state: '',
       needsMe: r.needsMe, activity: r.activity === 'unknown' ? 'idle' : r.activity,
       where: { cwd: r.cwd, repoRoot: null, branch: null, worktree: null }, who: null, ticket: null, pids: [],
-      ledgerOpen: 0, startedAt: '', updatedAt: new Date(r.startedAt).toISOString(), selfReportedAt: null, endedAt: null,
+      ledgerOpen: 0, startedAt: new Date(r.startedAt).toISOString(), updatedAt: new Date(r.startedAt).toISOString(), selfReportedAt: null, endedAt: null,
     }
   return [...rows].sort((a, b) => compareForDigest({ ...asCard(a), needsMe: a.needsMe }, { ...asCard(b), needsMe: b.needsMe }))
 }
@@ -143,6 +153,13 @@ export type Lookup = { row: Row } | { error: string }
 export function resolveTarget(rows: readonly Row[], query: string): Lookup {
   const q = query.trim().toLowerCase()
   if (q === '') return { error: 'no target given' }
+  // `"OOM restarts" (1ab7a221)`, as the pane's buttons fill it: the id decides, so a name two sessions share works.
+  const withId = /^(.*?)\s*\(([0-9a-f]{6,12})\)$/.exec(q)
+  const id = withId?.[2]
+  if (id !== undefined) {
+    const byId = rows.filter(r => r.shortId === id || r.sessionId.startsWith(id))
+    if (byId.length === 1 && byId[0] !== undefined) return { row: byId[0] }
+  }
   const exact = rows.filter(
     r => r.sessionId === q || r.shortId === q || r.name.toLowerCase() === q || r.nativeName.toLowerCase() === q,
   )
@@ -166,7 +183,7 @@ const REASON: Record<NeedsMe['reason'], string> = {
   permission: 'permission',
   question: 'question',
   error: 'error',
-  finished: 'finished',
+  finished: 'done', // one word for it in the pane, the digest and the banner (docs/ux/content.md §4)
 }
 
 export const IDLE_LONG_MS = 7 * 24 * 60 * 60 * 1000
@@ -175,15 +192,17 @@ const lastSeen = (r: Row): number => Date.parse(r.card?.updatedAt ?? '') || r.st
 
 /**
  * One line per session that needs you, with why: `OOM restarts (permission: Bash, 12m) · redcap-deploy-gcp`, and for
- * a finished one what it reported: `SSO renewal (finished, 2h) · redcapcloud — New SAML cert installed`.
+ * what it last said: `SSO renewal (done, 2h) · redcapcloud — New SAML cert installed`.
  */
 export function needsLine(r: Row, nowMs: number): string {
   const n = r.needsMe
   if (n === null) return r.name
+  if (r.isGuessedWait) return `${r.name} (waiting?, no card) · ${folderOf(r.cwd)}`
   // A question dialog says what it asks; the tool name ("AskUserQuestion") then says nothing more.
   const tool = n.tool === undefined || n.ask !== undefined ? '' : `: ${n.tool}`
   const wait = age(nowMs - (Date.parse(n.since) || nowMs))
-  const said = n.ask ?? (n.reason === 'finished' || n.reason === 'error' ? (r.card?.state ?? '') : '')
+  // Every line says why, as the pane's rows do: what it asks, else what it last said (docs/ux/content.md §3).
+  const said = n.ask ?? r.card?.state ?? ''
   const stopped = r.activity === 'ended' ? ' (stopped)' : ''
   const cut = n.ask !== undefined ? 120 : 60
   return `${r.name}${stopped} (${REASON[n.reason]}${tool}, ${wait}) · ${folderOf(r.cwd)}${said === '' ? '' : ` — ${clip(said, cut)}`}`
@@ -212,7 +231,7 @@ export function digest(rows: readonly Row[], nowMs: number): string {
   const longIdle = idle.filter(r => nowMs - lastSeen(r) > IDLE_LONG_MS)
   const lines = [`Fleet · ${rows.length} session${rows.length === 1 ? '' : 's'} · ${counts(needs.length, review.length)}`]
   if (needs.length > 0) lines.push('', 'Needs you:', ...needs.map(r => `  • ${needsLine(r, nowMs)}`))
-  if (review.length > 0) lines.push('', 'Review (done):', ...review.map(r => `  • ${needsLine(r, nowMs)}`))
+  if (review.length > 0) lines.push('', 'Review:', ...review.map(r => `  • ${needsLine(r, nowMs)}`))
   if (busy.length > 0) lines.push('', 'Working:', ...busy.map(r => `  • ${r.name}${r.card?.state ? ` — ${clip(r.card.state, 80)}` : ''}`))
   const recent = idle.filter(r => !longIdle.includes(r))
   const label = (r: Row): string => (r.activity === 'ended' ? `${r.name} (stopped)` : r.name)
@@ -267,36 +286,66 @@ export function gcKeys(cards: readonly Card[], known: readonly Agent[], nowMs: n
 }
 
 /** Rows for the pane: one status word or wait, one detail line, the group they draw under. */
+/** A session working this long with no card write in between is drawn as quiet: maybe stuck (docs/ux/content.md §2). */
+export const QUIET_MS = 30 * 60 * 1000
+
+/** The words of `claude agents` for a session without a card, as the pane says them. */
+const RAW_WORD: Record<string, string> = { busy: 'working', working: 'working', idle: 'idle', done: 'idle', blocked: 'waiting?' }
+
+/**
+ * A row's status, longest wording first: a short row takes the first that fits, so it drops the tool, then the word,
+ * and never cuts the wait time (docs/ux/layout.md §4). Working and idle say for how long, from when the activity last
+ * changed, not from the card's last write.
+ */
+export function statusFits(r: Row, nowMs: number): string[] {
+  const n = r.needsMe
+  const stopped = r.activity === 'ended'
+  if (n !== null) {
+    if (r.isGuessedWait) return ['waiting? · no card', 'waiting?']
+    const word = n.reason === 'finished' ? 'done' : REASON[n.reason]
+    const wait = age(nowMs - (Date.parse(n.since) || nowMs))
+    const tool = n.tool === undefined || n.ask !== undefined ? '' : n.tool
+    const out = stopped
+      ? [tool === '' ? '' : `${word}: ${tool} · ${wait} · stopped`, `${word} · ${wait} · stopped`, `${word} · stopped`, 'stopped']
+      : [tool === '' ? '' : `${word}: ${tool} · ${wait}`, `${word} · ${wait}`, wait]
+    return out.filter(Boolean)
+  }
+  if (stopped) return ['stopped']
+  if (r.activity === 'unknown') return [RAW_WORD[r.agentState] ?? r.agentState]
+  const since = r.card?.activitySince ?? r.card?.updatedAt ?? ''
+  const word = r.activity === 'busy' ? 'working' : 'idle'
+  if (since === '') return [word]
+  const time = age(nowMs - (Date.parse(since) || nowMs))
+  return [`${word} · ${time}`, time]
+}
+
 export function paneRows(rows: readonly Row[], by: 'status' | 'project', nowMs: number): PaneRow[] {
   return groupRows(rows, by).flatMap(g =>
     g.rows.map(r => {
       const n = r.needsMe
-      const status =
-        n !== null
-          ? `${n.reason === 'finished' ? 'done' : REASON[n.reason]}${n.tool === undefined || n.ask !== undefined ? '' : `: ${n.tool}`} · ${age(nowMs - (Date.parse(n.since) || nowMs))}`
-          : r.activity === 'busy'
-            ? 'working'
-            : r.activity === 'ended'
-              ? 'stopped'
-              : r.activity === 'unknown'
-              ? r.agentState
-              : 'idle'
+      const fits = statusFits(r, nowMs)
       const branch = r.card?.where.branch ?? null
       // What a question dialog asks leads; otherwise what the session last said.
-      const detail = n?.ask ?? (r.card?.state || r.card?.topic || '')
-      const stopped = r.activity === 'ended' && n !== null ? 'stopped' : '' // an idle row's status already says so
-      const place = [folderOf(r.cwd), branch === null ? '' : `⎇ ${branch}`, r.kind === 'interactive' ? 'window' : '', stopped]
-      // A session that needs you leads with what it said, the why; the others with where they are.
-      const parts = n !== null ? [detail, ...place] : [...place, detail]
+      const summary = n?.ask ?? (r.card?.state || r.card?.topic || '')
+      const folder = folderOf(r.cwd)
+      // The folder only where it says something: not when it is the session's own name, nor under its own heading.
+      const showFolder = by !== 'project' && folder.toLowerCase() !== r.name.toLowerCase()
+      // What it does first, then where (docs/ux/layout.md §5): a short row loses the where, whole parts at a time.
+      const detail = [summary, showFolder ? folder : '', branch === null ? '' : `⎇ ${branch}`, r.kind === 'interactive' ? 'window' : ''].filter(Boolean)
+      const isQuiet = r.activity === 'busy' && n === null && nowMs - (Date.parse(r.card?.updatedAt ?? '') || nowMs) > QUIET_MS
       return {
         sessionId: r.sessionId,
         shortId: r.shortId,
         name: r.name,
         kind: r.kind,
-        folder: folderOf(r.cwd),
+        folder,
         branch,
-        status,
-        line: parts.filter(Boolean).join(' · '),
+        status: fits[0] ?? '',
+        statusFits: fits,
+        line: detail.join(' · '),
+        detail,
+        summary,
+        isQuiet,
         needsReason: n?.reason ?? null,
         group: g.label,
         result: r.card?.state || r.card?.topic || '',

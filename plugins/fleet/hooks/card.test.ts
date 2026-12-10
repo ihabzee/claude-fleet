@@ -10,6 +10,7 @@ import {
   askSummary,
   ASK_HIDDEN,
   cardAfterClear,
+  cellWidth,
   clip,
   compareForDigest,
   firstProseLine,
@@ -322,4 +323,27 @@ test('a question wait carries what it asks; an answer or a dismissal clears it; 
   })
   const perm = applyState(fresh(), { status: 'waiting', waitingFor: 'permission prompt' }, 'Bash', T0, false, 'ignored')
   expect(perm.needsMe?.ask).toBeUndefined()
+})
+
+test("within working and idle the order is by start, so a card's writes don't move its row", () => {
+  const older = { ...fresh(), sessionId: 'older', activity: 'busy' as const, startedAt: '2026-12-07T20:00:00Z', updatedAt: '2026-12-07T21:59:00Z' }
+  const newer = { ...fresh(), sessionId: 'newer', activity: 'busy' as const, startedAt: '2026-12-07T21:00:00Z', updatedAt: '2026-12-07T21:00:30Z' }
+  // The older one wrote its card last; it still comes first, as it did before the write.
+  expect([newer, older].sort(compareForDigest).map(c => c.sessionId)).toEqual(['older', 'newer'])
+  // Same start: by id, never by the last write.
+  const twin = { ...newer, sessionId: 'a-twin', updatedAt: '2026-12-07T21:59:59Z' }
+  expect([newer, twin].sort(compareForDigest).map(c => c.sessionId)).toEqual(['a-twin', 'newer'])
+})
+
+test('clip never splits a grapheme and counts wide cells; the activity clock moves only when the activity does', () => {
+  expect(clip('Deploy 🚀 prod', 9)).toBe('Deploy…') // no lone surrogate
+  expect(cellWidth('會議記錄')).toBe(8)
+  expect(cellWidth(clip('會議記錄會議記錄會議記錄', 10))).toBeLessThanOrEqual(10)
+  expect(clip('plain text', 20)).toBe('plain text')
+  const card = { ...fresh(), activity: 'idle' as const }
+  const busy = applyState(card, { status: 'busy' } as never, undefined, '2026-12-07T21:00:00Z')
+  expect(busy.activitySince).toBe('2026-12-07T21:00:00Z')
+  const still = applyState(busy, { status: 'busy' } as never, 'Bash', '2026-12-07T21:30:00Z')
+  expect(still.activitySince).toBe('2026-12-07T21:00:00Z') // another write, same activity
+  expect(applyState(still, { status: 'idle' } as never, undefined, '2026-12-07T21:40:00Z').activitySince).toBe('2026-12-07T21:40:00Z')
 })

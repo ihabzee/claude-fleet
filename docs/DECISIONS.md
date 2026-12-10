@@ -575,3 +575,24 @@ only `question: AskUserQuestion`. Now its card holds what it asks (`needsMe.ask`
 never a transcript: the first question clipped to 120 characters, option labels when short, `(+N more)`, privacy-checked
 whole with `(hidden: looks sensitive)` as the fallback, gone when answered. The row, the digest, the bar (`Asks: …`)
 and the focus preview say it.
+
+## Height budget: the bar always fits; rows give way first (2026-12-09)
+
+Record: [decisions/ux-round2.md](decisions/ux-round2.md), from the [round 2 UX review](ux/README.md).
+- **The bar always fits.** Below 110 columns the pane gets a third of the window, and at 80×24 it drew no action bar
+  at all. Now it budgets from the bottom: the bar's title and buttons always fit, and the hint line, `[ Group ]`, the
+  bar's hint, Latest, one-line rows, and finally a stepper give way in that order.
+- **Docked, the bar sits on the pane's last rows,** and Working and Idle keep a stable order, so a refresh moves no
+  button.
+- **Review clears when the session is opened from any tab.** A terminal attach raises no event, but the attached tab
+  draws the reply, and the session clears its own finish then.
+- **Also new:**
+  - hotkeys (`o m h r`, and `n` Next) with the letters underlined;
+  - ids in fills;
+  - Message keeping a draft;
+  - Undo for Dismiss;
+  - one-line `/fleet` when the pane shows all;
+  - `done` everywhere;
+  - ages for Working and Idle;
+  - whole-part clipping;
+  - a transparent dock.

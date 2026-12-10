@@ -52,6 +52,11 @@ export type Card = {
   ledgerOpen: number
   startedAt: string
   updatedAt: string
+  /**
+   * ISO time `activity` last changed (busy, idle, ended): how long a session has been working or idle. Not moved by
+   * other writes. Absent on cards written before it existed; readers fall back to `updatedAt`.
+   */
+  activitySince?: string
   selfReportedAt: string | null
   endedAt: string | null
   /**
@@ -70,7 +75,15 @@ export type PaneRow = {
   folder: string
   branch: string | null
   status: string
+  /** The status from its longest wording to its shortest (fleet.ts statusFits): `status` is the first. */
+  statusFits: string[]
   line: string
+  /** The detail line's parts, what it does first, then where: `line` is them joined with ` · `. */
+  detail: string[]
+  /** What it does or asks, alone: what a one-line row shows beside its name. */
+  summary: string
+  /** Working for a long time with no card write: maybe stuck; its time is drawn as a warning. */
+  isQuiet: boolean
   needsReason: NeedsReason | null
   group: string
   /** The card's latest state (or topic), whole: what the bar shows for the selected row. Privacy-checked on the card. */
@@ -122,10 +135,11 @@ declare module 'claude-code' {
       /** Bumped when rows are tagged, so the transcript rows draw again (thread.ts). */
       threadVersion: number
       /**
-       * Open or Read couldn't switch this terminal (an attached background brain has none to hand over): what the bar
-       * says instead, for that session, until another press or a few minutes pass.
+       * What the bar says about the last press, for that session: Open or Read couldn't switch this terminal (an
+       * attached background brain has none to hand over), a fill is in the prompt, or a Dismiss (`undo`: with an
+       * Undo button). Until another press, or `ms` (else a few minutes) pass.
        */
-      reach: { sessionId: string; text: string; at: number } | null
+      reach: { sessionId: string; text: string; at: number; ms?: number; undo?: 'dismiss' } | null
       /**
        * Whether Open and Read can switch this terminal to a session: false in a background brain (no terminal to hand
        * over), and after an attach that couldn't; true after one that did. The bar's hint says which.

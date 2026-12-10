@@ -92,6 +92,14 @@ export async function markSeen($: EngineInterface, brain: Brain, sessionId: stri
   return true
 }
 
+/** Undo for Dismiss: the finish is in Review again. */
+export async function unmarkSeen($: EngineInterface, sessionId: string): Promise<void> {
+  const seen = await seenMap($)
+  if (!(sessionId in seen)) return
+  const { [sessionId]: _gone, ...kept } = seen
+  await $.store.set(SEEN, kept)
+}
+
 /**
  * Every session the fleet knows: live ones, and background ones that stopped (idle background sessions stop after
  * about an hour; `claude attach <id>` resumes them). `--all` lists both; a live row wins over a stopped one.

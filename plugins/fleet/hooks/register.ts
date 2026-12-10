@@ -4,6 +4,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Card, NeedsMe, NeedsReason, Where } from '../types'
 import {
+  applyAttach,
   applyFallback,
   applyPrompt,
   applySelfReport,
@@ -22,7 +23,7 @@ import {
   shouldNotify,
   stripEnvelope,
 } from './card'
-import { brainContext, brainPromptSubmit, brainStart, brainToolCall, brainTurnComplete, brainTurnStart, isBrain, registerBrain } from './brain-hooks'
+import { brainAttach, brainContext, brainRow, brainPromptSubmit, brainStart, brainToolCall, brainTurnComplete, brainTurnStart, isBrain, registerBrain } from './brain-hooks'
 
 export const TOOL = 'mcp__fleet__card'
 export const cardKey = (sessionId: string): string => `card:${sessionId}`
@@ -183,6 +184,23 @@ async function changeAndNotify($: EngineInterface, fn: (card: Card, now: string)
   }
 }
 
+/** A finish being cleared because the session's reply is on screen: one write, however many draws ask for it. */
+let clearingFinish = false
+
+/** A background session's finish, out of Review once its reply is on screen: one write, however many draws ask. */
+function clearShownFinish($: EngineInterface): void {
+  // `lastCard` is unknown until this module writes the card once: right after a reload or an update, a session that
+  // had already finished. Then read it from the store once (change loads it; applyAttach decides), not never.
+  const isKnown = lastCard !== undefined
+  if (clearingFinish || (isKnown && (lastCard?.kind !== 'background' || lastCard.needsMe?.reason !== 'finished'))) return
+  clearingFinish = true
+  void change($, (card, now) => (card.kind === 'background' ? applyAttach(card, now) : card))
+    .catch(() => undefined)
+    .finally(() => {
+      clearingFinish = false
+    })
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
@@ -209,6 +227,23 @@ export const register: Register = on => {
     const tool = [...toolsInFlight.values()].at(-1)
     await changeAndNotify($, (card, now) => applyState(card, e, tool, now, isTurnFromPeer(), [...asksInFlight.values()].at(-1))).catch(() => undefined)
     return next(e)
+  })
+
+  // A reply on screen in a background session: a tab is attached and showing it (a terminal's `claude attach` raises no
+  // session.attach, seen in the rig on 2.1.340; a background session with nothing attached draws nothing). So its
+  // finish has been seen. Not a Terminal window's: it draws whether anyone looks or not.
+  on('ui.render', { component: 'AssistantMessage' }, ($, e, next) => {
+    if (!isBrain() && e.props.onScreen !== null) clearShownFinish($)
+    return brainRow($, e, () => next(e))
+  })
+
+  // A client attached: the person opened this session from a terminal tab (`claude attach`) or a phone. A finish has
+  // been looked at, so it leaves Review; in the brain, the digest is shown once.
+  on('session.attach', async ($, e, next) => {
+    const r = await next(e)
+    await change($, (card, now) => applyAttach(card, now)).catch(() => undefined)
+    await brainAttach($).catch(() => undefined)
+    return r
   })
 
   on('turn.start', async ($, e, next) => {

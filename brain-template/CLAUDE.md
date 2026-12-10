@@ -49,12 +49,14 @@ When the person comes back (the digest arrives as context, or they ask "what's u
 text:
 
 ```
-Fleet · 13 sessions · 3 need you
+Fleet · 13 sessions · 2 need you · 1 to review
 
 Needs you:
-  • OOM restarts (permission: Bash, 12m) · redcap-deploy-gcp
-  • Jen request (question, 40m) · redcap
-  • SSO renewal (finished, 2h) · redcapcloud
+  • OOM restarts (permission: Bash, 12m) · redcap-deploy-gcp — Raising the memory limit; needs kubectl
+  • Jen request (question, 40m) · redcap — Asked which survey queue setting to keep
+
+Review:
+  • SSO renewal (done, 2h) · redcapcloud — New SAML cert installed and tested on staging
 
 Working:
   • REDCap upgrade — running the migration tests

@@ -14,13 +14,51 @@ const REASON_LABEL: Record<NeedsReason, string> = {
   permission: 'needs permission',
   question: 'has a question',
   error: 'hit an error',
-  finished: 'finished',
+  finished: 'is done',
 }
 
-/** One line, whitespace collapsed, at most `max` characters (an ellipsis marks a cut). */
+/**
+ * The graphemes of a text: an emoji with its modifiers, a letter with its accents, each one piece, never split
+ * (a cut inside one left a lone surrogate on screen).
+ */
+const segmenter = typeof Intl !== 'undefined' && 'Segmenter' in Intl ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null
+export const graphemes = (text: string): string[] =>
+  segmenter === null ? Array.from(text) : Array.from(segmenter.segment(text), s => s.segment)
+
+/** Cells a grapheme takes in a terminal: 2 for East Asian wide and emoji, 0 for a lone joiner or mark, else 1. */
+export function graphemeWidth(g: string): number {
+  if (g.includes('\uFE0F')) return 2 // an emoji presented as one
+  let width = 0
+  for (const ch of g) {
+    const cp = ch.codePointAt(0) ?? 0
+    if ((cp >= 0x300 && cp <= 0x36f) || cp === 0x200d || (cp >= 0xfe00 && cp <= 0xfe0f)) continue
+    const wide =
+      (cp >= 0x1100 && cp <= 0x115f) || (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f) || (cp >= 0xac00 && cp <= 0xd7a3) ||
+      (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0xfe30 && cp <= 0xfe4f) || (cp >= 0xff00 && cp <= 0xff60) ||
+      (cp >= 0xffe0 && cp <= 0xffe6) || (cp >= 0x1f1e6 && cp <= 0x1f1ff) || (cp >= 0x1f300 && cp <= 0x1f6ff) || (cp >= 0x1f900 && cp <= 0x1faff) ||
+      (cp >= 0x20000 && cp <= 0x3fffd)
+    width = Math.max(width, wide ? 2 : 1)
+  }
+  return width
+}
+
+/** Cells a text takes in a terminal. */
+export const cellWidth = (text: string): number => graphemes(text).reduce((n, g) => n + graphemeWidth(g), 0)
+
+/** One line, whitespace collapsed, at most `max` cells wide (an ellipsis marks a cut), never splitting a grapheme. */
 export function clip(text: string, max: number): string {
   const t = text.replace(/\s+/g, ' ').trim()
-  return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t
+  if (cellWidth(t) <= max) return t
+  if (max <= 0) return ''
+  let out = ''
+  let used = 0
+  for (const g of graphemes(t)) {
+    const w = graphemeWidth(g)
+    if (used + w > max - 1) break
+    out += g
+    used += w
+  }
+  return `${out.trimEnd()}…`
 }
 
 /** The text a person or peer actually wrote: engine envelopes and reminders removed. */
@@ -274,7 +312,8 @@ export function applyState(
     needsMe = null
   }
   if (card.activity === 'ended') activity = e.status
-  return { ...card, activity, needsMe, updatedAt: now }
+  const activitySince = activity === card.activity ? (card.activitySince ?? card.updatedAt) : now
+  return { ...card, activity, needsMe, activitySince, updatedAt: now }
 }
 
 /**
@@ -319,9 +358,18 @@ export const applyPrompt = (card: Card, now: string, isFromPeer = false): Card =
   updatedAt: now,
 })
 
+/**
+ * Someone opened the session (a client attached: `claude attach <id>` from any terminal tab, or a phone): a finished
+ * result has been looked at, so it leaves Review. Only a finish: a question or a permission still waits for its
+ * answer (DECISIONS "Read", docs/ux/actions.md §1). The session writes its own card, so the brain reads no transcript.
+ */
+export const applyAttach = (card: Card, now: string): Card =>
+  card.needsMe?.reason === 'finished' ? { ...card, needsMe: null, updatedAt: now } : card
+
 export const endCard = (card: Card, now: string, reason: string): Card => ({
   ...card,
   activity: 'ended',
+  activitySince: card.activity === 'ended' ? (card.activitySince ?? now) : now,
   needsMe: null,
   endedAt: now,
   endReason: reason,
@@ -360,12 +408,16 @@ export function notification(card: Card, needs: NeedsMe): { title: string; text:
   return { title: `${displayName(card)}`, text: `${REASON_LABEL[needs.reason]}${tool}` }
 }
 
-/** Digest order: needs-me first by priority then longest wait, then busy, then idle, ended last. */
+/**
+ * Digest order: needs-me first by priority then longest wait, then busy, then idle, ended last. Within busy, idle and
+ * ended, by start (oldest first), not by the card's last write: every prompt and state change writes the card, and
+ * sorting by that moved rows under the pointer on each refresh (DECISIONS "Height budget"). The id breaks ties.
+ */
 export function compareForDigest(a: Card, b: Card): number {
   const rank = (c: Card): number =>
     c.needsMe !== null ? PRIORITY[c.needsMe.reason] : c.activity === 'busy' ? 10 : c.activity === 'ended' ? 30 : 20
   const byRank = rank(a) - rank(b)
   if (byRank !== 0) return byRank
-  const since = (c: Card): string => c.needsMe?.since ?? c.updatedAt
-  return since(a).localeCompare(since(b))
+  const since = (c: Card): string => c.needsMe?.since ?? (c.startedAt || c.updatedAt)
+  return since(a).localeCompare(since(b)) || a.sessionId.localeCompare(b.sessionId)
 }
