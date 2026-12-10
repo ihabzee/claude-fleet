@@ -912,3 +912,91 @@ test("fleet_stop guards and deletes only the worktree a session created, never o
   const root = String((await $.tool.call(fleetTool('fleet_stop', { target: 'test-a' }))).result)
   expect(root).toContain(`Refused: stopping "test-a" would remove its worktree ${tree}`)
 })
+
+// --- the filter keeps a turn's rows together and is never on unseen (DECISIONS "Filter: tool rows, hidden state") ---
+
+test("filtered, a hidden turn's tool results and folded tool runs hide with it; a shown turn's show", async ($, on) => {
+  world(on, { agents: FLEET14, answer: 'Cancel' })
+  const c = conversation(on)
+  await $.session.start(START)
+  // test-a's turn calls a tool; Jen's turn calls one too.
+  await $.turn.start({ text: peer(11, 'test-a', 'status?'), turnId: 't1' } as never)
+  c.add('assistant', 'a1', ['tu1'])
+  c.add('user', 'r1')
+  c.add('assistant', 'a1b')
+  await $.turn.complete(done('t1'))
+  await $.turn.start({ text: peer(4, 'Jen request', 'and you?'), turnId: 't2' } as never)
+  c.add('assistant', 'a2', ['tu2'])
+  c.add('user', 'r2')
+  c.add('assistant', 'a2b')
+  await $.turn.complete(done('t2'))
+  const ui = await $.ui.mount(paneAt(110))
+  await ui.press({ key: 'row-aaaa1111-x' }) // filtered to test-a
+  const result = (id: string) => ({ tool_use_id: id, tool: 'mcp__fleet__fleet_list', output: {}, isErrored: false })
+  const group = (...ids: string[]) => ({ calls: ids.map(id => ({ tool_use_id: id, tool: 'Read', input: {}, isRunning: false, isErrored: false, isInterrupted: false })), isActive: false, isExpanded: false })
+  // Seen in the rig: the hidden turn's prompt and reply were gone, but its tool results stayed on screen.
+  for (const [component, id, props] of [
+    ['ToolUse', 'tu2', { tool: 'Read', tool_use_id: 'tu2' }],
+    ['ToolResult', 'tu2', result('tu2')],
+    ['ToolGroup', 'g2', group('tu2')],
+    ['AssistantMessage', 'a2b', {}],
+  ] as const) expect(await draws($, component, id, props)).toBe(false)
+  for (const [component, id, props] of [
+    ['ToolUse', 'tu1', { tool: 'Read', tool_use_id: 'tu1' }],
+    ['ToolResult', 'tu1', result('tu1')],
+    ['ToolGroup', 'g1', group('tu1')],
+    ['AssistantMessage', 'a1b', {}],
+  ] as const) expect(await draws($, component, id, props)).toBe(true)
+  // A group with a call from each draws (one of its calls is the filtered session's).
+  expect(await draws($, 'ToolGroup', 'g12', group('tu2', 'tu1'))).toBe(true)
+  await ui.press({ key: 'show-all' })
+  expect(await draws($, 'ToolResult', 'tu2', result('tu2'))).toBe(true)
+  await ui.unmount()
+})
+
+test('the filter is never on unseen: a client attaching clears it (the pane closing too: checked in the rig)', async ($, on) => {
+  world(on, { agents: FLEET14 })
+  on('session.attach', () => ({ clientId: 'c1' }) as never)
+  conversation(on)
+  await $.session.start(START)
+  const hidden = async () => !(await draws($, 'AssistantMessage', 'untagged-old-row'))
+  const ui = await $.ui.mount(paneAt(110))
+  await ui.press({ key: 'row-aaaa1111-x' })
+  expect(await hidden()).toBe(true)
+  // A client attaching starts unfiltered: the pane may not be open there to say a filter is on.
+  // (The pane's ✕, a ui.close the kit can't raise, clears it the same way: docs/TESTING.md, the rig run.)
+  await $.session.attach({ surface: 'terminal' } as never)
+  expect(await hidden()).toBe(false)
+  expect(await ui.find({ key: 'show-all' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test("what the person types while filtered stays on screen with its reply, however its text reads or where it lands", async ($, on) => {
+  world(on, { agents: FLEET14 })
+  const c = conversation(on)
+  await $.session.start(START)
+  const ui = await $.ui.mount(paneAt(110))
+  await ui.press({ key: 'row-aaaa1111-x' })
+  // A prompt another plugin rewrote to start with a tag: its origin says the person typed it.
+  await $.prompt.submit({ text: '<context>x</context> stop the stale ones', wait: false, origin: { kind: 'composer' } } as never)
+  await $.turn.start({ text: '<context>x</context> stop the stale ones', turnId: 't1' } as never)
+  c.add('user', 'u1')
+  c.add('assistant', 'a1', ['tu1'])
+  c.add('assistant', 'a1b')
+  await $.turn.complete(done('t1'))
+  for (const id of ['u1', 'a1', 'a1b']) expect(await draws($, 'AssistantMessage', id)).toBe(true)
+  expect(await draws($, 'ToolResult', 'tu1', { tool_use_id: 'tu1', tool: 'Read', output: {}, isErrored: false })).toBe(true)
+  // The person types while Jen's turn runs, and it lands in that turn: the turn joins test-a's view.
+  await $.turn.start({ text: peer(4, 'Jen request', 'which queue?'), turnId: 't2' } as never)
+  await $.prompt.submit({ text: 'and tell me when it is done', wait: false, turnId: 't2', origin: { kind: 'composer' } } as never)
+  c.add('assistant', 'a2')
+  await $.turn.complete(done('t2'))
+  expect(await draws($, 'AssistantMessage', 'a2')).toBe(true)
+  // A peer's message landing in a turn doesn't: only the person's own words keep a turn on screen.
+  await $.turn.start({ text: peer(4, 'Jen request', 'thanks'), turnId: 't3' } as never)
+  await $.prompt.submit({ text: peer(12, 'x', 'hi'), wait: false, turnId: 't3', origin: { kind: 'peer' } } as never)
+  c.add('assistant', 'a3')
+  await $.turn.complete(done('t3'))
+  expect(await draws($, 'AssistantMessage', 'a3')).toBe(false)
+  await ui.unmount()
+})

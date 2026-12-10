@@ -82,7 +82,9 @@ export function tagTurn(t: Thread, rowIds: readonly string[], ids: readonly stri
 }
 
 /** The transcript rows the filter decides on; others (the prompt, the pane, the status line) always draw. */
-export const THREAD_COMPONENTS = ['UserMessage', 'AssistantMessage', 'ToolUse', 'TurnDuration', 'CommandOutput', 'InfoNotice', 'Welcome'] as const
+export const THREAD_COMPONENTS = [
+  'UserMessage', 'AssistantMessage', 'ToolUse', 'ToolResult', 'ToolGroup', 'TurnDuration', 'CommandOutput', 'InfoNotice', 'Welcome',
+] as const
 export type ThreadComponent = (typeof THREAD_COMPONENTS)[number]
 
 /**
@@ -103,6 +105,21 @@ export function isShown(
   const tags = ctx.tags.get(row.requestId)
   if (tags !== undefined) return tags.includes(filter)
   return ctx.running?.has(filter) ?? false
+}
+
+/**
+ * A folded run of tool calls (`Read 3 files, ran 2 shell commands`) draws while its calls would: they are one turn's,
+ * tagged alike. By the calls' own ids; by the row's id when the host gives none.
+ */
+export function isGroupShown(
+  callIds: readonly string[],
+  requestId: string,
+  filter: string,
+  ctx: Parameters<typeof isShown>[2],
+): boolean {
+  if (filter === '') return true
+  const ids = callIds.length > 0 ? callIds : [requestId]
+  return ids.some(id => isShown({ component: 'ToolUse', requestId: id }, filter, ctx))
 }
 
 /**

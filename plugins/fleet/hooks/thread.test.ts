@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { emptyThread, envelopeSender, filterLine, isOwnPrompt, isShown, parseThread, senderId, tagTurn, THREAD_CAP } from './thread'
+import { emptyThread, envelopeSender, filterLine, isGroupShown, isOwnPrompt, isShown, parseThread, senderId, tagTurn, THREAD_CAP } from './thread'
 
 const ENVELOPE = '<cross-session-message from="uds:/tmp/cc-socks/67553.sock" from-name="test-open3" from-mode="prompting">\nmigration step 2 finished'
 
@@ -116,4 +116,13 @@ test('the filter line: how to filter, or what it shows and what came elsewhere, 
       expect(l.below.length + button).toBeLessThanOrEqual(room)
     }
   }
+})
+
+test("a folded run of tool calls draws while any of its calls would; by the row's id when the host gives none", () => {
+  const ctx = { tags: new Map([['tu-a', ['a-x']], ['tu-b', ['b-x']], ['g-old', ['a-x']]]), running: null, peerId: () => null }
+  expect(isGroupShown(['tu-a'], 'g1', 'a-x', ctx)).toBe(true)
+  expect(isGroupShown(['tu-b'], 'g1', 'a-x', ctx)).toBe(false)
+  expect(isGroupShown(['tu-b', 'tu-a'], 'g1', 'a-x', ctx)).toBe(true)
+  expect(isGroupShown([], 'g-old', 'a-x', ctx)).toBe(true) // no call ids (an older host): the row's own
+  expect(isGroupShown(['tu-b'], 'g1', '', ctx)).toBe(true) // nothing filtered
 })

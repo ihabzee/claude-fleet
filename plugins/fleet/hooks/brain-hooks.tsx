@@ -25,7 +25,7 @@ import {
 } from './brain'
 import { paneHeader, paneRows, resolveTarget, selfLine } from './fleet'
 import { BAR_BORDER, BAR_CHROME, barHeight, barText, BUTTON_GAP, DISMISS, FOCUS_GAP, FOCUS_HEADER_BUTTONS, PREVIEW_HEADING, PREVIEW_LABEL, REACH_NOTE_MS, SCROLL_MARKS, ensureVisible, focusLayout, itemHeight, listItems, maxOffset, previewLines, previewRows, reachNote, scrollStep, windowCount, STOPPED_STYLE, disabledActions, HEADER_BUTTONS, REVIEW_HINT, STOP, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
-import { emptyThread, envelopeSender, filterLine, isOwnPrompt, isShown, parseThread, senderId, SHOW_ALL, tagTurn, type Sender, type Thread } from './thread'
+import { emptyThread, envelopeSender, filterLine, isGroupShown, isOwnPrompt, isShown, parseThread, senderId, SHOW_ALL, tagTurn, type Sender, type Thread } from './thread'
 
 export const PANE = 'fleet'
 const rowsRef = { plugin: 'fleet', key: 'rows' } as const
@@ -139,6 +139,8 @@ let runningTurn: string | null = null
 const peerIds = new Map<string, string>()
 /** The newest conversation row already tagged or passed over: a finished turn's rows are the ones after it. */
 let lastRow: string | null = null
+/** The person typed the prompt the next turn starts with (its origin said so, whatever its text looks like). */
+let nextTurnIsOwn = false
 /**
  * Whether the focus view's list window keeps the selected row in view as it draws: from a pick until the person
  * scrolls by hand (so a resize or a re-sort can't leave the selection out of sight, and a scroll isn't undone).
@@ -358,7 +360,8 @@ async function turnStarted($: EngineInterface, turnId: string, text: string): Pr
   if (sender !== null) {
     const id = await senderOf($, sender)
     if (id !== null) ids.add(id)
-  } else if (filter !== '' && isOwnPrompt(text)) ids.add(filter)
+  } else if (filter !== '' && (nextTurnIsOwn || isOwnPrompt(text))) ids.add(filter)
+  nextTurnIsOwn = false
   // Rows of this turn may have drawn before its sessions were known (the sender resolves after a `claude agents`).
   if (filter !== '' && ids.has(filter)) await update($, threadVersionRef, v => (v ?? 0) + 1)
 }
@@ -473,9 +476,27 @@ export async function brainTurnStart($: EngineInterface, e: { turnId: string; te
   if (brain !== null && e.agentId === undefined) await turnStarted($, e.turnId, e.text).catch(() => undefined)
 }
 
-/** In the brain, a peer's message delivered into a running turn: that turn is about its sender too. */
-export async function brainPromptSubmit($: EngineInterface, e: { turnId?: string; text: string }): Promise<void> {
-  if (brain !== null && e.turnId !== undefined) await deliveredInto($, e.turnId, e.text).catch(() => undefined)
+/**
+ * In the brain, a prompt arrives. A peer's message delivered into a running turn: that turn is about its sender too.
+ * One the person typed (origin `composer`, or the bridge from a phone) while the pane filters: the turn it starts, or
+ * the running one it lands in, joins the filtered session, so what the person asked and the reply stay on screen.
+ */
+export async function brainPromptSubmit($: EngineInterface, e: { turnId?: string; text: string; origin?: { kind?: string } }): Promise<void> {
+  if (brain === null) return
+  const isPerson = e.origin?.kind === 'composer' || e.origin?.kind === 'bridge'
+  if (isPerson && e.turnId === undefined) nextTurnIsOwn = true
+  if (e.turnId === undefined) return
+  if (isPerson) await ownDeliveredInto($, e.turnId).catch(() => undefined)
+  else await deliveredInto($, e.turnId, e.text).catch(() => undefined)
+}
+
+/** The person's prompt landed in a running turn while filtered: that turn joins the filtered session. */
+async function ownDeliveredInto($: EngineInterface, turnId: string): Promise<void> {
+  const filter = (await read($, filterRef))?.sessionId ?? ''
+  const ids = turnIds.get(turnId)
+  if (filter === '' || ids === undefined || ids.has(filter)) return
+  ids.add(filter)
+  await update($, threadVersionRef, v => (v ?? 0) + 1)
 }
 
 /** In the brain, a main-loop turn ended: tag its rows with the sessions it was about. */
@@ -497,9 +518,19 @@ export function registerBrain(on: On): void {
   on('session.attach', async ($, e, next) => {
     const r = await next(e)
     if (brain !== null) {
+      // A client that attaches starts unfiltered: a filter left from before, with the pane maybe not open, would hide
+      // the conversation with nothing on screen saying so.
+      await update($, filterRef, () => NO_FILTER)
       $.ui.log(await digestText($, brain))
       lastDigestAt = await $.clock.now()
     }
+    return r
+  })
+
+  // The pane closed (its ✕, a plugin, an unload): the filter goes with it, since its line was the only sign of it.
+  on('ui.close', async ($, e, next) => {
+    const r = await next(e)
+    if (brain !== null && (e as { id?: string }).id === PANE) await update($, filterRef, () => NO_FILTER).catch(() => undefined)
     return r
   })
 
@@ -535,6 +566,9 @@ export function registerBrain(on: On): void {
   on('ui.render', { component: 'UserMessage' }, ($, e, next) => threadRow($, e, () => next(e)))
   on('ui.render', { component: 'AssistantMessage' }, ($, e, next) => threadRow($, e, () => next(e)))
   on('ui.render', { component: 'ToolUse' }, ($, e, next) => threadRow($, e, () => next(e)))
+  // A tool's result and a folded run of calls are drawn apart from the call's row: they hide and show with its turn.
+  on('ui.render', { component: 'ToolResult' }, ($, e, next) => threadRow($, e, () => next(e)))
+  on('ui.render', { component: 'ToolGroup' }, ($, e, next) => threadRow($, e, () => next(e)))
   on('ui.render', { component: 'TurnDuration' }, ($, e, next) => threadRow($, e, () => next(e)))
   on('ui.render', { component: 'CommandOutput' }, ($, e, next) => threadRow($, e, () => next(e)))
   on('ui.render', { component: 'InfoNotice' }, ($, e, next) => threadRow($, e, () => next(e)))
@@ -931,16 +965,20 @@ async function threadRow<E extends { component: string; requestId: string; props
   e: E,
   draw: () => Promise<R>,
 ): Promise<R | ReturnType<typeof emptyRow>> {
-  if (brain === null) return draw()
+  // The filter is read first, before anything else can return: reading it is what draws the row again when it changes.
   const filter = (await read($, filterRef))?.sessionId ?? ''
-  if (filter === '') return draw()
+  if (brain === null || filter === '') return draw()
   await read($, threadVersionRef) // drawn again when rows are tagged
-  const props = (e.props ?? {}) as { origin?: { kind?: string }; from?: { name?: string } }
+  const props = (e.props ?? {}) as { origin?: { kind?: string }; from?: { name?: string }; calls?: { tool_use_id?: string }[] }
   const peerName = e.component === 'UserMessage' && props.origin?.kind === 'peer' ? (props.from?.name ?? '') : undefined
   const peer = peerName === undefined ? null : await peerRowId($, peerName)
   const running = runningTurn === null ? null : (turnIds.get(runningTurn) ?? null)
-  if (isShown({ component: e.component, requestId: e.requestId, peerName }, filter, { tags: tagMap, running, peerId: () => peer })) return draw()
-  return emptyRow($, e)
+  const ctx = { tags: tagMap, running, peerId: () => peer }
+  const shown =
+    e.component === 'ToolGroup'
+      ? isGroupShown((props.calls ?? []).map(c => c.tool_use_id ?? '').filter(id => id !== ''), e.requestId, filter, ctx)
+      : isShown({ component: e.component, requestId: e.requestId, peerName }, filter, ctx)
+  return shown ? draw() : emptyRow($, e)
 }
 
 function emptyRow($: EngineInterface, e: unknown) {
