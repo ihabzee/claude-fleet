@@ -71,6 +71,11 @@ let lastNotified: { reason: NeedsReason; at: number } | null = null
 const peerTurns = new Map<string, boolean>()
 let runningTurn: string | null = null
 let nextTurnFromPeer = false
+/**
+ * The card state the reminder last rode on (this conversation's card, its start, its last self report). The reminder
+ * goes once per such state: again only after the card is updated (and then stale again) or a new card begins.
+ */
+let remindedFor: string | null = null
 const isTurnFromPeer = (turnId?: string): boolean => {
   const id = turnId ?? runningTurn
   return (id === null ? undefined : peerTurns.get(id)) ?? nextTurnFromPeer
@@ -232,7 +237,11 @@ export const register: Register = on => {
     const extra: string[] = []
     const digest = await brainContext($).catch(() => null)
     if (digest !== null) extra.push(digest)
-    if (text !== '' && !text.startsWith('/') && isStale && !isBrain()) extra.push(REMINDER)
+    const reminderKey = `${card.sessionId}|${card.startedAt}|${card.selfReportedAt ?? ''}`
+    if (text !== '' && !text.startsWith('/') && isStale && !isBrain() && !isFromPeer && remindedFor !== reminderKey) {
+      extra.push(REMINDER)
+      remindedFor = reminderKey
+    }
     return extra.length === 0 ? next(e) : next({ ...e, context: [...(e.context ?? []), ...extra] })
   }).catch(($, e, next) => next(e))
 

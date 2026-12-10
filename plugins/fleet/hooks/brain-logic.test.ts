@@ -5,6 +5,7 @@ import { newCard } from './card'
 import {
   age,
   digest,
+  digestFingerprint,
   gcKeys,
   groupRows,
   isAutoName,
@@ -275,4 +276,25 @@ test('a question that says what it asks: in the needs line, the pane row and the
   // Without the text (an older card, or a text question): as before.
   const plain = joinFleet([cardFor('aaaa1111-x', { needsMe: { reason: 'question', since: '2026-12-07T21:49:00Z', tool: 'AskUserQuestion' } })], agents, {}, 'brain-x')
   expect(paneRows(plain, 'status', NOW).find(r => r.sessionId === 'aaaa1111-x')?.status).toBe('question: AskUserQuestion · 11m')
+})
+
+test('a compact digest counts idle sessions instead of naming them; the fingerprint changes only with what it says', () => {
+  const agents = parseAgents(JSON.stringify([
+    { id: 'a', sessionId: 'a-x', name: 'alpha', kind: 'background', state: 'idle', status: 'idle', pid: 1, cwd: '/s/a', startedAt: NOW },
+    { id: 'b', sessionId: 'b-x', name: 'bravo', kind: 'background', state: 'done', cwd: '/s/b', startedAt: NOW }, // stopped
+    { id: 'c', sessionId: 'c-x', name: 'charlie', kind: 'background', state: 'idle', status: 'idle', pid: 3, cwd: '/s/c', startedAt: NOW },
+  ]))
+  const rows = joinFleet([], agents, {}, 'brain-x')
+  const full = digest(rows, NOW)
+  expect(full).toContain('Idle: alpha · charlie · bravo (stopped)')
+  const compact = digest(rows, NOW, { compactIdle: true })
+  expect(compact).toContain('Idle: 3 (1 stopped)')
+  expect(compact).not.toContain('alpha')
+  // Same sessions, activities and needs in any order: the same fingerprint. A change in any: a new one.
+  expect(digestFingerprint([...rows].reverse())).toBe(digestFingerprint(rows))
+  const changed = rows.map(r => (r.sessionId === 'a-x' ? { ...r, activity: 'busy' as const } : r))
+  expect(digestFingerprint(changed)).not.toBe(digestFingerprint(rows))
+  const asks = rows.map(r => (r.sessionId === 'c-x' ? { ...r, needsMe: { reason: 'question' as const, since: '2026-12-07T21:00:00Z' } } : r))
+  expect(digestFingerprint(asks)).not.toBe(digestFingerprint(rows))
+  expect(digestFingerprint(rows.slice(1))).not.toBe(digestFingerprint(rows))
 })

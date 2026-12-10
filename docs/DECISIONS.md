@@ -575,3 +575,24 @@ only `question: AskUserQuestion`. Now its card holds what it asks (`needsMe.ask`
 never a transcript: the first question clipped to 120 characters, option labels when short, `(+N more)`, privacy-checked
 whole with `(hidden: looks sensitive)` as the fallback, gone when answered. The row, the digest, the bar (`Asks: …`)
 and the focus preview say it.
+
+## Lighter context: fewer tokens on each prompt (2026-12-10)
+
+The person asked to cut what fleet adds to prompts; every brain turn resends the whole conversation.
+
+- **The card reminder** used to ride on every prompt once a card was a guess or an hour stale. Now it goes once per
+  card state: the conversation's card, its start and its last self report. It goes again only after the card is
+  updated and goes stale again, or a new card begins (`/clear`). It never goes on a peer's message or a task notice.
+- **The brain's digest** on a prompt (after 10 minutes away) is skipped when nothing changed since the last digest the
+  brain saw (`digestFingerprint`: each session, its activity, its needs-me reason and since). Digests the brain sees
+  count: on attach, on `/fleet`, `/fleet digest` and `fleet_list`.
+- **Idle sessions are counted, not named** (`Idle: 12 (10 stopped, 2 idle 7d+)`) in what rides on a prompt, the
+  attach log and `fleet_list`, whose table names every session anyway. `/fleet` and `/fleet digest`, which the person
+  runs, name them.
+- **The brain's own instructions** (`brain-template/CLAUDE.md`) gain a "Token budget" section: screenshots, briefs,
+  relays, batching, no polling, and suggesting `/clear` in a long conversation.
+
+Verified: register tests for the reminder (once, then not; again after an update goes stale; never on a peer's or a
+notice's prompt; a new card after `/clear`), a mounted test for the digest (rides once, skipped when unchanged,
+again after a change, whole on `/fleet digest`), and unit tests for the compact line and the fingerprint. The
+reminder and digest tests fail on main.
