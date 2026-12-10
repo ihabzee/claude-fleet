@@ -10,7 +10,7 @@ Keep track of many Claude Code sessions from one place.
   `policy.json`, is confirmed by you, and is logged in `log/actions.jsonl`.
 
 Design: [docs/SPEC.md](docs/SPEC.md) · spike findings: [docs/DECISIONS.md](docs/DECISIONS.md) · tests:
-[docs/TESTING.md](docs/TESTING.md).
+[docs/TESTING.md](docs/TESTING.md) · UX review: [docs/ux/README.md](docs/ux/README.md).
 
 ## Install
 
@@ -39,12 +39,16 @@ Each step is skipped when it's already done.
 | Switch to a session | Pane: select it, then **Open**: this terminal switches to it; ← then Esc comes back to the brain. In a brain you attached to (`brain`), Open copies `claude attach <id>` and the bar says so: paste it in a new terminal tab |
 | See what a session and the brain said | Click the session in the pane (or Enter on it): the brain's conversation on the left shows only its messages. Click it again or **[ Show all ]** for everything |
 | Look over sessions without leaving the brain | Pane **[ Focus ]** (or `/fleet focus`): pick a session on the right, its card shows on the left. Card only, not its transcript: Open shows the session itself. Esc returns |
-| Done with a finished one | It is under **Review**: select it and press **Read**. This terminal switches to it, with its whole last reply on screen. ← then Esc comes back, and it's marked seen. **Dismiss** (dim, top right of the bar) clears it without opening |
+| Done with a finished one | It is under **Review**: select it and press **Read**. This terminal switches to it, with its whole last reply on screen. ← then Esc comes back, and it's marked seen. In a brain you attached to, Read copies `claude attach <id>`: open it in another tab and it leaves Review as soon as its reply is on screen there. **Dismiss** (dim, top right of the bar) clears it without opening; **Undo** brings it back for a few seconds |
+| Go through what needs you | Pane **[ Next ]** (or `n`) selects the next session that needs you, then what waits for review, and the bar says where you are (`2 of 4`). Nothing moves by itself |
+| Work from the keyboard | **ctrl+x tab** gives the pane the keys; the line under its header then lists them: `o` Open (or Read), `m` Message, `h` Hand off, `r` Rename, `n` Next, Esc back. Stop has no key |
 | Start one | "start a session in ~/php/redcap-deploy-gcp about the OOM restarts", or pane **New** |
 | Message one | "tell OOM restarts to rerun the tests", or pane **Message** |
 | Hand off | "hand off OOM restarts to a new session": the brain asks it for a brief, you review it, it's delivered |
 | Stop one | "stop test-a", or pane **Stop**. Always confirmed; refused if its worktree has unsaved work (worktrees: ⏳ S8) |
 | Move your Terminal windows to the background | "migrate my sessions": one at a time, you close each window when asked (⏳ rehearsal pending) |
+
+In a short pane (below 110 columns the fullscreen layout gives it a third of the window), calm rows take one line, and with no room for a list, a stepper in the bar, `[ < ] 3 of 15 [ > ]`, walks the sessions; the bar's buttons are always there. Message, Hand off, Rename and Stop name the session and its id in the prompt; Message keeps what you had typed as the message.
 
 In the pane, **click a session (or Tab to it and press Enter) to select it**. Its actions are in the framed bar under
 the list, titled with that session's name. Stop sits apart at the right. Pane buttons fill the brain's prompt (e.g.

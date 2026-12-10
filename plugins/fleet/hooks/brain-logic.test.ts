@@ -15,6 +15,9 @@ import {
   parseAgents,
   resolveTarget,
   selfLine,
+  statusFits,
+  GUESSED_SINCE,
+  QUIET_MS,
   type Agent,
 } from './fleet'
 import { decide, parsePolicy, payloadHash, type Policy } from './policy'
@@ -174,7 +177,7 @@ test('GC: a /clear card goes at once, a closed window stays a week, a known sess
   expect(gcKeys(cards, agents, NOW)).toEqual(['card:cleared', 'card:closed-long-ago', 'card:quiet'])
 })
 
-test('a needs line says why: the tool for a permission, what it reported for a finish or an error', () => {
+test('a needs line says why: the tool for a permission, and what it last said, for every reason', () => {
   const rows = joinFleet(
     [
       cardFor('aaaa1111-x', { needsMe: { reason: 'finished', since: '2026-12-07T21:48:00Z' }, state: 'Cloud Armor rule rolled out to staging' }),
@@ -185,8 +188,8 @@ test('a needs line says why: the tool for a permission, what it reported for a f
     'brain-x',
   )
   const byId = (id: string) => rows.find(r => r.sessionId === id)!
-  expect(needsLine(byId('aaaa1111-x'), NOW)).toBe('test-a (finished, 12m) · plain — Cloud Armor rule rolled out to staging')
-  expect(needsLine(byId('cccc3333-x'), NOW)).toBe('test-c (question, 2m) · plain')
+  expect(needsLine(byId('aaaa1111-x'), NOW)).toBe('test-a (done, 12m) · plain — Cloud Armor rule rolled out to staging')
+  expect(needsLine(byId('cccc3333-x'), NOW)).toBe('test-c (question, 2m) · plain — Found the bad schedule.')
   // In the pane, a session that needs you leads its detail line with what it said.
   const pane = paneRows(rows, 'status', NOW)
   expect(pane.find(r => r.sessionId === 'aaaa1111-x')?.line).toBe('Cloud Armor rule rolled out to staging · plain')
@@ -206,7 +209,7 @@ test('a finish is Review, apart from the asks; one marked seen needs nobody unti
   expect(paneHeader(rows)).toBe('Fleet · 3 · 1 needs you · 1 to review')
   const text = digest(rows, NOW)
   expect(text.split('\n')[0]).toBe('Fleet · 3 sessions · 1 needs you · 1 to review')
-  expect(text).toContain('Review (done):\n  • test-c (finished, 30m) · plain — Log audit done: nothing blocked')
+  expect(text).toContain('Review:\n  • test-c (done, 30m) · plain — Log audit done: nothing blocked')
   const pane = paneRows(rows, 'status', NOW).find(r => r.sessionId === 'cccc3333-x')!
   expect([pane.status, pane.result]).toEqual(['done · 30m', 'Log audit done: nothing blocked'])
   // Seen: this finish (its since) no longer needs anyone; a later finish does again.
@@ -255,8 +258,11 @@ test('a background session is live only while its process runs: no pid and no st
   // A finished one that then idled out stays to review, and says it is stopped.
   const done = joinFleet([cardFor('c-x', { needsMe: { reason: 'finished', since: '2026-12-07T21:30:00Z' } })], parsed, {}, 'brain-x')
   const row = done.find(r => r.sessionId === 'c-x')!
-  expect(needsLine(row, NOW)).toBe('c (stopped) (finished, 30m) · plain')
-  expect(paneRows(done, 'status', NOW).find(r => r.sessionId === 'c-x')?.line).toContain('stopped')
+  expect(needsLine(row, NOW)).toBe('c (stopped) (done, 30m) · plain')
+  // `stopped` is in its status (where clipping keeps it), not at the end of the detail line (where it went first).
+  const pane = paneRows(done, 'status', NOW).find(r => r.sessionId === 'c-x')!
+  expect(pane.statusFits).toEqual(['done · 30m · stopped', 'done · stopped', 'stopped'])
+  expect(pane.line).not.toContain('stopped')
 })
 
 test('a question that says what it asks: in the needs line, the pane row and the preview, without the tool name', () => {
@@ -275,4 +281,52 @@ test('a question that says what it asks: in the needs line, the pane row and the
   // Without the text (an older card, or a text question): as before.
   const plain = joinFleet([cardFor('aaaa1111-x', { needsMe: { reason: 'question', since: '2026-12-07T21:49:00Z', tool: 'AskUserQuestion' } })], agents, {}, 'brain-x')
   expect(paneRows(plain, 'status', NOW).find(r => r.sessionId === 'aaaa1111-x')?.status).toBe('question: AskUserQuestion · 11m')
+})
+
+test('a row says what it does first, then where, the folder only when it says something; ages from the activity', () => {
+  const working = cardFor('cccc3333-x', {
+    activity: 'busy', state: 'Running the migration tests', activitySince: '2026-12-07T21:48:00Z', updatedAt: '2026-12-07T21:59:00Z',
+    where: { cwd: '/s/redcap', repoRoot: '/s/redcap', branch: 'upgrade-15.2', worktree: null },
+  })
+  const rows = joinFleet([working], agents, {}, 'brain-x')
+  const c = paneRows(rows, 'status', NOW).find(r => r.sessionId === 'cccc3333-x')!
+  // The time in the activity (12m), not since the card's last write (1m).
+  expect(c.statusFits).toEqual(['working · 12m', '12m'])
+  expect(c.detail).toEqual(['Running the migration tests', 'redcap', '⎇ upgrade-15.2'])
+  expect(c.summary).toBe('Running the migration tests')
+  expect(c.isQuiet).toBe(false)
+  // Grouped by folder, the heading already says it.
+  expect(paneRows(rows, 'project', NOW).find(r => r.sessionId === 'cccc3333-x')!.detail).toEqual(['Running the migration tests', '⎇ upgrade-15.2'])
+  // A folder equal to the name says nothing.
+  const named = joinFleet([working], agents, { 'cccc3333-x': 'redcap' }, 'brain-x')
+  expect(paneRows(named, 'status', NOW).find(r => r.sessionId === 'cccc3333-x')!.detail).not.toContain('redcap')
+  // Working 40 minutes with no card write: quiet, maybe stuck.
+  const stuck = joinFleet([{ ...working, updatedAt: new Date(NOW - QUIET_MS - 60_000).toISOString() }], agents, {}, 'brain-x')
+  expect(paneRows(stuck, 'status', NOW).find(r => r.sessionId === 'cccc3333-x')!.isQuiet).toBe(true)
+})
+
+test("a status's wordings drop the tool, then the word, never the wait; a cardless block shows no made-up wait", () => {
+  const waiting = cardFor('aaaa1111-x', { needsMe: { reason: 'permission', since: '2026-12-07T21:48:00Z', tool: 'Bash' } })
+  const rows = joinFleet([waiting], agents, {}, 'brain-x')
+  expect(statusFits(rows.find(r => r.sessionId === 'aaaa1111-x')!, NOW)).toEqual(['permission: Bash · 12m', 'permission · 12m', '12m'])
+  // test-a without a card is blocked in agents --json: a guessed wait, last among the asks, with no time.
+  const cardless = joinFleet([], agents, {}, 'brain-x').find(r => r.sessionId === 'aaaa1111-x')!
+  expect(cardless.isGuessedWait).toBe(true)
+  expect(cardless.needsMe?.since).toBe(GUESSED_SINCE)
+  expect(statusFits(cardless, NOW)).toEqual(['waiting? · no card', 'waiting?'])
+  // A raw agents word becomes the pane's: busy is working.
+  const raw = joinFleet([], parseAgents(JSON.stringify([{ id: 'x1', sessionId: 'x1-x', name: 'x', kind: 'interactive', status: 'done', pid: 1, cwd: '/s/x', startedAt: NOW }])), {}, 'brain-x')
+  expect(statusFits(raw[0]!, NOW)).toEqual(['idle'])
+})
+
+test('the target "name" (id) a pane button fills resolves by the id, even when two sessions share the name', () => {
+  const twins = joinFleet([], parseAgents(JSON.stringify([
+    { id: 'aaaa1111', sessionId: 'aaaa1111-x', name: 'redcap', kind: 'background', state: 'idle', status: 'idle', pid: 1, cwd: '/s/a', startedAt: NOW },
+    { id: 'bbbb2222', sessionId: 'bbbb2222-x', name: 'redcap', kind: 'background', state: 'idle', status: 'idle', pid: 2, cwd: '/s/b', startedAt: NOW },
+  ])), {}, 'brain-x')
+  expect('error' in resolveTarget(twins, 'redcap')).toBe(true) // the name alone is ambiguous
+  const hit = resolveTarget(twins, '"redcap" (bbbb2222)'.replace(/"/g, ''))
+  expect('row' in hit && hit.row.sessionId).toBe('bbbb2222-x')
+  const quoted = resolveTarget(twins, 'redcap (aaaa1111)')
+  expect('row' in quoted && quoted.row.sessionId).toBe('aaaa1111-x')
 })

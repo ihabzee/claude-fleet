@@ -338,6 +338,60 @@ test('with 14 sessions the pane fits 24 to 200 columns: no line too wide, names 
   }
 })
 
+/**
+ * The rows a drawn tree takes in the terminal: a Text its lines; a column Box the sum of its children (and its rowGap),
+ * a row Box the tallest; a border 2 more; marginTop and a set height as given; a Button its children, or 1.
+ */
+const drawnRows = (node: unknown): number => {
+  if (typeof node === 'string') return node.split('\n').length
+  if (node === null || typeof node !== 'object') return 0
+  const el = node as { type?: string; props?: Record<string, unknown>; children?: unknown[] }
+  const p = el.props ?? {}
+  const margin = Number(p['marginTop'] ?? 0)
+  const kids = (el.children ?? []).filter(c => c !== null && c !== undefined && c !== false && c !== '')
+  if (el.type === 'Text') return margin + allText(el.children).split('\n').length
+  if (el.type === 'Button') return margin + (kids.length === 0 ? 1 : Math.max(...kids.map(drawnRows)))
+  if (typeof p['height'] === 'number') return margin + (p['height'] as number)
+  const hs = kids.map(drawnRows)
+  const inner = hs.length === 0 ? 0 : p['flexDirection'] === 'column' ? hs.reduce((a, b) => a + b, 0) + Number(p['rowGap'] ?? 0) * (hs.length - 1) : Math.max(...hs)
+  return margin + (p['borderStyle'] !== undefined ? 2 : 0) + inner
+}
+
+test('a short pane never overflows and always draws the whole bar: 80x24, 80x40, 80x50, 44x60, the docks', async ($, on) => {
+  world(on, { agents: FLEET14 })
+  await $.session.start(START)
+  // [body columns, body rows, placement]: what the fullscreen layout gave in the rig (docs/ux/layout.md §1).
+  const sizes: [number, number, string][] = [[76, 6, 'inline'], [76, 11, 'inline'], [76, 14, 'inline'], [40, 19, 'inline'], [62, 39, 'dock'], [62, 33, 'dock'], [122, 54, 'dock']]
+  for (const [columns, bodyRows, placement] of sizes) {
+    for (const pick of [undefined, 'row-cccc3333-x', 'row-bcbc3333-x']) {
+      const ui = await $.ui.mount({ ...(paneAt(columns, bodyRows) as object), props: { ...(paneAt(columns, bodyRows) as { props: object }).props, placement } } as never)
+      if (pick !== undefined && (await ui.find({ key: pick })) !== undefined) await ui.press({ key: pick })
+      const root = (await ui.findAll({ type: 'Box' }))[0]
+      expect(drawnRows(root)).toBeLessThanOrEqual(bodyRows)
+      const keys = (await ui.findAll({ type: 'Button' })).map(b => b.key ?? '')
+      // The bar is whole: its first action and its last (Stop, or a window's note in its place).
+      expect(keys.some(k => /^(open|read)-/.test(k))).toBe(true)
+      const isWindow = keys.some(k => k === 'open-cccc3333-x')
+      if (!isWindow) expect(keys.some(k => k.startsWith('stop-'))).toBe(true)
+      await ui.unmount()
+    }
+  }
+  // At 80x24 there is no room for a list: a stepper walks the sessions, selecting only.
+  const tiny = await $.ui.mount({ ...(paneAt(76, 6) as object), props: { ...(paneAt(76, 6) as { props: object }).props, placement: 'inline' } } as never)
+  expect((await tiny.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('row-')).length).toBe(0)
+  const at = async () => Number(/^(\d+) of 14$/.exec((await tiny.find({ type: 'Text', text: /^\d+ of 14$/ }))?.text ?? '')?.[1])
+  const start = await at() // the last pick above: 9 of 14
+  expect(start).toBe(9)
+  await tiny.press({ key: 'step-next' })
+  expect(await at()).toBe(10)
+  for (let i = 0; i < 10; i++) await tiny.press({ key: 'step-prev' })
+  expect(await at()).toBe(14) // wraps round
+  // The filter line stays (it holds Show all), and the bar is still whole.
+  expect(await tiny.find({ key: 'show-all' })).toBeDefined()
+  expect(drawnRows((await tiny.findAll({ type: 'Box' }))[0])).toBeLessThanOrEqual(6)
+  await tiny.unmount()
+})
+
 test('the list only selects: the bar alone holds actions, all for the selected session, one Stop, last', async ($, on) => {
   const w = world(on, { agents: FLEET14 })
   await $.session.start(START)
@@ -355,7 +409,8 @@ test('the list only selects: the bar alone holds actions, all for the selected s
   expect((await ui.find({ key: 'stop-bbbb2222-x' }))?.text).toBe('Stop')
   await ui.press({ key: 'msg-bbbb2222-x' })
   await ui.press({ key: 'stop-bbbb2222-x' })
-  expect(w.filled).toEqual([`Tell "${LONG}": `, `Stop "${LONG}"`])
+  // By name and id: the id decides when two sessions share a name.
+  expect(w.filled).toEqual([`Tell "${LONG}" (bbbb2222): `, `Stop "${LONG}" (bbbb2222)`])
   await ui.unmount()
 })
 
@@ -418,7 +473,7 @@ test('a finished session is under Review with its whole result; Read is its one 
   await $.session.start(START)
   const ui = await $.ui.mount(paneAt(82))
   expect(await ui.find({ type: 'Text', text: 'Fleet · 14 · 2 need you · 1 to review' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: 'Review · 1 · done: Read to open the result' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Review · 1' })).toBeDefined()
   await ui.press({ key: 'row-dddd4444-x' })
   const lines = (((await ui.find({ key: 'result' }))?.children ?? []) as unknown[]).map(allText)
   expect(lines.join(' ')).toBe(`Result: ${REVIEW_RESULT}`)
@@ -615,8 +670,8 @@ test('focus view: one go-back hint (the host\'s), the title once, and a list win
   await dock.press({ key: 'focus' })
   expect(w.opened.at(-1)).toMatchObject({ placement: 'full', title: '· focus' })
   await dock.unmount()
-  // A 24-row window: the list doesn't fit, so it shows a window of it with marks; the preview stays whole.
-  const ui = await $.ui.mount(focusShort(200, 24))
+  // A 12-row window: the list doesn't fit, so it shows a window of it with marks; the preview stays whole.
+  const ui = await $.ui.mount(focusShort(200, 12))
   expect(await ui.find({ type: 'Text', text: /goes back to the brain/ })).toBeUndefined() // the host's "Esc to go back" is the one hint
   expect(await ui.find({ type: 'Text', text: /^Previewing · card only/ })).toBeDefined()
   const shown = async () => (await ui.findAll({ type: 'Button' })).map(b => b.key ?? '').filter(k => k.startsWith('row-'))
@@ -705,7 +760,8 @@ test('a docked row press filters the conversation to that session; again, or Sho
   await $.session.start(START)
   const ui = await $.ui.mount(paneAt(110))
   const line = async () => textOf(await ui.find({ key: 'filter' }))
-  const hint = async () => (await ui.find({ type: 'Text', text: 'Click a session to show only its messages on the left' })) !== undefined
+  // The pane holds the keys here (isFocused): the line under the header says which letters do what.
+  const hint = async () => (await ui.find({ type: 'Text', text: /^Keys: o Open · m Message/ })) !== undefined
   expect(await hint()).toBe(true)
   await ui.press({ key: 'row-eeee5555-x' })
   expect(await line()).toBe('Filtered: EM security review · nothing from it yet·Show all')
@@ -723,9 +779,42 @@ test('a docked row press filters the conversation to that session; again, or Sho
   expect(await ui.find({ key: 'show-all' })).toBeUndefined()
   // The bar's buttons don't filter.
   await ui.press({ key: 'msg-ffff6666-x' })
-  expect(w.filled.at(-1)).toBe('Tell "Data dictionary diff": ')
+  expect(w.filled.at(-1)).toBe('Tell "Data dictionary diff" (ffff6666): ')
   expect(await ui.find({ key: 'show-all' })).toBeUndefined()
   await ui.unmount()
+})
+
+test('keyboard triage: o m h r on the bar, letters underlined, none on Stop; n walks what needs you; keys shown', async ($, on) => {
+  const w = world(on, { agents: FLEET14 })
+  await $.session.start(START)
+  const ui = await $.ui.mount(paneAt(110))
+  const buttons = async () => await ui.findAll({ type: 'Button' })
+  const hotkeyOf = async (key: string) => (await buttons()).find(b => b.key === key)?.props['hotkey']
+  expect([await hotkeyOf('open-aaaa1111-x'), await hotkeyOf('msg-aaaa1111-x'), await hotkeyOf('hand-aaaa1111-x'), await hotkeyOf('ren-aaaa1111-x')]).toEqual(['o', 'm', 'h', 'r'])
+  expect(await hotkeyOf('stop-aaaa1111-x')).toBeUndefined()
+  // The letter is drawn underlined inside its label.
+  const underlined = (await ui.findAll({ type: 'Text' })).filter(t => t.props['underline'] === true).map(t => t.text)
+  expect(underlined).toEqual(expect.arrayContaining(['O', 'M', 'H', 'R']))
+  // The queue: 2 need you (test-a, Survey invite bounce). Next goes to the second, then round to the first.
+  expect(await ui.find({ type: 'Text', text: '1 of 2 ·' })).toBeDefined()
+  expect(await hotkeyOf('next')).toBe('n')
+  await ui.press({ key: 'next' })
+  expect(actions(await buttons()).every(a => a[1] === 'abab7777-x')).toBe(true)
+  expect(await ui.find({ type: 'Text', text: '2 of 2 ·' })).toBeDefined()
+  await ui.press({ key: 'next' })
+  expect(actions(await buttons()).every(a => a[1] === 'aaaa1111-x')).toBe(true)
+  // A session outside the queue: Next says how many wait, and goes to the first.
+  await ui.press({ key: 'row-dddd4444-x' })
+  expect(await ui.find({ type: 'Text', text: '2 to handle ·' })).toBeDefined()
+  // A hotkey press is the same press as a click: m fills the prompt for the selected session.
+  await ui.press({ key: 'msg-dddd4444-x' })
+  expect(w.filled.at(-1)).toBe('Tell "REDCap upgrade 15.2" (dddd4444): ')
+  await ui.press({ key: 'show-all' }) // the row press above filtered the conversation
+  await ui.unmount()
+  // Not holding the keys: the line says how to filter instead.
+  const away = await $.ui.mount({ ...(paneAt(110) as object), props: { ...(paneAt(110) as { props: object }).props, isFocused: false } } as never)
+  expect(await away.find({ type: 'Text', text: 'Click a session to show only its messages on the left' })).toBeDefined()
+  await away.unmount()
 })
 
 test("filtered, the brain's rows show only that session's thread, tagged by turn, and the rest counts as elsewhere", async ($, on) => {
@@ -834,7 +923,7 @@ test("in an attached brain Open and Read say in the bar what they did, docked an
 test("the list window's marks count hidden sessions, docked and in the focus view", async ($, on) => {
   world(on, { agents: FLEET14 })
   await $.session.start(START)
-  for (const mount of [paneAt(110, 30), focusShort(200, 24)]) {
+  for (const mount of [paneAt(110, 16), focusShort(200, 12)]) {
     const ui = await $.ui.mount(mount)
     const shown = (await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('row-')).length
     expect(shown).toBeGreaterThan(0)
@@ -911,4 +1000,85 @@ test("fleet_stop guards and deletes only the worktree a session created, never o
   })
   const root = String((await $.tool.call(fleetTool('fleet_stop', { target: 'test-a' }))).result)
   expect(root).toContain(`Refused: stopping "test-a" would remove its worktree ${tree}`)
+})
+
+test('/fleet with the pane already showing every session prints one line; the model still gets the digest', async ($, on) => {
+  world(on, { agents: FLEET14 })
+  on('ui.panes', () => ({ value: [{ id: 'fleet', title: 'Fleet', isShown: true, isFocused: false, isPlaced: true }] }) as never)
+  await $.session.start(START)
+  const tall = await $.ui.mount(paneAt(110)) // 120 rows: every session drawn
+  const one = (await $.command.run({ command: 'fleet', args: '' } as never)) as { text?: string; context?: string[]; isTextDisplayOnly?: boolean }
+  expect(one.text).toBe('Fleet · 14 sessions · 2 need you · all in the pane')
+  expect(one.isTextDisplayOnly).toBe(true)
+  expect(one.context?.[0]).toContain('Needs you:')
+  await tall.unmount()
+  // A short pane hides some: the whole digest, as before.
+  const short = await $.ui.mount(paneAt(110, 12))
+  const all = (await $.command.run({ command: 'fleet', args: '' } as never)) as { text?: string; context?: string[] }
+  expect(all.text).toContain('Needs you:')
+  expect(all.context).toBeUndefined()
+  await short.unmount()
+  // /fleet digest always prints it.
+  expect(String(((await $.command.run({ command: 'fleet', args: 'digest' } as never)) as { text?: string }).text)).toContain('Needs you:')
+})
+
+test('after a fill the bar says what comes next; Message keeps a draft as the message; Dismiss can be undone', async ($, on) => {
+  const w = world(on, { agents: FLEET14 })
+  let draft = ''
+  on('prompt.read', () => ({ value: { text: draft, cursor: draft.length } }) as never)
+  await $.session.start(START)
+  const ui = await $.ui.mount(paneAt(110))
+  await ui.press({ key: 'ren-aaaa1111-x' })
+  expect(w.filled.at(-1)).toBe('Rename "test-a" (aaaa1111) to ')
+  expect(await ui.find({ type: 'Text', text: /^In the prompt: type the new name/ })).toBeDefined()
+  // Typed first, then Message: the draft is the message.
+  draft = 'rerun the unit tests'
+  await ui.press({ key: 'msg-aaaa1111-x' })
+  expect(w.filled.at(-1)).toBe('Tell "test-a" (aaaa1111): rerun the unit tests')
+  // The note goes after 10 s.
+  await w.clock.advance(11_000)
+  await ui.press({ key: 'group' })
+  await ui.press({ key: 'group' })
+  expect(await ui.find({ type: 'Text', text: /^In the prompt:/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('Dismiss drops a result from Review, and for a moment the bar offers it back', async ($, on) => {
+  const w = world(on, { agents: FLEET14 })
+  w.store.set('card:acac8888-x', {
+    ...newCard('acac8888-x', 'background', { cwd: '/Users/me/php/redcapcloud', repoRoot: null, branch: null, worktree: null }, '2026-12-07T20:00:00Z'),
+    title: 'SSO renewal', state: 'New SAML cert installed', needsMe: { reason: 'finished', since: '2026-12-07T21:00:00Z' },
+  })
+  await $.session.start(START)
+  const ui = await $.ui.mount(paneAt(110))
+  await ui.press({ key: 'row-acac8888-x' })
+  await ui.press({ key: 'dismiss-acac8888-x' })
+  expect(await ui.find({ type: 'Text', text: 'Review · 1' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^Dismissed: it left Review/ })).toBeDefined()
+  await ui.press({ key: 'undo' })
+  expect(await ui.find({ type: 'Text', text: 'Review · 1' })).toBeDefined()
+  expect(await ui.find({ key: 'undo' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('the dock asks for a transparent background; the asks draw their status in bold full-strength text', async ($, on) => {
+  const w = world(on, { agents: FLEET14 })
+  await $.session.start(START)
+  await $.command.run({ command: 'fleet', args: '' } as never)
+  expect(w.opened.at(-1)).toMatchObject({ id: 'fleet', backgroundColor: 'transparent' })
+  const ui = await $.ui.mount(paneAt(110))
+  const status = (await ui.findAll({ type: 'Text' })).find(t => t.text === 'permission: Bash · 12m')
+  expect(status?.props).toMatchObject({ bold: true, dimColor: false })
+  await ui.unmount()
+})
+
+test('the focus view walks the queue too: Next under the preview, and n presses it', async ($, on) => {
+  world(on, { agents: FLEET14 })
+  await $.session.start(START)
+  const ui = await $.ui.mount(focusShort(200, 40))
+  const next = (await ui.findAll({ type: 'Button' })).find(b => b.key === 'next')
+  expect(next?.props['hotkey']).toBe('n')
+  await ui.press({ key: 'next' })
+  expect(actions(await ui.findAll({ type: 'Button' })).every(a => a[1] === 'abab7777-x')).toBe(true)
+  await ui.unmount()
 })

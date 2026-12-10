@@ -89,6 +89,9 @@ test('the filter line: how to filter, or what it shows and what came elsewhere, 
   expect(filterLine(none, 80)).toEqual({ lead: 'Click a session to show only its messages on the left', tail: '', below: null })
   expect(filterLine(none, 44).lead).toBe('Click a session to show only its messages')
   expect(filterLine(none, 30).lead).toBe('Click a session to filter')
+  // Below the conversation the messages are above it; the classic renderer reports no clicks, so it names the keys.
+  expect(filterLine(none, 80, 'below').lead).toBe('Click a session to show only its messages above')
+  expect(filterLine(none, 80, 'keys').lead).toBe('Keys: ctrl+x tab, then Tab to a session and Enter to filter')
   expect(filterLine(none, 12).lead.length).toBeLessThanOrEqual(12)
   const one = { name: 'test-open3', turns: 1, elsewhere: 0 }
   expect(filterLine(one, 80)).toEqual({ lead: 'Filtered: test-open3 \u00b7 1 message', tail: '', below: null })

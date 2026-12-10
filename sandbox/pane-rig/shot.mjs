@@ -1,4 +1,5 @@
 // Pane rig: turns a `tmux capture-pane -e -p` dump (ANSI) into a PNG through Playwright's Chromium.
+// The line height is the font's own (normal), so background runs on adjacent lines touch, as in a terminal.
 //   PLAYWRIGHT=<path to a playwright package> node shot.mjs <capture.ansi> <out.png> [title]
 import { readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -62,7 +63,7 @@ function toHtml(ansi) {
 }
 
 const html = `<!doctype html><meta charset="utf-8"><style>
-body{margin:0;background:${PAGE};font:14px/1.25 Menlo,"SF Mono",monospace}
+body{margin:0;background:${PAGE};font:14px/normal Menlo,"SF Mono",monospace}
 .cap{color:#999;font:12px -apple-system,sans-serif;padding:6px 10px;border-bottom:1px solid #333}
 pre{margin:0;padding:8px 10px;white-space:pre;font:inherit}
 .c{display:inline-block;width:1ch;overflow:visible;font-style:normal;text-align:center}</style>

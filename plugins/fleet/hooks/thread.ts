@@ -114,9 +114,15 @@ export function isShown(
 export function filterLine(
   f: { name: string; turns: number; elsewhere: number },
   room: number,
+  seat: 'dock' | 'below' | 'keys' = 'dock',
 ): { lead: string; tail: string; below: string | null } {
   if (f.name === '') {
-    const hints = ['Click a session to show only its messages on the left', 'Click a session to show only its messages', 'Click a session to filter']
+    // Where the conversation is: beside a docked pane, above one below it; the classic renderer reports no clicks, so
+    // there the keys (docs/ux/content.md §4).
+    const hints =
+      seat === 'keys'
+        ? ['Keys: ctrl+x tab, then Tab to a session and Enter to filter', 'ctrl+x tab, then Tab to a session', 'ctrl+x tab for the keys']
+        : [`Click a session to show only its messages ${seat === 'below' ? 'above' : 'on the left'}`, 'Click a session to show only its messages', 'Click a session to filter']
     return { lead: hints.find(h => h.length <= room) ?? clip(hints[2] ?? '', room), tail: '', below: null }
   }
   const count = f.turns === 0 ? 'nothing from it yet' : f.turns === 1 ? '1 message' : `${f.turns} messages`

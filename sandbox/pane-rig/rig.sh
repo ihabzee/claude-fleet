@@ -30,7 +30,8 @@ case "$1" in
   shot)
     $T resize-window -t rig -x "$2" -y "$3"
     sleep 7
-    $T capture-pane -e -p -t rig > "$RIG/out/$4.ansi"
+    # -N keeps blank cells painted with a background colour (without it the row bands look ragged: docs/ux).
+    $T capture-pane -e -p -N -t rig > "$RIG/out/$4.ansi"
     node "$RIG/shot.mjs" "$RIG/out/$4.ansi" "$RIG/out/$4.png" "${5:-$4}"
     ;;
   keys) shift; $T send-keys -t rig "$@" ;;

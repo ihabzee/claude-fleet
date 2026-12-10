@@ -4,7 +4,7 @@ import { read, update } from 'claude-code'
 import type { EngineInterface, On, SessionMessage } from 'claude-code'
 
 import type { Card, PaneRow } from '../types'
-import { clip } from './card'
+import { cellWidth, clip } from './card'
 import {
   collectGarbage,
   detectBrain,
@@ -14,6 +14,7 @@ import {
   handoffRequest,
   list,
   markSeen,
+  unmarkSeen,
   migrateList,
   migrateRun,
   rename,
@@ -24,7 +25,7 @@ import {
   type Brain,
 } from './brain'
 import { paneHeader, paneRows, resolveTarget, selfLine } from './fleet'
-import { BAR_BORDER, BAR_CHROME, barHeight, barText, BUTTON_GAP, DISMISS, FOCUS_GAP, FOCUS_HEADER_BUTTONS, PREVIEW_HEADING, PREVIEW_LABEL, REACH_NOTE_MS, SCROLL_MARKS, ensureVisible, focusLayout, itemHeight, listItems, maxOffset, previewLines, previewRows, reachNote, scrollStep, windowCount, STOPPED_STYLE, disabledActions, HEADER_BUTTONS, REVIEW_HINT, STOP, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
+import { BAR_BORDER, BAR_CHROME, barNoteLines, barTextLines, BUTTON_GAP, buttonWidth, fillNote, fitParts, HOTKEYS, SHORT_NOTE_MS, keysHint, NEXT_KEY, nextControl, nextInQueue, oneLine, queuePos, DISMISS, FOCUS_GAP, PREVIEW_HEADING, PREVIEW_LABEL, REACH_NOTE_MS, ensureVisible, focusLayout, headerRows, listItems, listWindow, maxOffset, planDock, previewLines, previewRows, reachNote, rowLines, scrollStep, sizeItems, windowSessions, STOPPED_STYLE, disabledActions, STOP, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, type Density, type HeaderButtons, type Sized } from './pane'
 import { emptyThread, envelopeSender, filterLine, isOwnPrompt, isShown, parseThread, senderId, SHOW_ALL, tagTurn, type Sender, type Thread } from './thread'
 
 export const PANE = 'fleet'
@@ -125,7 +126,7 @@ let brain: Brain | null = null
  * The list window as last drawn, docked or in the focus view (item heights, rows it has, the session id of each row
  * item, where it starts), for `ui.scroll`, `ui.focus` and a row's press to move it; null before the first draw.
  */
-let listWin: { heights: number[]; avail: number; ids: (string | null)[]; offset: number } | null = null
+let listWin: { sized: Sized[]; avail: number; ids: (string | null)[]; offset: number } | null = null
 /**
  * The brain's conversation by session (thread.ts, DECISIONS "Filter"): the tagged rows, kept in the store under the
  * brain's id (ids only), and the same as a map for the transcript rows' lookups.
@@ -143,6 +144,8 @@ let lastRow: string | null = null
  * Whether the focus view's list window keeps the selected row in view as it draws: from a pick until the person
  * scrolls by hand (so a resize or a re-sort can't leave the selection out of sight, and a scroll isn't undone).
  */
+/** Whether the pane's last draw showed every session (no ↑ or ↓ more, no stepper): then /fleet needn't print them. */
+let lastDrawShowedAll = false
 let followSelection = true
 let lastDigestAt = 0
 let lastGcAt = 0
@@ -254,7 +257,17 @@ async function readSession($: EngineInterface, row: PaneRow): Promise<void> {
 }
 
 async function dismissSession($: EngineInterface, row: PaneRow): Promise<void> {
-  if (brain !== null) await markSeen($, brain, row.sessionId)
+  if (brain !== null && (await markSeen($, brain, row.sessionId))) {
+    // A stray Dismiss drops a result unread: for a moment the bar offers it back (docs/ux/actions.md §4).
+    const at = await $.clock.now()
+    await update($, reachRef, () => ({ sessionId: row.sessionId, text: 'Dismissed: it left Review.', at, ms: SHORT_NOTE_MS, undo: 'dismiss' as const }))
+  }
+  await refresh($)
+}
+
+async function undoDismiss($: EngineInterface, sessionId: string): Promise<void> {
+  await unmarkSeen($, sessionId)
+  await update($, reachRef, () => null)
   await refresh($)
 }
 
@@ -264,8 +277,29 @@ async function selectRow($: EngineInterface, sessionId: string): Promise<void> {
   followSelection = true
   const win = listWin
   if (win === null) return
-  const o = ensureVisible(win.heights, win.offset, win.ids.indexOf(sessionId), win.avail)
+  const o = ensureVisible(win.sized, win.offset, win.ids.indexOf(sessionId), win.avail)
   if (o !== win.offset) await update($, focusOffsetRef, () => o)
+}
+
+/** [ Next ] (n): the next session that needs you, then what waits for review, by id in the list's order. Selects only. */
+async function selectNext($: EngineInterface): Promise<void> {
+  const rows = (await read($, rowsRef)) ?? []
+  const next = nextInQueue(rows, nextSelection(rows, await read($, selectedRef)))
+  if (next !== null) await selectRow($, next.sessionId)
+}
+
+/**
+ * The stepper's [ < ] and [ > ] (a pane too short for its list, DECISIONS "Height budget"): the previous or next
+ * session in the list's order, by id, wrapping round. Selects only, as a row press in the focus view does.
+ */
+async function stepSelection($: EngineInterface, delta: number): Promise<void> {
+  const rows = (await read($, rowsRef)) ?? []
+  if (rows.length === 0) return
+  const selected = nextSelection(rows, await read($, selectedRef))
+  const idx = rows.findIndex(r => r.sessionId === selected)
+  const next = idx < 0 ? (delta > 0 ? 0 : rows.length - 1) : (idx + delta + rows.length) % rows.length
+  const id = rows[next]?.sessionId
+  if (id !== undefined) await selectRow($, id)
 }
 
 /**
@@ -403,6 +437,21 @@ async function fill($: EngineInterface, text: string): Promise<void> {
   await $.prompt.fill({ text })
 }
 
+/**
+ * A bar button's fill, for that session by name and id (`"OOM restarts" (1ab7a221)`: the id decides when two share a
+ * name), then a short note in the bar that it is in the prompt (docs/ux/actions.md §4). Message keeps what the person
+ * had typed: it becomes the message.
+ */
+async function fillFor($: EngineInterface, r: PaneRow, kind: 'msg' | 'hand' | 'ren' | 'stop'): Promise<void> {
+  const who = `"${r.name}" (${r.shortId})`
+  const draft = kind === 'msg' ? ((await $.prompt.read().catch(() => null))?.text ?? '').trim() : ''
+  const text = { msg: `Tell ${who}: ${draft}`, hand: `Hand off from ${who} to `, ren: `Rename ${who} to `, stop: `Stop ${who}` }[kind]
+  await fill($, text)
+  const what = { msg: draft === '' ? 'type the message' : 'your message, to send', hand: 'name where it goes', ren: 'type the new name', stop: 'the stop' }[kind]
+  const at = await $.clock.now()
+  await update($, reachRef, () => ({ sessionId: r.sessionId, text: fillNote(what), at, ms: SHORT_NOTE_MS }))
+}
+
 /** Brain mode on or off for this session; in brain mode, its tools, command, pane and refresh timer. */
 export async function brainStart($: EngineInterface): Promise<void> {
   brain = await detectBrain($).catch(() => null)
@@ -438,7 +487,10 @@ async function openFocus($: EngineInterface) {
 /** Opens the pane as tall as its rows want inline, and wide enough docked for the bar on one line (the surface caps both). */
 async function openPane($: EngineInterface, focus: boolean) {
   const rows = (await read($, rowsRef)) ?? []
-  return $.ui.open({ id: PANE, title: 'Fleet', rows: wantedRows(rows, 80), columns: WANTED_COLUMNS, ...(focus ? { focus: true as const } : {}) })
+  // Transparent: text sits on the terminal's own background, not a fixed grey that cut the light theme's colours under
+  // 3:1 and blanks the pane when the theme and the terminal profile disagree (docs/ux/accessibility.md). A request; the
+  // focus view keeps the surface's look (behind it is the conversation).
+  return $.ui.open({ id: PANE, title: 'Fleet', rows: wantedRows(rows, 80), columns: WANTED_COLUMNS, backgroundColor: 'transparent', ...(focus ? { focus: true as const } : {}) })
 }
 
 export type ToolAnswer = { result: string } | { deny: string }
@@ -473,6 +525,21 @@ export async function brainTurnStart($: EngineInterface, e: { turnId: string; te
   if (brain !== null && e.agentId === undefined) await turnStarted($, e.turnId, e.text).catch(() => undefined)
 }
 
+/**
+ * A transcript row drawn in this session: in the brain, shown or hidden by the conversation's filter (thread.ts);
+ * elsewhere drawn as the host draws it. register.ts hooks AssistantMessage itself and passes it here.
+ */
+export function brainRow<E extends { component: string; requestId: string; props: unknown }, R>($: EngineInterface, e: E, draw: () => Promise<R>) {
+  return threadRow($, e, draw)
+}
+
+/** In the brain, the person attached (`claude attach` to a background brain): the digest, once, in the transcript. */
+export async function brainAttach($: EngineInterface): Promise<void> {
+  if (brain === null) return
+  $.ui.log(await digestText($, brain))
+  lastDigestAt = await $.clock.now()
+}
+
 /** In the brain, a peer's message delivered into a running turn: that turn is about its sender too. */
 export async function brainPromptSubmit($: EngineInterface, e: { turnId?: string; text: string }): Promise<void> {
   if (brain !== null && e.turnId !== undefined) await deliveredInto($, e.turnId, e.text).catch(() => undefined)
@@ -494,15 +561,6 @@ export async function brainContext($: EngineInterface): Promise<string | null> {
 /** The brain's hooks on events nothing else in fleet hooks: attach, /fleet, the pane. */
 export function registerBrain(on: On): void {
   // The digest (SPEC flow 1): when a client attaches, and with the first prompt after 10 minutes away.
-  on('session.attach', async ($, e, next) => {
-    const r = await next(e)
-    if (brain !== null) {
-      $.ui.log(await digestText($, brain))
-      lastDigestAt = await $.clock.now()
-    }
-    return r
-  })
-
   on('command.run', { command: 'fleet' }, async ($, e) => {
     if (brain === null) return { text: 'fleet: this is not the brain session (no .fleet-brain in this folder).' }
     const arg = e.args.trim()
@@ -521,7 +579,11 @@ export function registerBrain(on: On): void {
     }
     if (arg !== 'digest') {
       await refresh($).catch(() => undefined)
+      // Already on screen with every session in it: one line for the person, the digest for the model only
+      // (docs/ux/content.md §3). Otherwise (no pane yet, or rows it couldn't show) the whole digest, as before.
+      const isShown = (await $.ui.panes().catch(() => [])).some(p => p.id === PANE && p.isShown && p.isPlaced)
       await openPane($, true)
+      if (isShown && lastDrawShowedAll) return { text: `${text.split('\n')[0] ?? 'Fleet'} · all in the pane`, context: [text], isTextDisplayOnly: true as const }
     }
     return { text }
   })
@@ -533,7 +595,7 @@ export function registerBrain(on: On): void {
 
   // While filtered, a transcript row not about that session draws as nothing. Only its id is looked up, never its text.
   on('ui.render', { component: 'UserMessage' }, ($, e, next) => threadRow($, e, () => next(e)))
-  on('ui.render', { component: 'AssistantMessage' }, ($, e, next) => threadRow($, e, () => next(e)))
+  // AssistantMessage: register.ts hooks it (a reply on screen is also how a session knows it is viewed), through brainRow.
   on('ui.render', { component: 'ToolUse' }, ($, e, next) => threadRow($, e, () => next(e)))
   on('ui.render', { component: 'TurnDuration' }, ($, e, next) => threadRow($, e, () => next(e)))
   on('ui.render', { component: 'CommandOutput' }, ($, e, next) => threadRow($, e, () => next(e)))
@@ -559,7 +621,7 @@ export function registerBrain(on: On): void {
     if (idx < 0) return answer
     followSelection = false
     let o = win.offset
-    for (const i of [idx + 1, idx - 1, idx]) if (i >= 0 && i < win.ids.length) o = ensureVisible(win.heights, o, i, win.avail)
+    for (const i of [idx + 1, idx - 1, idx]) if (i >= 0 && i < win.ids.length) o = ensureVisible(win.sized, o, i, win.avail)
     if (o !== win.offset) await update($, focusOffsetRef, () => o)
     return answer
   })
@@ -570,7 +632,7 @@ export function registerBrain(on: On): void {
     const win = listWin
     if (win === null) return next(e)
     followSelection = false
-    const o = Math.min(Math.max(0, win.offset + scrollStep(e.by)), maxOffset(win.heights, win.avail))
+    const o = Math.min(Math.max(0, win.offset + scrollStep(e.by)), maxOffset(win.sized, win.avail))
     if (o !== win.offset) await update($, focusOffsetRef, () => o)
     return {}
   })
@@ -592,50 +654,111 @@ export function registerBrain(on: On): void {
     const canSwitch = (await read($, canSwitchRef)) ?? true
     const nowMs = await $.clock.now()
     // What Open or Read just did instead of switching, for the selected session: shown in its bar, in place of the hint.
-    const noteFor = (r: PaneRow) => (reach != null && reach.sessionId === r.sessionId && nowMs - reach.at < REACH_NOTE_MS ? reach.text : '')
+    const noteFor = (r: PaneRow) => (reach != null && reach.sessionId === r.sessionId && nowMs - reach.at < (reach.ms ?? REACH_NOTE_MS) ? reach.text : '')
+    const undoFor = (r: PaneRow) => noteFor(r) !== '' && reach?.undo === 'dismiss'
 
-    // A card Button keeps its left column for the hover/focus bar, so a row has width - 1 to draw in.
-    const rowView = (r: PaneRow, width: number) => {
+    // A card Button keeps its left column for the hover/focus bar, so a row has width - 1 to draw in. `lines` 1: one
+    // line, `name  summary  status`, when the pane is short of rows (DECISIONS "Height budget"), the names padded to
+    // `nameCol` so the summaries line up. Text is cut by whole parts, never to a stub (docs/ux/layout.md §4).
+    const rowView = (r: PaneRow, width: number, lines: 1 | 2 = 2, nameCol = 0) => {
       const isSelected = target?.sessionId === r.sessionId
       const isFiltered = filtered?.sessionId === r.sessionId
       const inner = width - 1
-      const head = rowHead(r.name, r.status, inner)
-      const detail = head.statusBelow ? `${r.status} · ${r.line}` : r.line
-      return (
+      const mark = isFiltered ? <Text color={BAR_BORDER}>{FILTER_MARK}</Text> : isSelected ? <Text>{'▶ '}</Text> : '  '
+      // What it needs you for, in bold full-strength text: the cue that doesn't rest on the name's colour (light theme,
+      // red-green colour blindness: docs/ux/accessibility.md). The rest stay dim, a quiet one's time a warning.
+      const asks = r.needsReason !== null
+      const statusView = (text: string) =>
+        r.isStopped ? (
+          <Text {...STOPPED_STYLE}>{text}</Text>
+        ) : (
+          <Text bold={asks} dimColor={!isSelected && !r.isQuiet && !asks} {...(r.isQuiet ? { color: 'warning' as const } : {})}>
+            {text}
+          </Text>
+        )
+      const button = (child: unknown) => (
         <Button
           key={`row-${r.sessionId}`}
           label={`${r.name}: ${r.status}${isFiltered ? ' (filtered)' : ''}`}
           onPress={() => (isFocus ? selectRow($, r.sessionId) : pressRow($, r.sessionId))}
         >
-          <Box flexDirection="column" width={inner}>
-            <Box justifyContent="space-between" columnGap={2}>
-              <Text bold color={needsColor(r)}>
-                {/* The filtered session's own mark, in the accent, wherever the selection is; ▶ is the selection. */}
-                {isFiltered ? <Text color={BAR_BORDER}>{FILTER_MARK}</Text> : isSelected ? <Text>{'▶ '}</Text> : '  '}
-                {head.name}
-              </Text>
-              {!head.statusBelow &&
-                (r.isStopped ? (
-                  <Text {...STOPPED_STYLE}>{head.status}</Text>
-                ) : (
-                  <Text dimColor={!isSelected}>{head.status}</Text>
-                ))}
-            </Box>
-            <Text dimColor={!isSelected}>
-              {'    '}
-              {clip(detail, inner - 4)}
-            </Text>
-          </Box>
+          {child as never}
         </Button>
+      )
+      if (lines === 1) {
+        const one = oneLine(r, inner, nameCol)
+        return button(
+          <Box justifyContent="space-between" columnGap={2} width={inner}>
+            <Text>
+              <Text bold color={needsColor(r)}>
+                {mark}
+                {one.name}
+              </Text>
+              {one.summary !== '' && <Text dimColor={!isSelected}>{`  ${one.summary}`}</Text>}
+            </Text>
+            {one.status !== '' && statusView(one.status)}
+          </Box>,
+        )
+      }
+      const head = rowHead(r.name, r.statusFits, inner)
+      const detail = fitParts(head.statusBelow ? [r.status, ...r.detail] : r.detail, inner - 4)
+      return button(
+        <Box flexDirection="column" width={inner}>
+          <Box justifyContent="space-between" columnGap={2}>
+            <Text bold color={needsColor(r)}>
+              {/* The filtered session's own mark, in the accent, wherever the selection is; ▶ is the selection. */}
+              {mark}
+              {head.name}
+            </Text>
+            {!head.statusBelow && statusView(head.status)}
+          </Box>
+          <Text dimColor={!isSelected}>
+            {'    '}
+            {detail}
+          </Text>
+        </Box>,
       )
     }
 
     // `inPreview`: under the focus view's preview, which already names the session: no title line, Dismiss alone.
-    const bar = (r: PaneRow | null, width: number, inPreview = false) => {
+    // `textLines` and `hint`: what a short pane leaves it (DECISIONS "Height budget"); `stepper`: no list above it, so
+    // its title line steps through the sessions.
+    type BarOpts = { inPreview?: boolean; textLines?: number; hint?: boolean; stepper?: boolean; listAt?: 'above' | 'right' | 'below' }
+    const stepperView = (r: PaneRow | null, width: number) => {
+      const idx = r === null ? -1 : rows.findIndex(x => x.sessionId === r.sessionId)
+      const count = `${idx < 0 ? '–' : idx + 1} of ${rows.length}`
+      const room = width - BAR_CHROME - buttonWidth('<') * 2 - count.length - 4
+      return (
+        <Box key="bar-stepper" columnGap={1}>
+          <Button key="step-prev" label="<" hotkey="<" onPress={() => stepSelection($, -1)} />
+          <Text dimColor>{count}</Text>
+          <Button key="step-next" label=">" hotkey=">" onPress={() => stepSelection($, 1)} />
+          {r === null ? (
+            <Text dimColor>{clip(' No session picked', room)}</Text>
+          ) : (
+            <Text bold color={needsColor(r)}>
+              {clip(` ▶ ${r.name}`, room)}
+            </Text>
+          )}
+        </Box>
+      )
+    }
+    const bar = (r: PaneRow | null, width: number, opts: BarOpts = {}) => {
+      const inPreview = opts.inPreview === true
+      const showHint = opts.hint ?? true
       if (r === null) {
         return (
           <Box key="bar" flexDirection="column" borderStyle="round" borderDimColor paddingX={1}>
-            <Text dimColor>{clip('No session picked. Click one above, or Tab to it and press Enter.', width - 4)}</Text>
+            {opts.stepper === true ? (
+              stepperView(null, width)
+            ) : nextInQueue(rows, undefined) === null ? (
+              <Text dimColor>{clip(opts.listAt === undefined || opts.listAt === 'above' ? 'No session picked. Click one above, or Tab to it and press Enter.' : `No session picked. Pick one ${opts.listAt === 'right' ? 'on the right' : 'below'}.`, width - 4)}</Text>
+            ) : (
+              <Box justifyContent="space-between" columnGap={2}>
+                <Text dimColor>{clip(`No session picked. Next to handle: ${nextInQueue(rows, undefined)?.name ?? ''}`, width - BAR_CHROME - buttonWidth('Next') - 2)}</Text>
+                <Button key="next" label="Next" hotkey={NEXT_KEY} onPress={() => selectNext($)} />
+              </Box>
+            )}
           </Box>
         )
       }
@@ -647,9 +770,9 @@ export function registerBrain(on: On): void {
         // ("ui.press: fleet did not answer within 10000ms", seen in the rig). The work goes on after the press.
         read: async () => void readSession($, r).catch(() => undefined),
         open: async () => void openSession($, r).catch(() => undefined),
-        msg: () => fill($, `Tell "${r.name}": `),
-        hand: () => fill($, `Hand off from "${r.name}" to `),
-        ren: () => fill($, `Rename "${r.name}" to `),
+        msg: () => fillFor($, r, 'msg'),
+        hand: () => fillFor($, r, 'hand'),
+        ren: () => fillFor($, r, 'ren'),
       }
       const disabled = disabledActions(r)
       const button = (id: string) => {
@@ -662,13 +785,26 @@ export function registerBrain(on: On): void {
             </Text>
           )
         }
+        const key = HOTKEYS[id]
+        const isPrimary = id === primaryAction(r)
+        // The hotkey's letter underlined in the label, when it has one (Read takes Open's `o` and shows none).
+        const at = key === undefined ? -1 : label.toLowerCase().indexOf(key)
         return (
           <Button
             key={`${id}-${r.sessionId}`}
             label={label}
-            {...(id === primaryAction(r) ? { variant: 'primary' as const } : {})}
+            {...(key === undefined ? {} : { hotkey: key })}
+            {...(isPrimary ? { variant: 'primary' as const } : {})}
             onPress={press[id] ?? (() => undefined)}
-          />
+          >
+            {at < 0 ? undefined : (
+              <Text {...(isPrimary ? { color: BAR_BORDER } : {})}>
+                {label.slice(0, at)}
+                <Text underline>{label.slice(at, at + 1)}</Text>
+                {label.slice(at + 1)}
+              </Text>
+            )}
+          </Button>
         )
       }
       const tail = isWindow ? (
@@ -676,47 +812,79 @@ export function registerBrain(on: On): void {
           {clip(WINDOW_NOTE, width - BAR_CHROME)}
         </Text>
       ) : (
-        <Button key={`${STOP.id}-${r.sessionId}`} label={STOP.label} onPress={() => fill($, `Stop "${r.name}"`)}>
+        <Button key={`${STOP.id}-${r.sessionId}`} label={STOP.label} onPress={() => fillFor($, r, 'stop')}>
           <Text color="error">{STOP.label}</Text>
         </Button>
       )
       const isReview = r.needsReason === 'finished'
-      const title = barTitle(r, isReview ? width - DISMISS.label.length - 2 : width)
-      const titleLine = (
-        <Text>
-          <Text bold color={needsColor(r)}>
-            ▶ {title.name}
-          </Text>
-          {title.suffix !== '' && <Text dimColor> {title.suffix}</Text>}
-        </Text>
+      // The queue on the title line's right: where this one is among what needs you or waits for review, and
+      // [ Next ] (n) to go to the next (docs/ux/actions.md §3). Its name first: the title keeps 16 cells or more.
+      const q = queuePos(rows, r.sessionId)
+      const dismissWidth = isReview ? DISMISS.label.length + 2 : 0
+      const next = nextControl(q.pos, q.total, width - BAR_CHROME - dismissWidth - 2 - Math.min(16, r.name.length + 2))
+      const nextWidth = !next.show ? 0 : (next.count === '' ? 0 : next.count.length + 3) + buttonWidth('Next') + 2
+      const title = barTitle(r, width - dismissWidth - nextWidth)
+      const nextView = next.show && (
+        <Box key="bar-next" columnGap={1}>
+          {next.count !== '' && <Text dimColor>{`${next.count} ·`}</Text>}
+          <Button key="next" label="Next" hotkey={NEXT_KEY} onPress={() => selectNext($)} />
+        </Box>
       )
+      const titleLine = (
+        <Box key="bar-title" justifyContent="space-between" columnGap={2}>
+          <Text>
+            <Text bold color={needsColor(r)}>
+              ▶ {title.name}
+            </Text>
+            {title.suffix !== '' && <Text dimColor> {title.suffix}</Text>}
+          </Text>
+          {(isReview || nextView !== false) && (
+            <Box columnGap={2}>
+              {isReview && <Button key={`${DISMISS.id}-${r.sessionId}`} label={DISMISS.label} plain dimColor onPress={() => dismissSession($, r)} />}
+              {nextView}
+            </Box>
+          )}
+        </Box>
+      )
+      const textLines = barTextLines(r, width, opts.textLines)
+      const noteLines = barNoteLines(noteFor(r), width, showHint)
       return (
         <Box key="bar" flexDirection="column" borderStyle="round" borderColor={BAR_BORDER} paddingX={1}>
-          {isReview ? (
-            <Box key="bar-title" justifyContent={inPreview ? 'flex-end' : 'space-between'} columnGap={2}>
-              {!inPreview && titleLine}
-              <Button key={`${DISMISS.id}-${r.sessionId}`} label={DISMISS.label} plain dimColor onPress={() => dismissSession($, r)} />
-            </Box>
+          {opts.stepper === true ? (
+            stepperView(r, width)
+          ) : inPreview ? (
+            // Under the preview, which names the session: only Dismiss and the queue, on the right.
+            (isReview || nextView !== false) && (
+              <Box key="bar-title" justifyContent="flex-end" columnGap={2}>
+                {isReview && <Button key={`${DISMISS.id}-${r.sessionId}`} label={DISMISS.label} plain dimColor onPress={() => dismissSession($, r)} />}
+                {nextView}
+              </Box>
+            )
           ) : (
-            !inPreview && titleLine
+            titleLine
           )}
-          {barText(r) !== '' && (
+          {textLines.length > 0 && (
             <Box key="result" flexDirection="column">
-              {wrapText(barText(r), width - BAR_CHROME).map((line, i) => (
+              {textLines.map((line, i) => (
                 <Text key={`result-${i}`}>{line}</Text>
               ))}
             </Box>
           )}
-          {noteFor(r) === '' ? (
-            <Text dimColor>{openHint(r, width - BAR_CHROME, canSwitch)}</Text>
-          ) : (
+          {undoFor(r) ? (
+            <Box key="reach" columnGap={2}>
+              <Text color="warning">{clip(noteFor(r), width - BAR_CHROME - buttonWidth('Undo') - 2)}</Text>
+              <Button key="undo" label="Undo" onPress={() => undoDismiss($, r.sessionId)} />
+            </Box>
+          ) : noteLines.length > 0 ? (
             <Box key="reach" flexDirection="column">
-              {wrapText(noteFor(r), width - BAR_CHROME, 2).map((line, i) => (
+              {noteLines.map((line, i) => (
                 <Text key={`reach-${i}`} color="warning">
                   {line}
                 </Text>
               ))}
             </Box>
+          ) : (
+            showHint && <Text dimColor>{openHint(r, width - BAR_CHROME, canSwitch)}</Text>
           )}
           {layout.lines.map((ids, i) => {
             const line = (
@@ -741,32 +909,40 @@ export function registerBrain(on: On): void {
       )
     }
 
-    const headerView = (width: number) => (
-      <Box key="header" flexDirection={header.length + HEADER_BUTTONS <= width ? 'row' : 'column'} justifyContent="space-between" columnGap={2}>
+    const headerView = (width: number, buttons: HeaderButtons = 'all') => (
+      <Box key="header" flexDirection={headerRows(header, width, buttons, !isFocus) === 1 ? 'row' : 'column'} justifyContent="space-between" columnGap={2}>
         <Text bold>{clip(header, width)}</Text>
-        <Box columnGap={BUTTON_GAP}>
-          {!isFocus && <Button key="focus" label="Focus" onPress={() => openFocus($)} />}
-          <Button key="new" label="New" onPress={() => fill($, 'Start a session in ~/ about ')} />
-          <Button
-            key="group"
-            label={`Group: ${group}`}
-            onPress={async () => {
-              await update($, groupRef, g => (g === 'project' ? 'status' : 'project'))
-              await refresh($)
-            }}
-          />
-        </Box>
+        {buttons !== 'none' && (
+          <Box columnGap={BUTTON_GAP}>
+            {!isFocus && <Button key="focus" label="Focus" onPress={() => openFocus($)} />}
+            <Button key="new" label="New" onPress={() => fill($, 'Start a session in ~/ about ')} />
+            {buttons === 'all' && (
+              <Button
+                key="group"
+                label={`Group: ${group}`}
+                onPress={async () => {
+                  await update($, groupRef, g => (g === 'project' ? 'status' : 'project'))
+                  await refresh($)
+                }}
+              />
+            )}
+          </Box>
+        )}
       </Box>
     )
-    // The line under the docked header: how to filter, or what the conversation is filtered to and how to undo it.
-    const filterView = (width: number) => {
+    // The line under the docked header: how to filter (`hint`: a short pane drops it), or what the conversation is
+    // filtered to and how to undo it (always kept: it holds [ Show all ]).
+    const filterView = (width: number, hint = true) => {
       if (rows.length === 0 && filter.sessionId === '') return null
       const name = filter.sessionId === '' ? '' : (filtered?.name ?? 'a session no longer listed')
-      const line = filterLine({ name, turns: thread.turns[filter.sessionId] ?? 0, elsewhere: filter.elsewhere }, width)
+      const seat = e.viewport?.isFullscreen === false ? 'keys' : e.props.placement === 'inline' ? 'below' : 'dock'
+      const line = filterLine({ name, turns: thread.turns[filter.sessionId] ?? 0, elsewhere: filter.elsewhere }, width, seat)
       if (name === '') {
+        if (!hint) return null
         return (
           <Text key="filter" dimColor>
-            {line.lead}
+            {/* While the pane holds the keys, which letters do what (docs/ux/actions.md §3, §6). */}
+            {e.props.isFocused === true ? keysHint(width, target?.needsReason === 'finished' ? 'Read' : 'Open') : line.lead}
           </Text>
         )
       }
@@ -801,26 +977,32 @@ export function registerBrain(on: On): void {
         </Box>
       )
     }
-    /** The filter line's rows as drawn: none, one, or two when the name takes the first. */
-    const filterRows = (width: number) => {
-      if (rows.length === 0 && filter.sessionId === '') return 0
-      const name = filter.sessionId === '' ? '' : (filtered?.name ?? 'a session no longer listed')
+    /** The filter line's rows while the conversation is filtered: one, or two when the name takes the first. */
+    const filteredRows = (width: number) => {
+      if (filter.sessionId === '') return 0
+      const name = filtered?.name ?? 'a session no longer listed'
       return filterLine({ name, turns: thread.turns[filter.sessionId] ?? 0, elsewhere: filter.elsewhere }, width).below === null ? 1 : 2
     }
-    const selfView = (width: number) =>
-      self !== '' && (
+    // The brain's own wait: framed, or one bold line when the pane is short of rows.
+    const selfView = (width: number, framed = true) =>
+      self !== '' &&
+      (framed ? (
         <Box key="self" borderStyle="round" borderColor="warning" paddingX={1}>
           <Text bold color="warning">
             {clip(self, width - 4)}
           </Text>
         </Box>
-      )
+      ) : (
+        <Text key="self" bold color="warning">
+          {clip(self, width)}
+        </Text>
+      ))
     // The focus view's left side: the selected session from its card, then its bar (result, how to open it, actions).
-    const previewView = (width: number) => (
+    const previewView = (width: number, listAt: 'right' | 'below') => (
       <Box key="preview" flexDirection="column" width={width}>
         <Text dimColor>{clip(PREVIEW_HEADING, width)}</Text>
         {target === null ? (
-          <Box marginTop={1}>{bar(null, width)}</Box>
+          <Box marginTop={1}>{bar(null, width, { listAt })}</Box>
         ) : (
           <Box flexDirection="column" marginTop={1} rowGap={1}>
             <Text bold color={needsColor(target)}>
@@ -834,89 +1016,115 @@ export function registerBrain(on: On): void {
                 </Box>
               ))}
             </Box>
-            {bar(target, width, true)}
+            {bar(target, width, { inPreview: true })}
           </Box>
         )}
       </Box>
     )
 
-    // The focus view's list: a window of it, moved by ui.scroll and by picking a row, so the preview never moves.
-    // The host's own "Esc to go back" is the one hint to leave.
-    const focusList = async (width: number, avail: number) => {
-      const items = listItems(rows)
-      const heights = items.map(itemHeight)
-      const fit = Math.max(3, avail - SCROLL_MARKS)
-      const stored = Math.min(Math.max(0, (await read($, focusOffsetRef)) ?? 0), maxOffset(heights, fit))
-      const selectedIdx = target === null ? -1 : items.findIndex(i => i.kind === 'row' && i.row.sessionId === target.sessionId)
-      const offset = followSelection ? ensureVisible(heights, stored, selectedIdx, fit) : stored
-      const n = windowCount(heights, offset, fit)
-      listWin = { heights, avail: fit, ids: items.map(i => (i.kind === 'row' ? i.row.sessionId : null)), offset }
+    const items = listItems(rows)
+    const selectedIdx = target === null ? -1 : items.findIndex(i => i.kind === 'row' && i.row.sessionId === target.sessionId)
+    // The list window, docked and in the focus view: moved by ui.scroll and by picking a row, never past what fits in
+    // `avail` rows; its marks count sessions and take a row only when they count something. `pad`: blank rows under the
+    // list, so the bar keeps to the bottom of the pane (DECISIONS "Height budget").
+    const focusList = async (width: number, avail: number, density: Density, pad: boolean) => {
+      const sized = sizeItems(items, density)
+      const stored = Math.min(Math.max(0, (await read($, focusOffsetRef)) ?? 0), maxOffset(sized, avail))
+      const offset = followSelection ? ensureVisible(sized, stored, selectedIdx, avail) : stored
+      const win = listWindow(sized, offset, avail)
+      listWin = { sized, avail, ids: items.map(i => (i.kind === 'row' ? i.row.sessionId : null)), offset }
+      lastDrawShowedAll = !win.up && !win.down
       const sessions = (from: number, to: number) => items.slice(from, to).filter(i => i.kind === 'row').length
       const above = sessions(0, offset)
-      const below = sessions(offset + n, items.length)
+      const below = sessions(offset + win.n, items.length)
+      const shown = items.slice(offset, offset + win.n)
+      // One-line rows line their summaries up: the longest name among them, up to 45% of the row (a longer name keeps
+      // its length: a name is never cut for alignment).
+      const oneLiners = shown.flatMap(i => (i.kind === 'row' && rowLines(i.row, density) === 1 ? [cellWidth(i.row.name)] : []))
+      const nameCol = Math.min(Math.max(0, ...oneLiners), Math.floor((width - 1) * 0.45))
+      const empty = rows.length === 0 ? 1 : 0
+      const spare = Math.max(0, avail - win.rows - empty)
       return (
         <Box key="list" flexDirection="column">
-          {/* An empty mark keeps its row as a Box: a Text space drew one cell of the pane's background. */}
-          {above > 0 ? <Text dimColor>{`↑ ${above} more`}</Text> : <Box key="above" height={1} />}
+          {win.up && <Text dimColor>{`↑ ${above} more`}</Text>}
           {rows.length === 0 && <Text dimColor>No other live sessions.</Text>}
-          {items.slice(offset, offset + n).map(item =>
-            item.kind === 'group' ? (
-              <Box key={`group-${item.label}`} marginTop={1}>
+          {shown.map((item, k) => {
+            const gap = k === 0 ? 0 : (sized[offset + k]?.gap ?? 0)
+            return item.kind === 'group' ? (
+              <Box key={`group-${item.label}`} marginTop={gap}>
                 <Text bold dimColor>
-                  {clip(`${item.label} · ${item.count}${item.label === 'Review' ? ` · ${REVIEW_HINT}` : ''}`, width)}
+                  {clip(`${item.label} · ${item.count}`, width)}
                 </Text>
               </Box>
             ) : (
-              <Box key={`item-${item.row.sessionId}`} marginTop={item.first ? 0 : 1}>
-                {rowView(item.row, width)}
+              <Box key={`item-${item.row.sessionId}`} marginTop={gap}>
+                {rowView(item.row, width, rowLines(item.row, density), nameCol)}
               </Box>
-            ),
-          )}
-          {below > 0 ? <Text dimColor>{`↓ ${below} more`}</Text> : <Box key="below" height={1} />}
+            )
+          })}
+          {win.down && <Text dimColor>{`↓ ${below} more`}</Text>}
+          {/* An empty Box, not a Text of spaces: a Text space drew one cell of the pane's background. */}
+          {(pad || win.up || win.down) && spare > 0 && <Box key="spare" height={spare} />}
         </Box>
       )
     }
+    /** Density 0 while the whole list fits in `avail` rows, else 1: the rows that don't need you take one line. */
+    const fitDensity = (avail: number): Density => {
+      const roomy = sizeItems(items, 0)
+      const w = listWindow(roomy, 0, avail)
+      return windowSessions(items, w) === rows.length ? 0 : 1
+    }
 
+    const bodyRows = e.props.scroll?.bodyRows ?? 40
     if (isFocus) {
       const layout = focusLayout(e.props.bodyColumns ?? 80)
-      const bodyRows = e.props.scroll?.bodyRows ?? 40
-      const chrome = (w: number) => (header.length + FOCUS_HEADER_BUTTONS <= w ? 1 : 2) + (self === '' ? 0 : 3)
+      const chrome = (w: number) => headerRows(header, w, 'all', false) + (self === '' ? 0 : 3)
       if (!layout.columns) {
         const w = layout.width
+        const avail = bodyRows - chrome(w) - 1 - previewRows(target, w, target === null ? '' : noteFor(target), queuePos(rows, target?.sessionId).total > 0)
         return (
           <Box flexDirection="column" width={w}>
             {headerView(w)}
             {selfView(w)}
-            <Box marginTop={1}>{previewView(w)}</Box>
-            {await focusList(w, bodyRows - chrome(w) - 1 - previewRows(target, w, target === null || noteFor(target) === '' ? 1 : wrapText(noteFor(target), w - BAR_CHROME, 2).length))}
+            <Box marginTop={1}>{previewView(w, 'below')}</Box>
+            {await focusList(w, avail, fitDensity(avail), false)}
           </Box>
         )
       }
+      const avail = bodyRows - chrome(layout.listWidth)
       return (
         <Box flexDirection="row" columnGap={FOCUS_GAP}>
-          {previewView(layout.previewWidth)}
+          {previewView(layout.previewWidth, 'right')}
           <Box key="focus-list" flexDirection="column" width={layout.listWidth}>
             {headerView(layout.listWidth)}
             {selfView(layout.listWidth)}
-            {await focusList(layout.listWidth, bodyRows - chrome(layout.listWidth))}
+            {await focusList(layout.listWidth, avail, fitDensity(avail), false)}
           </Box>
         </Box>
       )
     }
-    // Docked: the same list window, so its marks count sessions (a scrolling Box's own mark counts lines), sized to the
-    // rows the header, the filter line and the bar leave.
-    const bodyRows = e.props.scroll?.bodyRows ?? 40
-    const headerRows = header.length + HEADER_BUTTONS <= width ? 1 : 2
-    const note = target === null ? '' : noteFor(target)
-    const noteLines = note === '' ? 1 : wrapText(note, width - BAR_CHROME, 2).length
-    const used = headerRows + filterRows(width) + (self === '' ? 0 : 3) + (rows.length > 0 ? barHeight(target, width, false, noteLines) : 0)
+    // Docked, or below the conversation: what each part may take in the rows the pane has (pane.ts planDock), the
+    // bar's buttons always drawn. The list gets what is left; docked, its spare rows go above the bar.
+    const plan = planDock({
+      bodyRows,
+      width,
+      header,
+      focusButton: true,
+      filterRows: filteredRows(width),
+      hasSelf: self !== '',
+      target,
+      note: target === null ? '' : noteFor(target),
+      items,
+      selectedIdx,
+    })
+    if (plan.stepper) lastDrawShowedAll = false // no list drawn: /fleet prints the digest
     return (
       <Box flexDirection="column" width={width}>
-        {headerView(width)}
-        {filterView(width)}
-        {selfView(width)}
-        {await focusList(width, bodyRows - used)}
-        {rows.length > 0 && bar(target, width)}
+        {headerView(width, plan.buttons)}
+        {filterView(width, plan.hint)}
+        {selfView(width, plan.selfFramed)}
+        {!plan.stepper && (await focusList(width, Math.max(0, plan.listRows), plan.density, e.props.placement === 'dock'))}
+        {rows.length > 0 && bar(target, width, { textLines: plan.textLines, hint: plan.barHint, stepper: plan.stepper })}
       </Box>
     )
   })

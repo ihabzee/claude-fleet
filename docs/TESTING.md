@@ -113,6 +113,45 @@ export PLAYWRIGHT=~/.npm/_npx/<hash>/node_modules/playwright     # any playwrigh
   that session's id, name and messaging socket.
 - The rig session is interactive and real (it shows in `claude agents`). Stop it when done.
 
+**Caveats found on 2026-12-09** (UX review round 2, [docs/ux/README.md](ux/README.md#testing-gaps-found)):
+- **The renderer.** `rig.sh start` without `fullscreen` gives the classic renderer only if your own settings don't
+  set `"tui": "fullscreen"`. The person's settings do now, so those shots were fullscreen with the pane below the
+  conversation. The probe forced classic with `CLAUDE_CODE_NO_FLICKER=0`.
+- **Backgrounds.** `capture-pane -e -p` drops blank cells painted with a background colour, so row bands look ragged
+  in the PNGs. They aren't on screen. Capture with `-N`. `shot.mjs` also leaves thin gaps between line backgrounds.
+- **Glyph widths.** The 1-cell pin above means the PNGs can't show a width bug. Check a real Terminal.app window once
+  per release.
+- **Height.** Shoot 80×24 too (Terminal.app's default). Below 110 columns the fullscreen pane gets only a third of
+  the window, and nothing in the tests checks height.
+- **The person's setup.** The rig brain is interactive, so Open and Read switch the terminal. An attached background
+  brain, where they copy instead, needs the setup in "Run, 2026-12-08: filter" below.
+
+### Run, 2026-12-09: UX round 2 (height budget, Review on attach, keys)
+
+**Before** (main `8fc0217`), fullscreen with 15 fake sessions:
+- at 80×24 the pane drew one session and no bar;
+- at 80×40 the bar's button row was cut off;
+- at 140×45 the dock showed 7 of 15 sessions (`docs/pane/r2-*.png`).
+
+**After** (branch `ux-round2`, `docs/pane/after-r2-*.png`):
+- 80×24: a stepper above the whole bar.
+- 80×40: three asks on one line each, then the whole bar.
+- 110×50, 140×45 and 200×60: all 15 sessions, calm rows on one line with aligned summaries and ages, the bar on the
+  pane's last rows.
+- Focus view at 200 and 80 columns: whole, with `[ Next ]` under the preview.
+- Light theme: no grey fill under the dock (measured from the `-N` capture), and bold status words on the asks.
+- Keys: ctrl+x tab put the keys line under the header; `n` moved the selection to the next ask (`2 of 4`), and `m`
+  filled `Tell "Jen request" (…): `.
+
+**Review on attach**, with real sessions in `sandbox/plain`, with `--plugin-dir` this checkout:
+- `test-attach1`, then `test-attach2` (Haiku, `--bg`), each finished one reply, and its card said `finished`.
+- With nothing attached for 30 s, it stayed `finished`.
+- `claude attach` from `tmux -L attachtest` cleared it within 2 s. `session.attach` alone did not fire for that
+  terminal attach. The reply drawn on screen did it.
+- Both sessions were stopped and removed, and the rig store was restored from its backup.
+- `test-attach3`: after `claude respawn`, the finish was already cleared at the session's start, before any attach.
+  The after-reload case (no card in memory, a finished card in the store) is pinned in `register.test.ts` instead.
+
 ### Run, 2026-12-08: question text
 
 Three real background sessions on this branch's `plugins/fleet`, each started with a prompt to open one

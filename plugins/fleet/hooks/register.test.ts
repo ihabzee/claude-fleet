@@ -23,6 +23,7 @@ function world(on: On, opts: { kind?: string; ledger?: { stage: string }[] } = {
   let id = 'sid-1'
   let context: readonly string[] | undefined
   on('session.start', ($, e) => ({ cwd: e.cwd }))
+  on('session.attach', ($, e) => ({ clientId: e.clientId }))
   on('session.id', () => ({ value: id }))
   on('session.cwd', () => ({ value: CWD }))
   on('env.get', () => ({ value: opts.kind }))
@@ -94,7 +95,7 @@ test('an interactive answer is not needs-me; a peer-started one is, with a banne
   await $.prompt.submit({ text: '<cross-session-message from="uds:x" from-name="brain">\nRun the tests', wait: false, origin: { kind: 'composer' } } as never)
   await $.turn.complete(turnDone('answer'))
   expect(stored(w).needsMe?.reason).toBe('finished')
-  expect(w.banners).toEqual([['finished', 'fleet · Run the tests']])
+  expect(w.banners).toEqual([['is done', 'fleet · Run the tests']])
   await $.turn.complete(turnDone('error'))
   expect(w.banners.at(-1)).toEqual(['hit an error', 'fleet · Run the tests'])
 })
@@ -286,4 +287,58 @@ test('an AskUserQuestion dialog puts what it asks on the card while it waits, ch
   await ask('Update the record for MRN 12345678?')
   expect(during).toMatchObject({ reason: 'question', ask: '(hidden: looks sensitive)' })
   expect(JSON.stringify(w.store.get(cardKey('sid-1')))).not.toContain('12345678')
+})
+
+test('opening a finished session from any tab takes it out of Review; a question waits for its answer', async ($, on) => {
+  const w = world(on, { kind: 'bg' })
+  await $.session.start(START)
+  await $.turn.complete(turnDone('answer'))
+  expect(stored(w).needsMe?.reason).toBe('finished')
+  // `claude attach <id>` from another terminal tab joins the session's roster: the finish has been looked at.
+  await $.session.attach({ surface: 'terminal', clientId: 'terminal:tab-2' } as never)
+  expect(stored(w).needsMe).toBe(null)
+  // A reply that asks: opening it doesn't answer it.
+  await $.turn.complete(turnDone('answer', 'Two ways to do it.\n\nShall I apply the first one?'))
+  expect(stored(w).needsMe?.reason).toBe('question')
+  await $.session.attach({ surface: 'terminal', clientId: 'terminal:tab-3' } as never)
+  expect(stored(w).needsMe?.reason).toBe('question')
+})
+
+/** Lets a write the code started without awaiting it land. */
+const settle = async () => {
+  for (let i = 0; i < 50; i++) await Promise.resolve()
+}
+
+test("a background session's finish leaves Review once its reply is on screen in an attached tab; a window's doesn't", async ($, on) => {
+  const w = world(on, { kind: 'bg' })
+  await $.session.start(START)
+  await $.turn.complete(turnDone('answer'))
+  expect(stored(w).needsMe?.reason).toBe('finished')
+  const reply = (onScreen: unknown) =>
+    ({ plugin: 'fleet', component: 'AssistantMessage', requestId: 'r1', surface: 'terminal', props: { text: 'Done.', isFirstOfReply: true, onScreen } }) as never
+  // Drawn but scrolled out of view: not seen yet.
+  const away = await $.ui.mount(reply(null))
+  await away.unmount()
+  await settle()
+  expect(stored(w).needsMe?.reason).toBe('finished')
+  // On screen in the attached tab: seen.
+  const shown = await $.ui.mount(reply({ first: 0, last: 1 }))
+  await shown.unmount()
+  await settle()
+  expect(stored(w).needsMe).toBe(null)
+})
+
+test('after a reload (the module has written nothing yet), a reply on screen still takes the finish out of Review', async ($, on) => {
+  const w = world(on, { kind: 'bg' })
+  // The card a finished session wrote before its plugin reloaded; no session.start since.
+  w.store.set('card:sid-1', {
+    v: 1, sessionId: 'sid-1', kind: 'background', title: 'x', source: 'fallback', topic: '', state: 'Done.',
+    needsMe: { reason: 'finished', since: '2026-12-07T21:00:00Z' }, activity: 'idle',
+    where: { cwd: CWD, repoRoot: CWD, branch: 'main', worktree: null }, who: null, ticket: null, pids: [], ledgerOpen: 0,
+    startedAt: '2026-12-07T20:00:00Z', updatedAt: '2026-12-07T21:00:00Z', selfReportedAt: null, endedAt: null,
+  })
+  const shown = await $.ui.mount({ plugin: 'fleet', component: 'AssistantMessage', requestId: 'r1', surface: 'terminal', props: { text: 'Done.', isFirstOfReply: true, onScreen: { first: 0, last: 1 } } } as never)
+  await shown.unmount()
+  await settle()
+  expect(stored(w).needsMe).toBe(null)
 })
