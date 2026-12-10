@@ -203,7 +203,7 @@ export function selfLine(card: Card | null, nowMs: number): string {
 }
 
 /** The plain-text digest (SPEC flow 1): needs-you queue, then working, then idle, then the idle-7d+ info line. */
-export function digest(rows: readonly Row[], nowMs: number): string {
+export function digest(rows: readonly Row[], nowMs: number, opts: { compactIdle?: boolean } = {}): string {
   const sorted = sortRows(rows)
   const needs = sorted.filter(isAsk)
   const review = sorted.filter(isReview)
@@ -214,11 +214,29 @@ export function digest(rows: readonly Row[], nowMs: number): string {
   if (needs.length > 0) lines.push('', 'Needs you:', ...needs.map(r => `  • ${needsLine(r, nowMs)}`))
   if (review.length > 0) lines.push('', 'Review (done):', ...review.map(r => `  • ${needsLine(r, nowMs)}`))
   if (busy.length > 0) lines.push('', 'Working:', ...busy.map(r => `  • ${r.name}${r.card?.state ? ` — ${clip(r.card.state, 80)}` : ''}`))
+  // Compact (what rides on a prompt, the attach log, fleet_list beside its table): idle sessions as counts, not names.
+  if (opts.compactIdle === true) {
+    const stopped = idle.filter(r => r.activity === 'ended').length
+    const parts = [stopped > 0 ? `${stopped} stopped` : '', longIdle.length > 0 ? `${longIdle.length} idle 7d+` : ''].filter(Boolean)
+    if (idle.length > 0) lines.push('', `Idle: ${idle.length}${parts.length > 0 ? ` (${parts.join(', ')})` : ''}`)
+    return lines.join('\n')
+  }
   const recent = idle.filter(r => !longIdle.includes(r))
   const label = (r: Row): string => (r.activity === 'ended' ? `${r.name} (stopped)` : r.name)
   if (recent.length > 0) lines.push('', `Idle: ${recent.map(label).join(' · ')}`)
   if (longIdle.length > 0) lines.push(`idle 7d+: ${longIdle.length} session${longIdle.length === 1 ? '' : 's'} (no action taken)`)
   return lines.join('\n')
+}
+
+/**
+ * What a digest says, as one string: each session (by id), its activity and what it needs of the person (reason,
+ * since). Equal for two moments means a new digest would tell the brain nothing new (the wait times aside).
+ */
+export function digestFingerprint(rows: readonly Row[]): string {
+  return [...rows]
+    .sort((a, b) => a.sessionId.localeCompare(b.sessionId))
+    .map(r => `${r.sessionId}:${r.activity}:${r.needsMe?.reason ?? ''}:${r.needsMe?.since ?? ''}`)
+    .join('|')
 }
 
 /** A real ask: the session waits on the person (permission, question) or hit an error. */

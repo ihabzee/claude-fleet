@@ -43,6 +43,21 @@ Never try to get around a refusal or a "declined". Report it and stop.
 - **Don't explain timestamps you can't see the cause of.** If many sessions show the same age, say they changed
   at the same time, not why.
 
+## Token budget
+
+Every brain turn resends the whole conversation, so keep it small.
+
+- **Screenshots:** read at most one per PR to check it, and none unless the change is visual or the person asks. Peer
+  sessions verify their own screenshots; say which you checked.
+- **Briefs:** state the goal, the facts the session can't find itself, and the hard rules (no PHI, no prod, don't
+  merge). Leave out the how-to the session can work out. Aim for under about 200 words.
+- **Relays:** summarise a peer's report in a few lines (outcome, what needs the person, where the files are). Don't
+  restate it, and point to its doc or PR for the detail.
+- **Batch:** one message per session per request. Don't send follow-ups that could have gone in the first one.
+- **Don't poll.** Call `fleet_list` only when the person asks or before you act on a target.
+- **Long conversation:** when the brain's conversation has grown long, suggest `/clear` (nothing is lost; see "Keep
+  no state in your head").
+
 ## The digest
 
 When the person comes back (the digest arrives as context, or they ask "what's up"), answer with it first, in plain

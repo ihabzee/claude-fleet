@@ -87,7 +87,7 @@ per-folder model presets · archive/revive · fuzzy switcher · relay questions 
 
 | Piece | How |
 | --- | --- |
-| **Card tool** `mcp__fleet__card` | Model tool the session calls when its topic or state changes. Its description says when and states the no-PHI rule; a short reminder rides on `prompt.submit` while the card is a guess or an hour stale. (`prompt.compose` is skipped by sec-default: DECISIONS S7.) |
+| **Card tool** `mcp__fleet__card` | Model tool the session calls when its topic or state changes. Its description says when and states the no-PHI rule; a short reminder rides on `prompt.submit` while the card is a guess or an hour stale, once per card state (again only after the card is updated and goes stale, or a new card begins), never on a peer's message or a task notice (DECISIONS "Lighter context"). (`prompt.compose` is skipped by sec-default: DECISIONS S7.) |
 | **Heuristic fallback** | Until the session reports: last prompt (envelope stripped, cut) + first prose line of the last reply. Text that fails the privacy check becomes a placeholder. |
 | **State tracking** | `session.state` (`busy` / `waiting` + `waitingFor` / `idle`) and main-loop `turn.complete` (`answer` / `error` / `aborted`) → `needsMe`. **Default:** `finished` is set only for delegated work (a background session, or a turn the brain started by message); an interactive session answering you is just idle, so open windows don't all "need you". An answer whose last prose paragraph ends with `?` is `question` in any session, and outlasts the idle that follows (DECISIONS "Needs you"). `claude agents --json` is a cross-check (DECISIONS S3). |
 | **Naming** | The card's `title` (≤ 40 chars) is the proposed name. A mod can't set the native name (S2), so the brain sets it with `--name` at launch and migration; later re-titles show on the card. After `/clear` the card starts fresh under the new id. |
@@ -148,7 +148,10 @@ session's own AskUserQuestion call, never a transcript; gone when it is answered
     least 110–144 columns wide, and Terminal.app defaults to 80. So **`/fleet` is the reliable way in** (it opens at
     any width). The brain auto-opens the pane only when the window is wide enough.
   - **Digest** on `session.attach`: needs-me queue first, then working, then idle, then an info line
-    `idle 7d+: N sessions` (no action taken). It is **plain text in the chat**, so it works without the pane.
+    `idle 7d+: N sessions` (no action taken). It is **plain text in the chat**, so it works without the pane. What
+    rides on a prompt (after 10 minutes away), the attach log and `fleet_list` count the idle sessions
+    (`Idle: 12 (10 stopped)`); `/fleet` and `/fleet digest` name them. A digest rides on a prompt only when the fleet
+    changed since the last one the brain saw (DECISIONS "Lighter context").
   - **Tools** (only in the brain): `fleet_list`, `fleet_start`, `fleet_send`, `fleet_handoff`, `fleet_rename`,
     `fleet_stop`, `fleet_migrate`. Each goes through the policy layer (§6).
 

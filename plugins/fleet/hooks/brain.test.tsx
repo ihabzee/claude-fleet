@@ -510,7 +510,7 @@ test('a background session whose process is gone shows stopped everywhere; a sen
   })
   await $.session.start(START)
   const listed = String((await $.tool.call(fleetTool('fleet_list'))).result)
-  expect(listed).toContain('Cloud Armor prod preview (stopped)')
+  expect(listed).toContain('Idle: 2 (1 stopped)') // the digest counts idle sessions: the table names each
   expect(listed).toContain('Cloud Armor prod preview | ee211aa1 | background | /Users/me/php/redcap-deploy-gcp | stopped')
   // The send is refused up front with how to resume it: no question, nothing sent.
   const r = String((await $.tool.call(fleetTool('fleet_send', { target: 'ee211aa1', text: 'rerun the preview' }))).result)
@@ -911,4 +911,33 @@ test("fleet_stop guards and deletes only the worktree a session created, never o
   })
   const root = String((await $.tool.call(fleetTool('fleet_stop', { target: 'test-a' }))).result)
   expect(root).toContain(`Refused: stopping "test-a" would remove its worktree ${tree}`)
+})
+
+test("the digest rides on a prompt only when the fleet changed since the brain last saw one, compact; /fleet digest is whole", async ($, on) => {
+  const w = world(on, { agents: FLEET14 })
+  let context: readonly string[] | undefined
+  on('prompt.submit', ($, e) => {
+    context = e.context
+    return { text: e.text } as never
+  })
+  await $.session.start(START)
+  const digestOn = async (text: string) => {
+    await $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } } as never)
+    return context?.find(c => c.startsWith('[fleet] Current fleet digest'))
+  }
+  const first = await digestOn('what needs me?')
+  expect(first).toContain('Idle: ')
+  expect(first).not.toContain('PICD SOW') // idle sessions are counted, not named
+  // Ten minutes on, nothing changed: not again.
+  await w.clock.advance(11 * 60 * 1000)
+  expect(await digestOn('anything new?')).toBeUndefined()
+  // A session starts waiting on the person: the next prompt after ten minutes carries it.
+  w.store.set('card:eeee5555-x', { ...(w.store.get('card:aaaa1111-x') as Card), sessionId: 'eeee5555-x', title: 'EM security review' })
+  await w.clock.advance(11 * 60 * 1000)
+  expect(await digestOn('and now?')).toContain('EM security review')
+  // Within ten minutes, nothing rides, changed or not.
+  expect(await digestOn('ok')).toBeUndefined()
+  // The person asks for it: the whole digest, idle names and all.
+  const asked = (await $.command.run({ command: 'fleet', args: 'digest' } as never)) as { text?: string }
+  expect(asked.text).toContain('PICD SOW')
 })

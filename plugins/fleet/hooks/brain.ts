@@ -4,7 +4,7 @@ import type { EngineInterface } from 'claude-code'
 
 import type { Card } from '../types'
 import { clip } from './card'
-import { digest, gcKeys, joinFleet, parseAgents, resolveTarget, type Agent, type Row } from './fleet'
+import { digest, digestFingerprint, gcKeys, joinFleet, parseAgents, resolveTarget, type Agent, type Row } from './fleet'
 import { decide, parsePolicy, payloadHash, type Action, type AuditEntry, type Outcome, type Policy } from './policy'
 import { findSensitive } from './privacy'
 import { checkWorktree, ownWorktree, type WorktreeCheck } from './worktree'
@@ -113,7 +113,13 @@ export async function collectGarbage($: EngineInterface): Promise<number> {
 }
 
 export async function digestText($: EngineInterface, brain: Brain): Promise<string> {
-  return digest(await fleetRows($, brain), await $.clock.now())
+  return (await digestView($, brain)).text
+}
+
+/** The digest and what it was made of (digestFingerprint), so the brain can tell whether it already saw this one. */
+export async function digestView($: EngineInterface, brain: Brain, compactIdle = false): Promise<{ text: string; fingerprint: string }> {
+  const rows = await fleetRows($, brain)
+  return { text: digest(rows, await $.clock.now(), { compactIdle }), fingerprint: digestFingerprint(rows) }
 }
 
 // --- policy, confirmation, audit -----------------------------------------------------------
@@ -214,10 +220,16 @@ async function lookup($: EngineInterface, brain: Brain, target: string): Promise
 }
 
 export async function list($: EngineInterface, brain: Brain): Promise<string> {
+  return (await listView($, brain)).text
+}
+
+/** fleet_list: the digest (its idle sessions as counts: the table names every one) and the table, with its fingerprint. */
+export async function listView($: EngineInterface, brain: Brain): Promise<{ text: string; fingerprint: string }> {
   const rows = await fleetRows($, brain)
   const status = (r: (typeof rows)[number]): string => r.needsMe?.reason ?? (r.activity === 'ended' ? 'stopped' : r.activity)
   const table = rows.map(r => `${r.name} | ${r.shortId} | ${r.kind} | ${r.cwd} | ${status(r)}`)
-  return `${digest(rows, await $.clock.now())}\n\nname | id | kind | folder | status\n${table.join('\n')}`
+  const text = `${digest(rows, await $.clock.now(), { compactIdle: true })}\n\nname | id | kind | folder | status\n${table.join('\n')}`
+  return { text, fingerprint: digestFingerprint(rows) }
 }
 
 /** What a message or hand-off to a stopped session gets: why, and how to resume it first. */

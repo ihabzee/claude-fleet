@@ -15,6 +15,7 @@ type World = {
   banners: string[][]
   context: () => readonly string[] | undefined
   setId: (id: string) => void
+  clock: ReturnType<typeof mock.clock>
 }
 
 function world(on: On, opts: { kind?: string; ledger?: { stage: string }[] } = {}): World {
@@ -56,8 +57,8 @@ function world(on: On, opts: { kind?: string; ledger?: { stage: string }[] } = {
     context = e.context
     return { text: e.text } as never
   })
-  mock.clock(on, { now: Date.parse('2026-12-07T21:00:00Z') })
-  return { store, banners, context: () => context, setId: next => (id = next) }
+  const clock = mock.clock(on, { now: Date.parse('2026-12-07T21:00:00Z') })
+  return { store, banners, context: () => context, setId: next => (id = next), clock }
 }
 
 const stored = (w: World, id = 'sid-1') => w.store.get(cardKey(id)) as Card
@@ -286,4 +287,31 @@ test('an AskUserQuestion dialog puts what it asks on the card while it waits, ch
   await ask('Update the record for MRN 12345678?')
   expect(during).toMatchObject({ reason: 'question', ask: '(hidden: looks sensitive)' })
   expect(JSON.stringify(w.store.get(cardKey('sid-1')))).not.toContain('12345678')
+})
+
+test('the card reminder rides once per card state: again only after an update goes stale or a new card begins', async ($, on) => {
+  const w = world(on)
+  await $.session.start(START)
+  const reminded = async (text: string, origin = 'composer') => {
+    await $.prompt.submit({ text, wait: false, origin: { kind: origin } } as never)
+    return w.context()?.some(c => c.startsWith('[fleet] Update your session card')) ?? false
+  }
+  // No self report yet: once, then not on every prompt after it (it used to ride on each one).
+  expect(await reminded('Check the OOM restarts')).toBe(true)
+  expect(await reminded('and the alerts cron')).toBe(false)
+  expect(await reminded('one more thing')).toBe(false)
+  // Updated, then an hour on: stale again, so once more, and only once.
+  await $.tool.call(card({ title: 'OOM', topic: 'OOM restarts', state: 'Started' }))
+  expect(await reminded('next step')).toBe(false) // fresh
+  await w.clock.advance(61 * 60 * 1000)
+  // A peer's message and a background task's notice never carry it, even stale and not yet reminded.
+  expect(await reminded('<cross-session-message from="uds:x" from-name="brain">\nstatus?', 'peer')).toBe(false)
+  expect(await reminded('<task-notification>\nbuild done\n</task-notification>', 'task-notification')).toBe(false)
+  expect(await reminded('still on it?')).toBe(true)
+  expect(await reminded('and now?')).toBe(false)
+  // A /clear begins a new card: it gets its own reminder.
+  await $.session.end({ reason: 'clear', sessionId: 'sid-1' } as never)
+  w.setId('sid-2')
+  expect(await reminded('A new topic')).toBe(true)
+  expect(await reminded('more on it')).toBe(false)
 })

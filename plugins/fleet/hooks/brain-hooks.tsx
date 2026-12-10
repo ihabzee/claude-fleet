@@ -8,11 +8,11 @@ import { clip } from './card'
 import {
   collectGarbage,
   detectBrain,
-  digestText,
+  digestView,
   fleetRows,
   handoffDeliver,
   handoffRequest,
-  list,
+  listView,
   markSeen,
   migrateList,
   migrateRun,
@@ -145,6 +145,8 @@ let lastRow: string | null = null
  */
 let followSelection = true
 let lastDigestAt = 0
+/** What the last digest the brain saw was made of (digestFingerprint): an equal one is not sent again on a prompt. */
+let lastDigestSeen: string | null = null
 let lastGcAt = 0
 
 export const isBrain = (): boolean => brain !== null
@@ -172,8 +174,11 @@ async function refresh($: EngineInterface): Promise<void> {
 async function runTool($: EngineInterface, b: Brain, tool: string, input: Record<string, unknown>): Promise<string> {
   const s = (key: string): string => (typeof input[key] === 'string' ? (input[key] as string) : '')
   switch (tool) {
-    case 'fleet_list':
-      return list($, b)
+    case 'fleet_list': {
+      const v = await listView($, b)
+      lastDigestSeen = v.fingerprint
+      return v.text
+    }
     case 'fleet_send':
       return send($, b, s('target'), s('text'))
     case 'fleet_start': {
@@ -483,12 +488,19 @@ export async function brainTurnComplete($: EngineInterface, e: { turnId: string;
   if (brain !== null && e.agentId === undefined) await turnEnded($, e.turnId).catch(() => undefined)
 }
 
-/** In the brain, the digest rides on the first prompt after 10 minutes away. */
+/**
+ * In the brain, the digest rides on the first prompt after 10 minutes away, compact (idle sessions as counts), and
+ * only when something changed since the last digest the brain saw: a session came or went, or its activity or what it
+ * needs of the person changed. Otherwise it would repeat what is already in the conversation.
+ */
 export async function brainContext($: EngineInterface): Promise<string | null> {
   const nowMs = await $.clock.now()
   if (brain === null || nowMs - lastDigestAt < DIGEST_AGAIN_MS) return null
   lastDigestAt = nowMs
-  return `[fleet] Current fleet digest. Show it to the person first if they just came back:\n${await digestText($, brain)}`
+  const v = await digestView($, brain, true)
+  if (v.fingerprint === lastDigestSeen) return null
+  lastDigestSeen = v.fingerprint
+  return `[fleet] Current fleet digest. Show it to the person first if they just came back:\n${v.text}`
 }
 
 /** The brain's hooks on events nothing else in fleet hooks: attach, /fleet, the pane. */
@@ -497,7 +509,9 @@ export function registerBrain(on: On): void {
   on('session.attach', async ($, e, next) => {
     const r = await next(e)
     if (brain !== null) {
-      $.ui.log(await digestText($, brain))
+      const v = await digestView($, brain, true)
+      $.ui.log(v.text)
+      lastDigestSeen = v.fingerprint
       lastDigestAt = await $.clock.now()
     }
     return r
@@ -507,7 +521,10 @@ export function registerBrain(on: On): void {
     if (brain === null) return { text: 'fleet: this is not the brain session (no .fleet-brain in this folder).' }
     const arg = e.args.trim()
     if (arg === 'gc') return { text: `Removed ${await collectGarbage($)} stale card(s).` }
-    const text = await digestText($, brain)
+    // The person asked: the whole digest, idle names and all.
+    const v = await digestView($, brain)
+    const text = v.text
+    lastDigestSeen = v.fingerprint
     lastDigestAt = await $.clock.now()
     if (arg === 'focus') {
       await refresh($).catch(() => undefined)
