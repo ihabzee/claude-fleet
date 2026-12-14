@@ -48,8 +48,9 @@ Each step is skipped when it's already done.
 | Move your Terminal windows to the background | "migrate my sessions": one at a time, you close each window when asked (⏳ rehearsal pending) |
 
 In the pane, **click a session (or Tab to it and press Enter) to select it**. Its actions are in the framed bar under
-the list, titled with that session's name. Remove sits apart at the right, in red. Pane buttons fill the brain's
-prompt (e.g. `Remove "test-a"`) so that every action takes the same confirmed path.
+the list, titled with that session's name. Remove sits apart at the right, in red. **Remove** and **Remove stopped**
+act on the click: the policy's confirmation opens at once, and nothing is removed without your yes. The other buttons
+fill the brain's prompt (e.g. `Tell "test-a": `), because they need words from you.
 **Rename** changes the name the fleet shows; the session's own name changes only if you `/rename` in it.
 
 **Clicks do nothing in the pane but the keys work?** That's the terminal window, not fleet. In macOS Terminal,

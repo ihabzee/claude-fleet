@@ -129,6 +129,11 @@ declare module 'claude-code' {
        */
       reach: { sessionId: string; text: string; at: number } | null
       /**
+       * What a click on Remove or Remove stopped came to (removed, cancelled, refused), under the header for a few
+       * minutes; `pending` while its confirmation is open.
+       */
+      action: { text: string; at: number; pending: boolean } | null
+      /**
        * Whether Open and Read can switch this terminal to a session: false in a background brain (no terminal to hand
        * over), and after an attach that couldn't; true after one that did. The bar's hint says which.
        */

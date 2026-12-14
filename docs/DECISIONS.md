@@ -609,3 +609,11 @@ re-checked before it goes, and there is one audit line per session. The bar's on
 61/64 (`Remove`) and 68/71 (`Stop & remove`), superseding the figures in "Review" above. Verified with real
 removals in the pane rig.
 
+## Remove on click: the pane's Remove buttons act, through the policy's dialog (2026-12-14)
+
+Record: [decisions/remove-on-click.md](decisions/remove-on-click.md). A click on Remove (or Stop & remove) or Remove
+stopped used to fill the brain's prompt and wait for Return. Now it runs the removal at once through `decide` and the
+policy's own confirmation. A click always asks, even where the policy would let a stop run by itself. One dialog at a
+time; the audit log as before; the outcome under the header and as a `fleet:` notice. Message, Hand off, Rename and New
+still fill the prompt: they need words. Reproduced and verified in an attached background brain (`attach-rig.sh`).
+

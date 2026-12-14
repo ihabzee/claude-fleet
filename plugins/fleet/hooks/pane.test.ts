@@ -10,6 +10,7 @@ import {
   MAX_WIDTH,
   MIN_WIDTH,
   REMOVE,
+  actionNote,
   removeLabel,
   removeStoppedLabel,
   headerLayout,
@@ -372,4 +373,14 @@ test('a question row: the bar says what it asks and that Open answers it; the pr
   // The bar's height counts its lines: border 2, title, text, hint, one button row.
   expect(barHeight(q, 110, false)).toBe(2 + 1 + 1 + 1 + 1)
   expect(barHeight(null, 110, false)).toBe(3)
+})
+
+test("a click's outcome in the pane's voice: first line only, a decline reads as Cancelled", () => {
+  expect(actionNote('Removed "test-a" (aaaa1111).')).toBe('Removed "test-a" (aaaa1111).')
+  expect(actionNote('The person declined. Nothing was done.')).toBe('Cancelled: nothing removed.')
+  expect(actionNote('The person declined. Nothing was removed. Skipped 1: "x" (1), refused by policy: y.')).toBe('Cancelled: nothing removed. Skipped 1: "x" (1), refused by policy: y.')
+  expect(actionNote('Refused: removing "t" would delete its worktree /w, which has work that would be lost:\n  • 2 uncommitted change(s): a, b\nAsk the person: …')).toBe(
+    'Refused: removing "t" would delete its worktree /w, which has work that would be lost.',
+  )
+  expect(actionNote('Refused by policy: "x" is outside targetPattern ^test-.')).toBe('Refused by policy: "x" is outside targetPattern ^test-.')
 })
