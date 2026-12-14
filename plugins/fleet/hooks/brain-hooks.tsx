@@ -279,7 +279,7 @@ function paneAct($: EngineInterface, run: (b: Brain) => Promise<string>): void {
     try {
       const at = await $.clock.now()
       await update($, actionRef, () => ({ text, at, pending: false }))
-      $.ui.log(`fleet: ${text}`)
+      $.ui.log(text) // the host already starts the line with "fleet:"
       await refresh($)
     } finally {
       paneActing = false

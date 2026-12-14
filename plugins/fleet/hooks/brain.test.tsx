@@ -376,7 +376,7 @@ test('the list only selects: the bar alone holds actions, all for the selected s
   expect(auditLines(w).map(l => [l.target, l.outcome])).toEqual([[LONG, 'declined']])
   expect(await ui.find({ key: 'action' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: 'Cancelled: nothing removed.' })).toBeDefined()
-  expect(w.logs).toEqual(['fleet: Cancelled: nothing removed.'])
+  expect(w.logs).toEqual(['Cancelled: nothing removed.']) // the host adds "fleet:" itself
   // Nothing in this fleet is stopped or finished: no "Remove stopped".
   expect(await ui.find({ key: 'remove-stopped' })).toBeUndefined()
   await ui.unmount()

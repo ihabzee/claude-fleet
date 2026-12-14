@@ -48,7 +48,8 @@ way to clear stopped sessions but one at a time.
   `Remove 10 stopped`. In red (`error`), after the other header buttons and STOP_GAP (3) apart from them. When the
   count and buttons don't fit on one line the buttons go under the count (as before). When the buttons and it don't
   fit either, it takes a line of its own (`headerLayout`, `headerRows`); the list window leaves room for it.
-- **It fills the prompt** with `Remove the stopped sessions`, like every other acting button (DECISIONS "Pane rows":
+- (Superseded by [remove-on-click.md](remove-on-click.md): the click now opens the confirmation itself.) **It fills the
+  prompt** with `Remove the stopped sessions`, like every other acting button (DECISIONS "Pane rows":
   the pane never acts by itself). The brain calls `fleet_remove_stopped`, which asks. A press that raised the dialog
   directly was weighed and not taken: a press times out after 10 s, and a dialog under the full-window focus view could
   draw behind it, as the toast did (decisions/filter.md).

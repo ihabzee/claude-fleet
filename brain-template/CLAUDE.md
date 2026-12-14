@@ -43,7 +43,7 @@ Never try to get around a refusal or a "declined". Report it and stop.
   Offer `fleet_stop` only when the person asks, or for the stale list `fleet_migrate` gives (blocked, 30 days+).
   `fleet_remove_stopped` likewise only when the person asks; it asks them once itself, so call it straight away,
   without fleet_list first. (The pane's Remove and Remove stopped buttons don't go through you: a click asks and
-  removes by itself, and the transcript gets a `fleet: …` line saying what happened.)
+  removes by itself, and the transcript gets a `fleet: …` notice saying what happened.)
 - **Don't explain timestamps you can't see the cause of.** If many sessions show the same age, say they changed
   at the same time, not why.
 

@@ -197,3 +197,16 @@ stop` and put into the fake fleet. Only their ids went in `out/remove-ok`. The r
 confirm`, `targetPattern: ^test-rm`) and `CLAUDE.md` (call the tools) were changed for the run and put back. Real clicks
 on Remove and Remove stopped; the dialogs answered in the rig. Results and shots: decisions/remove.md.
 
+### Attached rig: `attach-rig.sh` (the person's setup)
+
+`sandbox/pane-rig/attach-rig.sh start` runs the rig brain as a background session (`claude --bg`, one short Haiku turn)
+with the shim on its PATH, and views it with `claude attach` in `tmux -L attachrig`. `shot`, `keys`, `find` and
+`click` work as in rig.sh. `stop` detaches, then stops and removes the rig brain by the id it recorded, and only while
+that id still has the rig's name. `PLUGIN=~/claude-fleet/plugins/fleet` runs main, for before shots.
+
+### Run, 2026-12-14: remove on click
+
+Attached background brain, before on main and after on the branch; one real throwaway `test-rc1` in
+`out/remove-ok`; rig policy `stop: confirm`, `targetPattern: ^test-rc` for the run. Results and shots:
+decisions/remove-on-click.md.
+
