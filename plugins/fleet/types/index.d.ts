@@ -77,6 +77,8 @@ export type PaneRow = {
   result: string
   /** Its process is gone (stopped, or idled out): Open or Read resumes it. */
   isStopped: boolean
+  /** Stopped or finished, in the background, asking nothing: what the header's "Remove stopped (N)" counts. */
+  isRemovable: boolean
   /** What its question dialog asks (NeedsMe.ask), checked and clipped on the card; '' when none waits. */
   ask: string
   /** What the focus view's preview shows: card data only, each field as the card holds it (privacy-checked there). */

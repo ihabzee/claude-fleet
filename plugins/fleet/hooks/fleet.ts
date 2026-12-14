@@ -244,6 +244,18 @@ export const isAsk = (r: Row): boolean => r.needsMe !== null && r.needsMe.reason
 /** Done, its result to look at; not an ask. Seen in the pane clears it. */
 export const isReview = (r: Row): boolean => r.needsMe?.reason === 'finished'
 
+/**
+ * What the pane's "Remove stopped (N)" counts and removes (DECISIONS "Remove"): a background session that is stopped
+ * (its process gone) or finished (in Review). Never an interactive window (the brain can't stop one), never one that
+ * works, and never one that needs the person (permission, question, error), even when stopped: its ask is still open.
+ * A finish marked Seen is idle again, so it counts only once it stops.
+ */
+export const isRemovable = (r: Pick<Row, 'kind' | 'activity' | 'needsMe'>): boolean =>
+  r.kind === 'background' &&
+  r.activity !== 'busy' &&
+  (r.needsMe === null || r.needsMe.reason === 'finished') &&
+  (r.activity === 'ended' || r.needsMe?.reason === 'finished')
+
 /** `1 needs you · 2 to review`, the review part only when there is one. */
 const counts = (needs: number, review: number): string =>
   `${needs} need${needs === 1 ? 's' : ''} you${review === 0 ? '' : ` · ${review} to review`}`
@@ -320,6 +332,7 @@ export function paneRows(rows: readonly Row[], by: 'status' | 'project', nowMs: 
         result: r.card?.state || r.card?.topic || '',
         ask: n?.ask ?? '',
         isStopped: r.activity === 'ended',
+        isRemovable: isRemovable(r),
         preview: {
           hasCard: r.card !== null,
           title: r.card?.title ?? '',

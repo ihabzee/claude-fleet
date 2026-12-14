@@ -9,7 +9,12 @@ import {
   BAR_CHROME,
   MAX_WIDTH,
   MIN_WIDTH,
-  STOP,
+  REMOVE,
+  removeLabel,
+  removeStoppedLabel,
+  headerLayout,
+  headerRows,
+  HEADER_BUTTONS,
   DISMISS,
   READ,
   REVIEW_HINT,
@@ -48,13 +53,13 @@ import {
 
 const row = (id: string, group = 'Idle', kind: PaneRow['kind'] = 'background'): PaneRow => ({
   sessionId: id, shortId: id.slice(0, 8), name: `session ${id}`, kind, folder: 'redcap', branch: null,
-  status: 'idle', line: 'redcap', needsReason: null, group, result: '', isStopped: false, ask: '',
+  status: 'idle', line: 'redcap', needsReason: null, group, result: '', isStopped: false, isRemovable: false, ask: '',
   preview: { hasCard: false, title: '', topic: '', who: null, ticket: null, pids: [], ledgerOpen: 0, worktree: null, startedAgo: '', updatedAgo: '' },
 })
 
-test('the bar keeps every line inside the pane, Stop apart, at every width, with or without Read', () => {
+test('the bar keeps every line inside the pane, Remove apart, at every width, with or without Read', () => {
   for (const width of [MIN_WIDTH, 28, 34, 40, 45, 50, 55, 56, 59, 60, 62, 64, 67, 68, 70, 72, 80, 110, MAX_WIDTH]) {
-    for (const tail of [buttonWidth(STOP.label), WINDOW_NOTE.length]) {
+    for (const tail of [buttonWidth(REMOVE.label), buttonWidth(REMOVE.long), WINDOW_NOTE.length]) {
       for (const actions of [ACTIONS, actionsFor({ needsReason: 'finished' })]) {
         const b = barLayout(width, tail, actions)
         expect(b.lines.flat()).toEqual(actions.map(a => a.id)) // all of them, in order, once
@@ -68,28 +73,70 @@ test('the bar keeps every line inside the pane, Stop apart, at every width, with
   }
 })
 
-test('the bar is one row at the usual widths: roomy when it fits, tight before it wraps, Stop apart', () => {
-  const stop = buttonWidth(STOP.label)
+test('the bar is one row at the usual widths: roomy when it fits, tight before it wraps, Remove apart', () => {
+  const stop = buttonWidth(REMOVE.label)
   const one = (ids: string[], gap: number) => ({ lines: [ids], stopOwnLine: false, gap })
   const four = ['open', 'msg', 'hand', 'ren']
   expect(barLayout(80, stop)).toEqual(one(four, 2))
-  expect(barLayout(62, stop)).toEqual(one(four, 2))
+  expect(barLayout(64, stop)).toEqual(one(four, 2))
+  expect(barLayout(63, stop)).toEqual(one(four, 1))
   expect(barLayout(61, stop)).toEqual(one(four, 1))
-  expect(barLayout(59, stop)).toEqual(one(four, 1))
-  expect(barLayout(58, stop)).toEqual({ lines: [four], stopOwnLine: true, gap: 2 }) // narrow: Stop on its own line
+  expect(barLayout(60, stop)).toEqual({ lines: [four], stopOwnLine: true, gap: 2 }) // narrow: Remove on its own line
   expect(barLayout(40, stop).lines).toEqual([['open', 'msg', 'hand'], ['ren']])
-  // A Review row has Read in Open's place: the same widths, one row from 59, roomy from 62.
+  // `Stop & remove` keeps one row from 68 columns, roomy from 71.
+  const long = buttonWidth(REMOVE.long)
+  expect(barLayout(71, long)).toEqual(one(four, 2))
+  expect(barLayout(68, long)).toEqual(one(four, 1))
+  expect(barLayout(67, long).stopOwnLine).toBe(true)
+  // A Review row has Read in Open's place: the same widths, one row from 61, roomy from 64.
   const review = actionsFor({ needsReason: 'finished' })
   const readFour = ['read', 'msg', 'hand', 'ren']
   expect(barLayout(80, stop, review)).toEqual(one(readFour, 2))
-  expect(barLayout(62, stop, review)).toEqual(one(readFour, 2))
-  expect(barLayout(59, stop, review)).toEqual(one(readFour, 1))
-  expect(barLayout(58, stop, review).stopOwnLine).toBe(true)
-  expect(WANTED_COLUMNS - 2).toBeGreaterThanOrEqual(62)
-  expect(barTail('background')).toBe(8)
-  expect(barTail('interactive')).toBe(WINDOW_NOTE.length)
+  expect(barLayout(64, stop, review)).toEqual(one(readFour, 2))
+  expect(barLayout(61, stop, review)).toEqual(one(readFour, 1))
+  expect(barLayout(60, stop, review).stopOwnLine).toBe(true)
+  // The dock asks for room for `Stop & remove` on one roomy row.
+  expect(WANTED_COLUMNS - 2).toBeGreaterThanOrEqual(71)
+  expect(barTail({ kind: 'interactive', isStopped: false, needsReason: null }, 80)).toBe(WINDOW_NOTE.length)
   expect(barRows(80)).toBe(8)
   expect(barRows(58)).toBe(9)
+})
+
+test('Remove says Stop & remove on a running session when that costs no line, and Remove on a stopped one', () => {
+  const live = { isStopped: false, needsReason: null }
+  const stopped = { isStopped: true, needsReason: null }
+  // Wide: one row either way, so the running one says what happens to it.
+  expect(removeLabel(live, 80)).toBe('Stop & remove')
+  expect(removeLabel(live, 68)).toBe('Stop & remove')
+  // 61 to 67: `Stop & remove` would wrap where `Remove` keeps one row.
+  for (const w of [61, 64, 67]) expect(removeLabel(live, w)).toBe('Remove')
+  // Narrower, Remove has its own line anyway, and the longer label fits on it.
+  for (const w of [MIN_WIDTH, 40, 59]) expect(removeLabel(live, w)).toBe('Stop & remove')
+  // A stopped session has nothing to stop: Remove at every width, and it has the button (a window has none).
+  for (const w of [MIN_WIDTH, 40, 64, 80, MAX_WIDTH]) {
+    expect(removeLabel(stopped, w)).toBe('Remove')
+    expect(barTail({ ...stopped, kind: 'background' }, w)).toBe(buttonWidth('Remove'))
+  }
+  expect(removeLabel({ isStopped: false, needsReason: 'finished' }, 80)).toBe('Stop & remove')
+})
+
+test('the header puts Remove stopped (N) beside the others when it fits, else under them, else on its own line', () => {
+  const header = 'Fleet · 14 · 1 needs you · 2 to review' // 38
+  expect(removeStoppedLabel(10)).toBe('Remove stopped (10)')
+  // No stopped session: no button, the header as before.
+  expect(headerLayout(header.length, header.length + HEADER_BUTTONS, false, 0)).toEqual({ inline: true, removeOwnLine: false })
+  expect(headerLayout(header.length, header.length + HEADER_BUTTONS - 1, false, 0)).toEqual({ inline: false, removeOwnLine: false })
+  // With one: 3 cells apart plus `[ Remove stopped (10) ]` (23).
+  expect(headerLayout(header.length, 200, false, 10)).toEqual({ inline: true, removeOwnLine: false })
+  expect(headerLayout(header.length, header.length + HEADER_BUTTONS + 26, false, 10)).toEqual({ inline: true, removeOwnLine: false })
+  expect(headerLayout(header.length, header.length + HEADER_BUTTONS + 25, false, 10).inline).toBe(false)
+  expect(headerLayout(header.length, 78, false, 10)).toEqual({ inline: false, removeOwnLine: false }) // the dock: under
+  expect(headerLayout(header.length, 59, false, 10)).toEqual({ inline: false, removeOwnLine: true }) // 140-col dock
+  expect(headerRows({ inline: true, removeOwnLine: false })).toBe(1)
+  expect(headerRows({ inline: false, removeOwnLine: false })).toBe(2)
+  expect(headerRows({ inline: false, removeOwnLine: true })).toBe(3)
+  // The focus view has no Focus button, so it fits sooner.
+  expect(headerLayout(header.length, 59, true, 10).removeOwnLine).toBe(false)
 })
 
 test('the bar frame is one neutral colour in every state; the primary button is Read for Review, else Open', () => {

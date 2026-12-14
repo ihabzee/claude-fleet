@@ -4,7 +4,7 @@ import type { EngineInterface } from 'claude-code'
 
 import type { Card } from '../types'
 import { clip } from './card'
-import { digest, digestFingerprint, gcKeys, joinFleet, parseAgents, resolveTarget, type Agent, type Row } from './fleet'
+import { digest, digestFingerprint, gcKeys, isRemovable, joinFleet, parseAgents, resolveTarget, type Agent, type Row } from './fleet'
 import { decide, parsePolicy, payloadHash, type Action, type AuditEntry, type Outcome, type Policy } from './policy'
 import { findSensitive } from './privacy'
 import { checkWorktree, ownWorktree, type WorktreeCheck } from './worktree'
@@ -340,6 +340,32 @@ async function launch($: EngineInterface, brain: Brain, folder: string, title: s
   return `Started "${title}" (${id}) in ${folder}. Open it with: claude attach ${id}`
 }
 
+/**
+ * The worktree a removal would delete with the session, and whether it may (DECISIONS "Stop"): only one the session
+ * created (it runs at its root), and only when clean. `problem` says what would be lost; null when nothing is.
+ */
+async function worktreeGuard($: EngineInterface, row: Row): Promise<{ tree: string | null; problem: string | null }> {
+  const tree = ownWorktree(row.card?.where.cwd ?? row.cwd, row.card?.where.worktree ?? null)
+  if (tree === null) return { tree, problem: null }
+  const check: WorktreeCheck = await checkWorktree($, tree)
+  return { tree, problem: check.isClean ? null : check.problems.join('; ') }
+}
+
+/** `claude stop` (when it still runs) and `claude rm`, then its card and fleet rename go. Throws when rm refuses. */
+async function removeSession($: EngineInterface, row: Row): Promise<{ hadExited: boolean }> {
+  const stopped = await claudeCli($, ['stop', row.shortId])
+  const removed = await claudeCli($, ['rm', row.shortId])
+  if (removed.exitCode !== 0) throw new Error(`claude rm refused: ${clip(`${removed.stdout} ${removed.stderr}`, 300)}`)
+  await $.store.delete(`card:${row.sessionId}`)
+  const names = await renames($)
+  if (row.sessionId in names) {
+    delete names[row.sessionId]
+    await $.store.set(RENAMES, names)
+  }
+  return { hadExited: stopped.exitCode !== 0 }
+}
+
+/** fleet_stop, the pane's Remove: one session out of the fleet, stopped first when it runs. Works on a stopped one too. */
 export async function stop($: EngineInterface, brain: Brain, target: string): Promise<string> {
   const row = await lookup($, brain, target)
   if (typeof row === 'string') return row
@@ -347,36 +373,112 @@ export async function stop($: EngineInterface, brain: Brain, target: string): Pr
     return `"${row.name}" is an interactive session in its own window: the brain can't stop it. Ask the person to close that window.`
   }
   // Only a worktree the session created goes with it; one it merely runs inside (a subfolder) stays, unguarded.
-  const tree = ownWorktree(row.card?.where.cwd ?? row.cwd, row.card?.where.worktree ?? null)
-  let check: WorktreeCheck | null = null
-  if (tree !== null) {
-    check = await checkWorktree($, tree)
-    if (!check.isClean) {
-      return (
-        `Refused: stopping "${row.name}" would remove its worktree ${tree}, which has work that would be lost:\n` +
-        `${check.problems.map(p => `  • ${p}`).join('\n')}\n` +
-        'Ask the person: commit it (send the session that instruction), keep the worktree (stop later), or discard.'
-      )
-    }
+  const { tree, problem } = await worktreeGuard($, row)
+  if (tree !== null && problem !== null) {
+    return (
+      `Refused: removing "${row.name}" would delete its worktree ${tree}, which has work that would be lost:\n` +
+      `${problem.split('; ').map(p => `  • ${p}`).join('\n')}\n` +
+      'Ask the person: commit it (send the session that instruction), keep the worktree (remove later), or discard.'
+    )
   }
+  const isStopped = row.activity === 'ended'
+  const verb = isStopped ? 'Remove' : 'Stop and remove'
   return act($, brain, {
     action: 'stop',
     targetName: row.name,
     payload: row.cwd,
-    question: `Stop and remove ${where(row)}${tree === null ? '' : `, and delete its clean worktree ${tree} (its branch is kept)`}? Its conversation stays on disk.`,
+    question: `${verb} ${where(row)}${isStopped ? ' (already stopped)' : ''}${tree === null ? '' : `, and delete its clean worktree ${tree} (its branch is kept)`}? Its conversation stays on disk.`,
     run: async () => {
-      const stopped = await claudeCli($, ['stop', row.shortId])
-      const removed = await claudeCli($, ['rm', row.shortId])
-      if (removed.exitCode !== 0) throw new Error(`claude rm refused: ${clip(`${removed.stdout} ${removed.stderr}`, 300)}`)
-      await $.store.delete(`card:${row.sessionId}`)
-      const names = await renames($)
-      if (row.sessionId in names) {
-        delete names[row.sessionId]
-        await $.store.set(RENAMES, names)
-      }
-      return `Stopped and removed "${row.name}" (${row.shortId}).${stopped.exitCode === 0 ? '' : ' (It had already exited.)'}`
+      const { hadExited } = await removeSession($, row)
+      return `${isStopped ? 'Removed' : 'Stopped and removed'} "${row.name}" (${row.shortId}).${hadExited && !isStopped ? ' (It had already exited.)' : ''}`
     },
   })
+}
+
+/** Why a session was left out of "Remove stopped": the name and the reason, for the question and the answer. */
+type Skipped = { row: Row; why: string }
+
+/**
+ * fleet_remove_stopped, the pane's "Remove stopped (N)": every stopped or finished background session (isRemovable)
+ * out of the fleet after ONE confirmation that names them all (DECISIONS "Remove"). Each still goes through the policy
+ * (decide, as `stop`: a denied one is skipped and logged denied) and the worktree guard (a worktree with unsaved work is
+ * skipped and named). Always confirmed, even where the policy would let a stop run by itself: it removes many at once.
+ * One audit line per session: approved, declined, failed or denied.
+ */
+export async function removeStopped($: EngineInterface, brain: Brain): Promise<string> {
+  const candidates = (await fleetRows($, brain)).filter(isRemovable)
+  if (candidates.length === 0) return 'No stopped or finished background sessions to remove.'
+  const policy = await readPolicy($, brain)
+  const t = await iso($)
+  const skipped: Skipped[] = []
+  const go: { row: Row; tree: string | null; isProd: boolean; verdict: AuditEntry['verdict'] }[] = []
+  const entry = (row: Row, verdict: AuditEntry['verdict'], isProd: boolean) => ({
+    t, action: 'stop' as const, target: row.name, payloadHash: payloadHash(row.cwd), verdict, isProd,
+  })
+  const log = (e: Omit<AuditEntry, 'outcome' | 'by' | 'detail'>, outcome: Outcome, by: AuditEntry['by'], detail: string) =>
+    audit($, brain, { ...e, outcome, by, detail: clip(detail, 200) }).catch(() => undefined)
+  for (const row of candidates) {
+    const d = decide(policy, 'stop', { name: row.name, payload: row.cwd })
+    if (d.verdict === 'deny') {
+      skipped.push({ row, why: `refused by policy: ${d.reason}` })
+      await log(entry(row, d.verdict, d.isProd), 'denied', 'policy', `Remove stopped: ${d.reason}`)
+      continue
+    }
+    const { tree, problem } = await worktreeGuard($, row)
+    if (problem !== null) {
+      skipped.push({ row, why: `its worktree ${tree} has unsaved work: ${problem}` })
+      continue
+    }
+    go.push({ row, tree, isProd: d.isProd, verdict: d.verdict })
+  }
+  const label = (r: Row) => `"${clip(r.name, 40)}" (${r.shortId})`
+  const skippedText = skipped.length === 0 ? '' : ` Skipped ${skipped.length}: ${skipped.map(s => `${label(s.row)}, ${s.why}`).join('; ')}.`
+  if (go.length === 0) return `Nothing removed.${skippedText}`
+
+  const anyProd = go.some(g => g.isProd)
+  const names = go.map(g => `${label(g.row)}${g.row.activity === 'ended' ? '' : ' (finished, still running: stopped first)'}${g.tree === null ? '' : `, with its clean worktree ${g.tree}`}`)
+  const question =
+    `${anyProd ? 'PROD · ' : ''}Remove ${go.length} stopped or finished background session${go.length === 1 ? '' : 's'} from the fleet? ` +
+    `${names.join('; ')}. Their conversations stay on disk.` +
+    (skipped.length === 0 ? '' : ` Not removed (skipped): ${skipped.map(s => `${label(s.row)}, ${s.why}`).join('; ')}.`)
+  let answer = ''
+  try {
+    answer = await $.ui.ask(question, { options: [CANCEL, CONFIRM], header: anyProd ? 'PROD' : 'Fleet' })
+  } catch {
+    answer = ''
+  }
+  // Confirmed whatever the policy said for one stop: the person saw one question for all of them.
+  if (answer !== CONFIRM) {
+    for (const g of go) await log(entry(g.row, 'confirm', g.isProd), 'declined', 'user', 'Remove stopped')
+    return `The person declined. Nothing was removed.${skippedText}`
+  }
+
+  // Each is checked again just before it goes: one resumed or asking since the question stays.
+  const now = new Map((await fleetRows($, brain)).map(r => [r.sessionId, r]))
+  const removed: Row[] = []
+  const failed: Skipped[] = []
+  for (const g of go) {
+    const fresh = now.get(g.row.sessionId)
+    if (fresh === undefined || !isRemovable(fresh)) {
+      skipped.push({ row: g.row, why: fresh === undefined ? 'no longer listed' : 'it resumed or asks for you since the question' })
+      continue
+    }
+    try {
+      await removeSession($, g.row)
+      removed.push(g.row)
+      await log(entry(g.row, 'confirm', g.isProd), 'approved', 'user', 'Remove stopped')
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      failed.push({ row: g.row, why: msg })
+      await log(entry(g.row, 'confirm', g.isProd), 'failed', 'user', `Remove stopped: ${msg}`)
+    }
+  }
+  const parts = [
+    removed.length === 0 ? 'Nothing removed.' : `Removed ${removed.length}: ${removed.map(label).join(', ')}.`,
+    skipped.length === 0 ? '' : `Skipped ${skipped.length}: ${skipped.map(s => `${label(s.row)}, ${s.why}`).join('; ')}.`,
+    failed.length === 0 ? '' : `Failed ${failed.length}: ${failed.map(f => `${label(f.row)}, ${f.why}`).join('; ')}.`,
+  ]
+  return parts.filter(Boolean).join(' ')
 }
 
 // --- hand-off (SPEC flow 5) ----------------------------------------------------------------

@@ -9,6 +9,7 @@ import {
   gcKeys,
   groupRows,
   isAutoName,
+  isRemovable,
   joinFleet,
   needsLine,
   paneHeader,
@@ -297,4 +298,20 @@ test('a compact digest counts idle sessions instead of naming them; the fingerpr
   const asks = rows.map(r => (r.sessionId === 'c-x' ? { ...r, needsMe: { reason: 'question' as const, since: '2026-12-07T21:00:00Z' } } : r))
   expect(digestFingerprint(asks)).not.toBe(digestFingerprint(rows))
   expect(digestFingerprint(rows.slice(1))).not.toBe(digestFingerprint(rows))
+})
+
+test('Remove stopped counts a background session that is stopped or finished, never one that works, asks or is a window', () => {
+  const since = '2026-12-07T21:00:00Z'
+  const row = (kind: 'background' | 'interactive', activity: string, reason: string | null) =>
+    ({ kind, activity, needsMe: reason === null ? null : { reason, since } }) as Parameters<typeof isRemovable>[0]
+  expect(isRemovable(row('background', 'ended', null))).toBe(true) // stopped
+  expect(isRemovable(row('background', 'idle', 'finished'))).toBe(true) // finished, in Review
+  expect(isRemovable(row('background', 'ended', 'finished'))).toBe(true) // finished, then stopped
+  expect(isRemovable(row('background', 'idle', null))).toBe(false) // idle (a finish marked Seen too)
+  expect(isRemovable(row('background', 'busy', null))).toBe(false)
+  expect(isRemovable(row('background', 'busy', 'finished'))).toBe(false)
+  expect(isRemovable(row('background', 'waiting', 'permission'))).toBe(false)
+  for (const reason of ['permission', 'question', 'error']) expect(isRemovable(row('background', 'ended', reason))).toBe(false) // stopped, still asking
+  expect(isRemovable(row('interactive', 'ended', null))).toBe(false)
+  expect(isRemovable(row('interactive', 'idle', 'finished'))).toBe(false)
 })
