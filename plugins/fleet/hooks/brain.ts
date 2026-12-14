@@ -168,12 +168,18 @@ export type Act = {
   /** The confirmation question, exact: what will happen to whom. */
   question: string
   run: () => Promise<string>
+  /**
+   * Ask even where the policy would let it run by itself (`auto`): a click in the pane acts at once, with no prompt for
+   * the person to read first, so the dialog is the one look they get (DECISIONS "Remove on click").
+   */
+  alwaysAsk?: boolean
 }
 
 /** Every fleet action goes through here: policy decision, the person's confirmation, then the log. */
 export async function act($: EngineInterface, brain: Brain, a: Act): Promise<string> {
   const policy = await readPolicy($, brain)
-  const d = decide(policy, a.action, { name: a.targetName, payload: a.payload })
+  const decided = decide(policy, a.action, { name: a.targetName, payload: a.payload })
+  const d = a.alwaysAsk === true && decided.verdict === 'auto' ? { ...decided, verdict: 'confirm' as const } : decided
   const base = { t: await iso($), action: a.action, target: a.targetName, payloadHash: payloadHash(a.payload), verdict: d.verdict, isProd: d.isProd }
   const log = (outcome: Outcome, by: AuditEntry['by'], detail?: string) =>
     audit($, brain, { ...base, outcome, by, ...(detail === undefined ? {} : { detail: clip(detail, 200) }) }).catch(() => undefined)
@@ -365,8 +371,11 @@ async function removeSession($: EngineInterface, row: Row): Promise<{ hadExited:
   return { hadExited: stopped.exitCode !== 0 }
 }
 
-/** fleet_stop, the pane's Remove: one session out of the fleet, stopped first when it runs. Works on a stopped one too. */
-export async function stop($: EngineInterface, brain: Brain, target: string): Promise<string> {
+/**
+ * fleet_stop, and the pane's Remove (`alwaysAsk`, DECISIONS "Remove on click"): one session out of the fleet, stopped
+ * first when it runs. Works on a stopped one too.
+ */
+export async function stop($: EngineInterface, brain: Brain, target: string, opts: { alwaysAsk?: boolean } = {}): Promise<string> {
   const row = await lookup($, brain, target)
   if (typeof row === 'string') return row
   if (row.kind !== 'background') {
@@ -388,6 +397,7 @@ export async function stop($: EngineInterface, brain: Brain, target: string): Pr
     targetName: row.name,
     payload: row.cwd,
     question: `${verb} ${where(row)}${isStopped ? ' (already stopped)' : ''}${tree === null ? '' : `, and delete its clean worktree ${tree} (its branch is kept)`}? Its conversation stays on disk.`,
+    ...(opts.alwaysAsk === true ? { alwaysAsk: true } : {}),
     run: async () => {
       const { hadExited } = await removeSession($, row)
       return `${isStopped ? 'Removed' : 'Stopped and removed'} "${row.name}" (${row.shortId}).${hadExited && !isStopped ? ' (It had already exited.)' : ''}`

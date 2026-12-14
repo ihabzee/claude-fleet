@@ -452,6 +452,22 @@ export function barHeight(r: PaneRow | null, width: number, inPreview: boolean, 
 export const REACH_NOTE_MS = 3 * 60 * 1000
 
 /**
+ * The pane's line for what a click on Remove or Remove stopped came to (DECISIONS "Remove on click"): the tool's answer
+ * in the pane's own voice (the person clicked; "the person declined" is the brain's wording), its first line only (a
+ * worktree refusal lists files under it), wrapped to at most 3 lines by the caller.
+ */
+export function actionNote(answer: string): string {
+  const first = answer.split('\n')[0] ?? ''
+  return first
+    .replace(/^The person declined\. Nothing was done\./, 'Cancelled: nothing removed.')
+    .replace(/^The person declined\. Nothing was removed\./, 'Cancelled: nothing removed.')
+    .replace(/:$/, '.') // a refusal's list under it is left out
+}
+
+/** While the confirmation is open: where to answer it (the dialog is in the brain's own window, under its prompt). */
+export const ACTION_PENDING = 'Confirm in the dialog below the conversation.'
+
+/**
  * What the bar says when Open or Read couldn't switch this terminal to the session: in an attached background brain
  * there is no terminal to hand over (the host allows that only in an interactive session on this machine), so the
  * command is copied instead. Plain about it, never a silent no-op. `stays` (Read): it stays in Review, not seen.

@@ -25,7 +25,7 @@ import {
   type Brain,
 } from './brain'
 import { paneHeader, paneRows, resolveTarget, selfLine } from './fleet'
-import { BAR_BORDER, BAR_CHROME, barHeight, barText, BUTTON_GAP, DISMISS, FOCUS_GAP, headerRows, PREVIEW_HEADING, PREVIEW_LABEL, REACH_NOTE_MS, SCROLL_MARKS, ensureVisible, focusLayout, itemHeight, listItems, maxOffset, previewLines, previewRows, reachNote, scrollStep, windowCount, STOPPED_STYLE, disabledActions, headerLayout, REVIEW_HINT, REMOVE, removeLabel, removeStoppedLabel, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
+import { ACTION_PENDING, actionNote, BAR_BORDER, BAR_CHROME, barHeight, barText, BUTTON_GAP, DISMISS, FOCUS_GAP, headerRows, PREVIEW_HEADING, PREVIEW_LABEL, REACH_NOTE_MS, SCROLL_MARKS, ensureVisible, focusLayout, itemHeight, listItems, maxOffset, previewLines, previewRows, reachNote, scrollStep, windowCount, STOPPED_STYLE, disabledActions, headerLayout, REVIEW_HINT, REMOVE, removeLabel, removeStoppedLabel, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
 import { emptyThread, envelopeSender, filterLine, isOwnPrompt, isShown, parseThread, senderId, SHOW_ALL, tagTurn, type Sender, type Thread } from './thread'
 
 export const PANE = 'fleet'
@@ -39,6 +39,7 @@ const filterRef = { plugin: 'fleet', key: 'filter' } as const
 const threadVersionRef = { plugin: 'fleet', key: 'threadVersion' } as const
 const reachRef = { plugin: 'fleet', key: 'reach' } as const
 const canSwitchRef = { plugin: 'fleet', key: 'canSwitch' } as const
+const actionRef = { plugin: 'fleet', key: 'action' } as const
 const NO_FILTER = { sessionId: '', elsewhere: 0 }
 /** The filtered session's row mark (DECISIONS "Filter"): one cell in every terminal font, unlike ▶ the selection. */
 export const FILTER_MARK = '\u00bb '
@@ -79,13 +80,13 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'fleet_stop',
     description:
-      'Remove a background session from the fleet: stops it if it runs, then removes it (its conversation stays on disk). Works on stopped sessions too. The pane\'s Remove / Stop & remove fills `Remove "<name>"` or `Stop and remove "<name>"`. Refuses when its worktree has work that would be lost. Always confirmed.',
+      'Remove a background session from the fleet: stops it if it runs, then removes it (its conversation stays on disk). Works on stopped sessions too. (The pane\'s Remove button runs this itself, with its own confirmation.) Refuses when its worktree has work that would be lost. Always confirmed.',
     inputSchema: { type: 'object', properties: { target: str('Exact session name or id') }, required: ['target'] },
   },
   {
     name: 'fleet_remove_stopped',
     description:
-      'Remove every stopped or finished background session from the fleet in one go, after ONE confirmation that names them all. Never touches working, waiting (needs-you) or interactive sessions; skips any whose worktree has unsaved work and names it. Call it only when the person asks (the pane\'s "Remove stopped (N)" fills "Remove the stopped sessions"). Each removal is logged.',
+      'Remove every stopped or finished background session from the fleet in one go, after ONE confirmation that names them all. Never touches working, waiting (needs-you) or interactive sessions; skips any whose worktree has unsaved work and names it. Call it only when the person asks in words; the pane\'s "Remove stopped (N)" button runs it itself. Each removal is logged.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
@@ -251,6 +252,41 @@ async function reachSession($: EngineInterface, row: PaneRow, stays = false): Pr
   const copied = await $.ui.copy({ text: `claude attach ${row.shortId}` }).catch(() => ({ isCopied: false }))
   await note(copied.isCopied ? 'copied' : 'run')
   return 'not-attached'
+}
+
+/** A click's removal in flight: a second click while its dialog is open does nothing (one dialog at a time). */
+let paneActing = false
+
+/**
+ * A click on Remove or Remove stopped (DECISIONS "Remove on click"): runs the removal at once, through the policy and
+ * its own confirmation, never just filling the prompt. Not awaited by the press: the dialog waits on the person, and a
+ * press has 10 s. The pane says a dialog is open, then what it came to; the transcript gets the same line (not sent to
+ * the model). The audit log has it from `act` / `removeStopped`, as for the tools.
+ */
+function paneAct($: EngineInterface, run: (b: Brain) => Promise<string>): void {
+  if (brain === null || paneActing) return
+  const b = brain
+  paneActing = true
+  void (async () => {
+    let text: string
+    try {
+      const at = await $.clock.now()
+      await update($, actionRef, () => ({ text: ACTION_PENDING, at, pending: true }))
+      text = actionNote(await run(b))
+    } catch (err) {
+      text = `Failed: ${err instanceof Error ? err.message : String(err)}`
+    }
+    try {
+      const at = await $.clock.now()
+      await update($, actionRef, () => ({ text, at, pending: false }))
+      $.ui.log(`fleet: ${text}`)
+      await refresh($)
+    } finally {
+      paneActing = false
+    }
+  })().catch(() => {
+    paneActing = false
+  })
 }
 
 async function openSession($: EngineInterface, row: PaneRow): Promise<void> {
@@ -616,6 +652,7 @@ export function registerBrain(on: On): void {
     await read($, threadVersionRef) // the filtered session's count changes as its turns are tagged
     const filtered = rows.find(r => r.sessionId === filter.sessionId) ?? null
     const reach = await read($, reachRef)
+    const action = await read($, actionRef)
     const canSwitch = (await read($, canSwitchRef)) ?? true
     const nowMs = await $.clock.now()
     // What Open or Read just did instead of switching, for the selected session: shown in its bar, in place of the hint.
@@ -706,7 +743,7 @@ export function registerBrain(on: On): void {
         <Button
           key={`${REMOVE.id}-${r.sessionId}`}
           label={removeLabel(r, width)}
-          onPress={() => fill($, `${r.isStopped ? 'Remove' : 'Stop and remove'} "${r.name}"`)}
+          onPress={() => paneAct($, b => stop($, b, r.sessionId, { alwaysAsk: true }))}
         >
           <Text color="error">{removeLabel(r, width)}</Text>
         </Button>
@@ -779,7 +816,7 @@ export function registerBrain(on: On): void {
       const stoppedLabel = removeStoppedLabel(removable, width)
       const removeButton =
         removable === 0 ? null : (
-          <Button key="remove-stopped" label={stoppedLabel} onPress={() => fill($, 'Remove the stopped sessions')}>
+          <Button key="remove-stopped" label={stoppedLabel} onPress={() => paneAct($, b => removeStopped($, b))}>
             <Text color="error">{stoppedLabel}</Text>
           </Button>
         )
@@ -852,6 +889,24 @@ export function registerBrain(on: On): void {
       if (rows.length === 0 && filter.sessionId === '') return 0
       const name = filter.sessionId === '' ? '' : (filtered?.name ?? 'a session no longer listed')
       return filterLine({ name, turns: thread.turns[filter.sessionId] ?? 0, elsewhere: filter.elsewhere }, width).below === null ? 1 : 2
+    }
+    // What a click on Remove or Remove stopped came to, under the header: open dialog (yellow), removed (green), or
+    // cancelled / refused / failed (yellow), for a few minutes.
+    const actionLines = (width: number): string[] =>
+      action != null && (action.pending || nowMs - action.at < REACH_NOTE_MS) ? wrapText(action.text, width, 3) : []
+    const actionView = (width: number) => {
+      const lines = actionLines(width)
+      if (lines.length === 0 || action == null) return null
+      const color = !action.pending && action.text.startsWith('Removed') ? 'success' : 'warning'
+      return (
+        <Box key="action" flexDirection="column">
+          {lines.map((line, i) => (
+            <Text key={`action-${i}`} color={color}>
+              {line}
+            </Text>
+          ))}
+        </Box>
+      )
     }
     const selfView = (width: number) =>
       self !== '' && (
@@ -926,12 +981,13 @@ export function registerBrain(on: On): void {
     if (isFocus) {
       const layout = focusLayout(e.props.bodyColumns ?? 80)
       const bodyRows = e.props.scroll?.bodyRows ?? 40
-      const chrome = (w: number) => headerRows(headerLayout(header.length, w, true, removable)) + (self === '' ? 0 : 3)
+      const chrome = (w: number) => headerRows(headerLayout(header.length, w, true, removable)) + actionLines(w).length + (self === '' ? 0 : 3)
       if (!layout.columns) {
         const w = layout.width
         return (
           <Box flexDirection="column" width={w}>
             {headerView(w)}
+            {actionView(w)}
             {selfView(w)}
             <Box marginTop={1}>{previewView(w)}</Box>
             {await focusList(w, bodyRows - chrome(w) - 1 - previewRows(target, w, target === null || noteFor(target) === '' ? 1 : wrapText(noteFor(target), w - BAR_CHROME, 2).length))}
@@ -943,6 +999,7 @@ export function registerBrain(on: On): void {
           {previewView(layout.previewWidth)}
           <Box key="focus-list" flexDirection="column" width={layout.listWidth}>
             {headerView(layout.listWidth)}
+            {actionView(layout.listWidth)}
             {selfView(layout.listWidth)}
             {await focusList(layout.listWidth, bodyRows - chrome(layout.listWidth))}
           </Box>
@@ -954,10 +1011,11 @@ export function registerBrain(on: On): void {
     const bodyRows = e.props.scroll?.bodyRows ?? 40
     const note = target === null ? '' : noteFor(target)
     const noteLines = note === '' ? 1 : wrapText(note, width - BAR_CHROME, 2).length
-    const used = headerRows(headerLayout(header.length, width, false, removable)) + filterRows(width) + (self === '' ? 0 : 3) + (rows.length > 0 ? barHeight(target, width, false, noteLines) : 0)
+    const used = headerRows(headerLayout(header.length, width, false, removable)) + actionLines(width).length + filterRows(width) + (self === '' ? 0 : 3) + (rows.length > 0 ? barHeight(target, width, false, noteLines) : 0)
     return (
       <Box flexDirection="column" width={width}>
         {headerView(width)}
+        {actionView(width)}
         {filterView(width)}
         {selfView(width)}
         {await focusList(width, bodyRows - used)}

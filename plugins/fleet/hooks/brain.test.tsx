@@ -32,6 +32,8 @@ type World = {
   clock: ReturnType<typeof mock.clock>
   /** Runs while a question is open, before it is answered: what changes while the person reads it. */
   onAsk?: () => void
+  /** Lines the brain wrote to its transcript with $.ui.log (not sent to the model). */
+  logs: string[]
 }
 
 function world(on: On, opts: { answer?: string; policy?: unknown; agents?: unknown[]; attachExit?: number; brainKind?: string } = {}): World {
@@ -46,7 +48,7 @@ function world(on: On, opts: { answer?: string; policy?: unknown; agents?: unkno
     needsMe: { reason: 'permission', since: '2026-12-07T21:48:00Z', tool: 'Bash' },
   }
   store.set('card:aaaa1111-x', card)
-  const w: World = { files, sent: [], asked: [], options: [], argv: [], store, agents: opts.agents ?? AGENTS, filled: [], toasts: [], attachExit: opts.attachExit ?? 1, opened: [], clock: undefined as never }
+  const w: World = { files, sent: [], asked: [], options: [], argv: [], store, agents: opts.agents ?? AGENTS, filled: [], toasts: [], attachExit: opts.attachExit ?? 1, opened: [], clock: undefined as never, logs: [] }
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: 'brain-x' }))
   on('session.root', () => ({ value: HOME }))
@@ -101,6 +103,10 @@ function world(on: On, opts: { answer?: string; policy?: unknown; agents?: unkno
     return { value: undefined } as never
   })
   on('ui.copy', () => ({ value: { isCopied: true } }) as never)
+  on('ui.log', ($, e) => {
+    w.logs.push(String((e as { text?: unknown }).text ?? ''))
+    return { value: undefined } as never
+  })
   on('prompt.fill', ($, e) => {
     w.filled.push((e as { text: string }).text)
     return { isFilled: true } as never
@@ -359,8 +365,18 @@ test('the list only selects: the bar alone holds actions, all for the selected s
   expect((await ui.find({ key: 'remove-bbbb2222-x' }))?.props['label']).toBe('Stop & remove')
   expect((await ui.find({ type: 'Text', text: 'Stop & remove' }))?.props).toMatchObject({ color: 'error' })
   await ui.press({ key: 'msg-bbbb2222-x' })
+  expect(w.filled).toEqual([`Tell "${LONG}": `]) // Message needs the text: it still fills the prompt
+  // Remove acts at once: the policy's own question opens (no prompt to send); dismissed here, so nothing is removed.
   await ui.press({ key: 'remove-bbbb2222-x' })
-  expect(w.filled).toEqual([`Tell "${LONG}": `, `Stop and remove "${LONG}"`])
+  await w.clock.settle()
+  expect(w.filled).toEqual([`Tell "${LONG}": `])
+  expect(w.asked).toEqual([`PROD · Stop and remove "${LONG}" (bbbb2222, redcap-deploy-gcp, background)? Its conversation stays on disk.`])
+  expect(w.options).toEqual([['Cancel', 'Do it']])
+  expect(w.argv.some(a => a[0] === 'claude' && (a[1] === 'stop' || a[1] === 'rm'))).toBe(false)
+  expect(auditLines(w).map(l => [l.target, l.outcome])).toEqual([[LONG, 'declined']])
+  expect(await ui.find({ key: 'action' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Cancelled: nothing removed.' })).toBeDefined()
+  expect(w.logs).toEqual(['fleet: Cancelled: nothing removed.'])
   // Nothing in this fleet is stopped or finished: no "Remove stopped".
   expect(await ui.find({ key: 'remove-stopped' })).toBeUndefined()
   await ui.unmount()
@@ -540,16 +556,15 @@ test('a background session whose process is gone shows stopped everywhere; a sen
   // Message and Hand off are disabled: plain dim text, no Button to press. Open (primary), Rename and Remove stay.
   const keys = actions(await ui.findAll({ type: 'Button' })).filter(a => a[1] === 'ee211aa1-x').map(a => a[0])
   expect(keys).toEqual(['open', 'ren', 'remove'])
-  // Stopped: nothing to stop, so plain Remove, which fills the prompt for fleet_stop.
+  // Stopped: nothing to stop, so plain Remove. A click asks at once (no "Stop" in the question), and on yes removes it.
   expect((await ui.find({ key: 'remove-ee211aa1-x' }))?.props['label']).toBe('Remove')
   await ui.press({ key: 'remove-ee211aa1-x' })
-  expect(w.filled).toEqual(['Remove "Cloud Armor prod preview"'])
-  w.filled.length = 0
-  // fleet_stop on it: no "Stop" in the question for a session that isn't running; claude rm still runs.
-  const removed = String((await $.tool.call(fleetTool('fleet_stop', { target: 'ee211aa1' }))).result)
+  await w.clock.settle()
+  expect(w.filled).toEqual([])
   expect(w.asked.at(-1)).toBe('PROD · Remove "Cloud Armor prod preview" (ee211aa1, redcap-deploy-gcp, background) (already stopped)? Its conversation stays on disk.')
-  expect(removed).toBe('Removed "Cloud Armor prod preview" (ee211aa1).')
   expect(w.argv.filter(a => a[0] === 'claude' && a[1] === 'rm').map(a => a[2])).toEqual(['ee211aa1'])
+  expect(auditLines(w).at(-1)).toMatchObject({ action: 'stop', target: 'Cloud Armor prod preview', verdict: 'confirm', outcome: 'approved', by: 'user' })
+  expect((await ui.find({ type: 'Text', text: 'Removed "Cloud Armor prod preview" (ee211aa1).' }))?.props).toMatchObject({ color: 'success' })
   w.asked.length = 0
   expect((await ui.find({ key: 'open-ee211aa1-x' }))?.props['variant']).toBe('primary')
   expect((await ui.find({ type: 'Text', text: '[ Message ]' }))?.props).toMatchObject({ dimColor: true })
@@ -1081,7 +1096,7 @@ test('one that resumed after the question is skipped, not removed', async ($, on
   expect(removals(w)).toContain('rm ee211aa1')
 })
 
-test('the header shows Remove stopped (N) in red only when there are some, and it fills the prompt for one confirmed removal', async ($, on) => {
+test('the header shows Remove stopped (N) in red only when there are some, and a click opens its one confirmation at once', async ($, on) => {
   // N counts every stopped or finished background session; the worktree guard runs at removal (test-tree is in N).
   const w = removeWorld(on)
   await $.session.start(START)
@@ -1108,7 +1123,34 @@ test('the header shows Remove stopped (N) in red only when there are some, and i
   const ui = await $.ui.mount(paneAt(110))
   await refreshPane(ui)
   await ui.press({ key: 'remove-stopped' })
-  expect(w.filled).toEqual(['Remove the stopped sessions'])
-  expect(w.asked).toEqual([]) // the press only fills; the tool asks
+  await w.clock.settle()
+  expect(w.filled).toEqual([]) // never just the prompt
+  expect(w.asked.length).toBe(1)
+  expect(w.asked[0]?.startsWith('PROD · Remove 3 stopped or finished background sessions from the fleet?')).toBe(true)
+  expect(removals(w)).toEqual([]) // dismissed
+  expect(auditLines(w).map(l => l.outcome)).toEqual(['declined', 'declined', 'declined'])
+  expect(await ui.find({ type: 'Text', text: /^Cancelled: nothing removed\. Skipped 1: "test-tree"/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a click on Remove always asks, even where the policy would run a stop by itself; one dialog at a time', async ($, on) => {
+  const policy = { ...POLICY, mode: 'orchestrator', actions: { ...POLICY.actions, stop: 'auto' }, alwaysConfirm: [] }
+  const w = removeWorld(on, { answer: 'Do it', policy })
+  await $.session.start(START)
+  const ui = await $.ui.mount(paneAt(110))
+  await refreshPane(ui)
+  await ui.press({ key: 'row-f0f0aaaa-x' })
+  // A second click while the dialog is open does nothing: one question, one removal.
+  w.onAsk = () => void ui.press({ key: 'remove-f0f0aaaa-x' })
+  await ui.press({ key: 'remove-f0f0aaaa-x' })
+  await w.clock.settle()
+  expect(w.asked).toEqual(['Remove "test-old" (f0f0aaaa, plain, background) (already stopped)? Its conversation stays on disk.'])
+  expect(removals(w)).toEqual(['stop f0f0aaaa', 'rm f0f0aaaa'])
+  expect(auditLines(w)).toEqual([expect.objectContaining({ target: 'test-old', verdict: 'confirm', outcome: 'approved', by: 'user' })])
+  // The same policy lets the brain's own fleet_stop run without a question (unchanged): only the click forces one.
+  w.onAsk = undefined
+  const r = String((await $.tool.call(fleetTool('fleet_stop', { target: 'ee211aa1' }))).result)
+  expect(r).toBe('Removed "Cloud Armor prod preview" (ee211aa1).')
+  expect(w.asked.length).toBe(1)
   await ui.unmount()
 })
