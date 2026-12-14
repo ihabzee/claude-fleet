@@ -7,6 +7,10 @@ case "$1" in
   # out/attach-ok names the one real test-* session Open may attach (to try Open from the pane for real).
   attach) if [ -n "$2" ] && [ "$2" = "$(cat "$RIG/out/attach-ok" 2>/dev/null)" ]; then exec "$HOME/.local/bin/claude" "$@"; fi
     echo "pane rig: refused claude attach $2" >&2; exit 1 ;;
-  stop|rm|attach|respawn|kill|--bg|--background) echo "pane rig: refused claude $1" >&2; exit 1 ;;
+  # out/remove-ok names real throwaway test-* sessions (short ids, one per line) that stop and rm may act on, to try
+  # Remove and Remove stopped for real. Every other id is refused.
+  stop|rm) if [ -n "$2" ] && [ "$#" -eq 2 ] && grep -qxF -- "$2" "$RIG/out/remove-ok" 2>/dev/null; then exec "$HOME/.local/bin/claude" "$@" < /dev/null; fi
+    echo "pane rig: refused claude $1 $2" >&2; exit 1 ;;
+  attach|respawn|kill|--bg|--background) echo "pane rig: refused claude $1" >&2; exit 1 ;;
 esac
 exec "$HOME/.local/bin/claude" "$@"

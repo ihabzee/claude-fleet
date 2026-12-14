@@ -30,6 +30,8 @@ type World = {
   files: Map<string, string>; sent: unknown[]; asked: string[]; options: string[][]; argv: string[][]; store: Map<string, unknown>
   agents: unknown[]; filled: string[]; toasts: string[]; attachExit: number; opened: Record<string, unknown>[]
   clock: ReturnType<typeof mock.clock>
+  /** Runs while a question is open, before it is answered: what changes while the person reads it. */
+  onAsk?: () => void
 }
 
 function world(on: On, opts: { answer?: string; policy?: unknown; agents?: unknown[]; attachExit?: number; brainKind?: string } = {}): World {
@@ -112,6 +114,7 @@ function world(on: On, opts: { answer?: string; policy?: unknown; agents?: unkno
     const q = (e as unknown as { questions: { question: string; options: { label: string }[] }[] }).questions[0]!
     w.asked.push(q.question)
     w.options.push(q.options.map(o => o.label))
+    w.onAsk?.()
     if (opts.answer === undefined) return { deny: 'dismissed' } as never
     return { result: { questions: [q], answers: { [q.question]: opts.answer } } } as never
   })
@@ -293,7 +296,7 @@ const paneAt = (columns: number, bodyRows = 120) =>
   }) as never
 
 type Found = { key: string | undefined }
-const ACTION_KEY = /^(dismiss|read|open|msg|hand|ren|stop)-(.+)$/
+const ACTION_KEY = /^(dismiss|read|open|msg|hand|ren|remove)-(?!stopped$)(.+)$/
 /** The action bar's buttons, as [action, session id]. */
 const actions = (buttons: Found[]): string[][] =>
   buttons.flatMap(b => {
@@ -338,24 +341,28 @@ test('with 14 sessions the pane fits 24 to 200 columns: no line too wide, names 
   }
 })
 
-test('the list only selects: the bar alone holds actions, all for the selected session, one Stop, last', async ($, on) => {
+test('the list only selects: the bar alone holds actions, all for the selected session, one Remove, last', async ($, on) => {
   const w = world(on, { agents: FLEET14 })
   await $.session.start(START)
   const ui = await $.ui.mount(paneAt(110))
   // Nothing picked yet: the top of "Needs you" is selected.
   expect(actions(await ui.findAll({ type: 'Button' }))).toEqual([
-    ['open', 'aaaa1111-x'], ['msg', 'aaaa1111-x'], ['hand', 'aaaa1111-x'], ['ren', 'aaaa1111-x'], ['stop', 'aaaa1111-x'],
+    ['open', 'aaaa1111-x'], ['msg', 'aaaa1111-x'], ['hand', 'aaaa1111-x'], ['ren', 'aaaa1111-x'], ['remove', 'aaaa1111-x'],
   ])
   // Picking a row moves the whole bar to it and does nothing else.
   await ui.press({ key: 'row-bbbb2222-x' })
   expect(w.filled).toEqual([])
   const acts = actions(await ui.findAll({ type: 'Button' }))
   expect(acts.map(a => a[1])).toEqual(Array(5).fill('bbbb2222-x'))
-  expect(acts.map(a => a[0])).toEqual(['open', 'msg', 'hand', 'ren', 'stop'])
-  expect((await ui.find({ key: 'stop-bbbb2222-x' }))?.text).toBe('Stop')
+  expect(acts.map(a => a[0])).toEqual(['open', 'msg', 'hand', 'ren', 'remove'])
+  // A running session: the bar says it stops it too, in red.
+  expect((await ui.find({ key: 'remove-bbbb2222-x' }))?.props['label']).toBe('Stop & remove')
+  expect((await ui.find({ type: 'Text', text: 'Stop & remove' }))?.props).toMatchObject({ color: 'error' })
   await ui.press({ key: 'msg-bbbb2222-x' })
-  await ui.press({ key: 'stop-bbbb2222-x' })
-  expect(w.filled).toEqual([`Tell "${LONG}": `, `Stop "${LONG}"`])
+  await ui.press({ key: 'remove-bbbb2222-x' })
+  expect(w.filled).toEqual([`Tell "${LONG}": `, `Stop and remove "${LONG}"`])
+  // Nothing in this fleet is stopped or finished: no "Remove stopped".
+  expect(await ui.find({ key: 'remove-stopped' })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -423,8 +430,8 @@ test('a finished session is under Review with its whole result; Read is its one 
   const lines = (((await ui.find({ key: 'result' }))?.children ?? []) as unknown[]).map(allText)
   expect(lines.join(' ')).toBe(`Result: ${REVIEW_RESULT}`)
   for (const l of lines) expect(l.length).toBeLessThanOrEqual(80 - 4)
-  // Read in Open's place, primary; Open not shown; one row with Stop apart; Dismiss quiet on the title line.
-  expect(actions(await ui.findAll({ type: 'Button' })).map(a => a[0])).toEqual(['dismiss', 'read', 'msg', 'hand', 'ren', 'stop'])
+  // Read in Open's place, primary; Open not shown; one row with Remove apart; Dismiss quiet on the title line.
+  expect(actions(await ui.findAll({ type: 'Button' })).map(a => a[0])).toEqual(['dismiss', 'read', 'msg', 'hand', 'ren', 'remove'])
   expect((await ui.find({ key: 'read-dddd4444-x' }))?.props['variant']).toBe('primary')
   expect(await ui.find({ key: 'open-dddd4444-x' })).toBeUndefined()
   expect((await ui.find({ key: 'dismiss-dddd4444-x' }))?.props).toMatchObject({ plain: true, dimColor: true })
@@ -528,11 +535,22 @@ test('a background session whose process is gone shows stopped everywhere; a sen
   // The pane: status stopped in its own look, and the bar says Open resumes it and why Message and Hand off wait.
   const ui = await $.ui.mount(paneAt(110))
   await ui.press({ key: 'row-ee211aa1-x' })
-  expect((await ui.find({ type: 'Text', text: 'stopped' }))?.props).toMatchObject({ color: 'merged', italic: true })
+  expect((await ui.find({ type: 'Text', text: /^stopped$/ }))?.props).toMatchObject({ color: 'merged', italic: true })
   expect(await ui.find({ type: 'Text', text: /^Stopped: Open copies claude attach ee211aa1 to resume it in a new terminal tab/ })).toBeDefined()
-  // Message and Hand off are disabled: plain dim text, no Button to press. Open (primary), Rename and Stop stay.
+  // Message and Hand off are disabled: plain dim text, no Button to press. Open (primary), Rename and Remove stay.
   const keys = actions(await ui.findAll({ type: 'Button' })).filter(a => a[1] === 'ee211aa1-x').map(a => a[0])
-  expect(keys).toEqual(['open', 'ren', 'stop'])
+  expect(keys).toEqual(['open', 'ren', 'remove'])
+  // Stopped: nothing to stop, so plain Remove, which fills the prompt for fleet_stop.
+  expect((await ui.find({ key: 'remove-ee211aa1-x' }))?.props['label']).toBe('Remove')
+  await ui.press({ key: 'remove-ee211aa1-x' })
+  expect(w.filled).toEqual(['Remove "Cloud Armor prod preview"'])
+  w.filled.length = 0
+  // fleet_stop on it: no "Stop" in the question for a session that isn't running; claude rm still runs.
+  const removed = String((await $.tool.call(fleetTool('fleet_stop', { target: 'ee211aa1' }))).result)
+  expect(w.asked.at(-1)).toBe('PROD · Remove "Cloud Armor prod preview" (ee211aa1, redcap-deploy-gcp, background) (already stopped)? Its conversation stays on disk.')
+  expect(removed).toBe('Removed "Cloud Armor prod preview" (ee211aa1).')
+  expect(w.argv.filter(a => a[0] === 'claude' && a[1] === 'rm').map(a => a[2])).toEqual(['ee211aa1'])
+  w.asked.length = 0
   expect((await ui.find({ key: 'open-ee211aa1-x' }))?.props['variant']).toBe('primary')
   expect((await ui.find({ type: 'Text', text: '[ Message ]' }))?.props).toMatchObject({ dimColor: true })
   expect((await ui.find({ type: 'Text', text: '[ Hand off ]' }))?.props).toMatchObject({ dimColor: true })
@@ -910,7 +928,7 @@ test("fleet_stop guards and deletes only the worktree a session created, never o
     where: { cwd: tree, repoRoot: '/Users/me/fleet', branch: 'pane', worktree: tree },
   })
   const root = String((await $.tool.call(fleetTool('fleet_stop', { target: 'test-a' }))).result)
-  expect(root).toContain(`Refused: stopping "test-a" would remove its worktree ${tree}`)
+  expect(root).toContain(`Refused: removing "test-a" would delete its worktree ${tree}`)
 })
 
 test("the digest rides on a prompt only when the fleet changed since the brain last saw one, compact; /fleet digest is whole", async ($, on) => {
@@ -940,4 +958,157 @@ test("the digest rides on a prompt only when the fleet changed since the brain l
   // The person asks for it: the whole digest, idle names and all.
   const asked = (await $.command.run({ command: 'fleet', args: 'digest' } as never)) as { text?: string }
   expect(asked.text).toContain('PICD SOW')
+})
+
+// --- Remove stopped: the header's bulk removal (DECISIONS "Remove") -------------------------
+
+const TREE = '/Users/me/fleet/.claude/worktrees/old'
+const stoppedAgent = (id: string, name: string, cwd = '/Users/me/sandbox/plain') =>
+  ({ id, sessionId: `${id}-x`, name, kind: 'background', state: 'done', cwd, startedAt: NOW - 7_200_000 })
+/**
+ * Two stopped (one prod by name), one finished and still running, one stopped that still asks a question, one stopped
+ * at the root of a worktree whose git check fails (unsaved work, as far as the guard knows), one idle, plus AGENTS:
+ * a permission wait, a busy one, a window and the brain.
+ */
+const REMOVE_FLEET = [
+  ...AGENTS,
+  GONE,
+  stoppedAgent('f0f0aaaa', 'test-old'),
+  { id: 'dddd4444', sessionId: 'dddd4444-x', name: 'REDCap upgrade 15.2', kind: 'background', state: 'done', status: 'idle', pid: 21, cwd: '/Users/me/php/redcap', startedAt: NOW - 3_600_000 },
+  stoppedAgent('f1f1bbbb', 'test-asks'),
+  stoppedAgent('f2f2cccc', 'test-tree', TREE),
+  { id: 'f3f3dddd', sessionId: 'f3f3dddd-x', name: 'test-idle', kind: 'background', state: 'done', status: 'idle', pid: 22, cwd: '/Users/me/sandbox/plain', startedAt: NOW },
+]
+
+function removeWorld(on: On, opts: { answer?: string; policy?: unknown } = {}): World {
+  const w = world(on, { agents: REMOVE_FLEET, ...opts })
+  w.store.set('card:dddd4444-x', finishedCard())
+  w.store.set('card:f1f1bbbb-x', {
+    ...newCard('f1f1bbbb-x', 'background', { cwd: '/Users/me/sandbox/plain', repoRoot: null, branch: null, worktree: null }, '2026-12-07T20:00:00Z'),
+    needsMe: { reason: 'question', since: '2026-12-07T20:30:00Z', ask: 'Rename NOTE.txt?' },
+  })
+  w.store.set('card:f2f2cccc-x', {
+    ...newCard('f2f2cccc-x', 'background', { cwd: TREE, repoRoot: '/Users/me/fleet', branch: 'old', worktree: TREE }, '2026-12-07T20:00:00Z'),
+  })
+  w.store.set('renames', { 'f0f0aaaa-x': 'test-old' })
+  return w
+}
+
+const removals = (w: World) => w.argv.filter(a => a[0] === 'claude' && (a[1] === 'stop' || a[1] === 'rm')).map(a => `${a[1]} ${a[2]}`)
+
+test('Remove stopped asks once, naming each one and what it skips, then removes only stopped or finished ones, each logged', async ($, on) => {
+  const w = removeWorld(on, { answer: 'Do it' })
+  await $.session.start(START)
+  const r = String((await $.tool.call(fleetTool('fleet_remove_stopped'))).result)
+  // ONE question, Cancel first, PROD because one name is prod.
+  expect(w.asked.length).toBe(1)
+  expect(w.options).toEqual([['Cancel', 'Do it']])
+  const q = w.asked[0] ?? ''
+  // One session per line; skips in a few words (a worktree's file list would bury the names; the answer has it whole).
+  expect(q).toBe(
+    [
+      'PROD · Remove 3 stopped or finished background sessions from the fleet? Their conversations stay on disk.',
+      '• "Cloud Armor prod preview" (ee211aa1)',
+      '• "test-old" (f0f0aaaa)',
+      '• "REDCap upgrade 15.2" (dddd4444) (finished, still running: stopped first)',
+      'Skipped, not removed:',
+      '• "test-tree" (f2f2cccc): its worktree has unsaved work',
+    ].join('\n'),
+  )
+  // Never a permission wait, a question (even stopped), a busy one, an idle one, a window or the brain.
+  for (const name of ['test-a', LONG, 'Jen request', 'test-asks', 'test-idle', 'brain']) expect(q).not.toContain(`"${name}"`)
+  expect(removals(w)).toEqual(['stop ee211aa1', 'rm ee211aa1', 'stop f0f0aaaa', 'rm f0f0aaaa', 'stop dddd4444', 'rm dddd4444'])
+  expect(r).toContain('Removed 3: "Cloud Armor prod preview" (ee211aa1), "test-old" (f0f0aaaa), "REDCap upgrade 15.2" (dddd4444).')
+  expect(r).toContain(`Skipped 1: "test-tree" (f2f2cccc), its worktree ${TREE} has unsaved work: git status failed in ${TREE}.`)
+  // Cards and the fleet rename of the removed ones are gone; the skipped and the asking ones keep theirs.
+  expect(w.store.has('card:dddd4444-x')).toBe(false)
+  expect(w.store.get('renames')).toEqual({})
+  expect(w.store.has('card:f2f2cccc-x')).toBe(true)
+  expect(w.store.has('card:f1f1bbbb-x')).toBe(true)
+  // One audit line per removal, as a confirmed stop by the person; no payload text.
+  const lines = auditLines(w)
+  expect(lines.map(l => [l.target, l.action, l.verdict, l.outcome, l.by])).toEqual([
+    ['Cloud Armor prod preview', 'stop', 'confirm', 'approved', 'user'],
+    ['test-old', 'stop', 'confirm', 'approved', 'user'],
+    ['REDCap upgrade 15.2', 'stop', 'confirm', 'approved', 'user'],
+  ])
+  expect(lines.every(l => l.detail === 'Remove stopped')).toBe(true)
+  expect(lines[0]).toMatchObject({ isProd: true })
+})
+
+test('Remove stopped declined or dismissed removes nothing and logs each as declined; with nothing to remove it asks nothing', async ($, on) => {
+  const w = removeWorld(on) // the dialog is dismissed
+  await $.session.start(START)
+  const r = String((await $.tool.call(fleetTool('fleet_remove_stopped'))).result)
+  expect(r.startsWith('The person declined. Nothing was removed.')).toBe(true)
+  expect(removals(w)).toEqual([])
+  expect(auditLines(w).map(l => l.outcome)).toEqual(['declined', 'declined', 'declined'])
+  // A fleet with no stopped or finished background session: no question at all.
+  w.agents = AGENTS
+  const none = String((await $.tool.call(fleetTool('fleet_remove_stopped'))).result)
+  expect(none).toBe('No stopped or finished background sessions to remove.')
+  expect(w.asked.length).toBe(1)
+})
+
+test('Remove stopped goes through the policy: a denied target is skipped and logged denied; auto still asks', async ($, on) => {
+  const policy = { ...POLICY, mode: 'orchestrator', actions: { ...POLICY.actions, stop: 'auto' }, alwaysConfirm: [], targetPattern: '^test-' }
+  const w = removeWorld(on, { answer: 'Do it', policy })
+  await $.session.start(START)
+  const r = String((await $.tool.call(fleetTool('fleet_remove_stopped'))).result)
+  // Only test-old is left to remove: still one question, though the policy would let a stop run by itself.
+  expect(w.asked).toEqual([
+    expect.stringContaining('Remove 1 stopped or finished background session from the fleet? Its conversation stays on disk.\n• "test-old" (f0f0aaaa)\n') as unknown as string,
+  ])
+  expect(w.asked[0]).toContain('\n• "Cloud Armor prod preview" (ee211aa1): refused by policy')
+  expect(r).toContain('"Cloud Armor prod preview" (ee211aa1), refused by policy: "Cloud Armor prod preview" is outside targetPattern ^test-')
+  expect(removals(w)).toEqual(['stop f0f0aaaa', 'rm f0f0aaaa'])
+  expect(r).toContain('Removed 1: "test-old" (f0f0aaaa).')
+  const lines = auditLines(w)
+  expect(lines.filter(l => l.outcome === 'denied').map(l => l.target)).toEqual(['Cloud Armor prod preview', 'REDCap upgrade 15.2'])
+  expect(lines.filter(l => l.outcome === 'approved').map(l => l.target)).toEqual(['test-old'])
+})
+
+test('one that resumed after the question is skipped, not removed', async ($, on) => {
+  const w = removeWorld(on, { answer: 'Do it' })
+  // While the person reads the question, test-old is resumed (it has a process again).
+  w.onAsk = () => {
+    w.agents = REMOVE_FLEET.map(a => (a.sessionId === 'f0f0aaaa-x' ? { ...a, status: 'busy', pid: 30, state: 'working' } : a))
+  }
+  await $.session.start(START)
+  const r = String((await $.tool.call(fleetTool('fleet_remove_stopped'))).result)
+  expect(removals(w)).not.toContain('rm f0f0aaaa')
+  expect(r).toContain('"test-old" (f0f0aaaa), it resumed or asks for you since the question')
+  expect(removals(w)).toContain('rm ee211aa1')
+})
+
+test('the header shows Remove stopped (N) in red only when there are some, and it fills the prompt for one confirmed removal', async ($, on) => {
+  // N counts every stopped or finished background session; the worktree guard runs at removal (test-tree is in N).
+  const w = removeWorld(on)
+  await $.session.start(START)
+  for (const columns of [24, 30, 42, 62, 82, 110, 144, 200]) {
+    const ui = await $.ui.mount(paneAt(columns))
+    const button = await ui.find({ key: 'remove-stopped' })
+    expect(button?.props['label']).toBe('Remove stopped (4)')
+    expect((await ui.find({ type: 'Text', text: 'Remove stopped (4)' }))?.props).toMatchObject({ color: 'error' })
+    for (const t of await ui.findAll({ type: 'Text' })) for (const line of t.text.split('\n')) expect(line.length).toBeLessThanOrEqual(columns)
+    await ui.unmount()
+  }
+  // The person's fleet: ten or more stopped. At the narrowest dock the label still fits.
+  w.agents = [...REMOVE_FLEET, ...Array.from({ length: 8 }, (_, i) => stoppedAgent(`f9f9000${i}`, `test-gone-${i}`))]
+  const narrow = await $.ui.mount(paneAt(24))
+  await refreshPane(narrow)
+  const label = String((await narrow.find({ key: 'remove-stopped' }))?.props['label'])
+  expect(label).toBe('Remove 12 stopped')
+  expect(label.length + 4).toBeLessThanOrEqual(24 - 2)
+  await narrow.unmount()
+  const wide = await $.ui.mount(paneAt(110))
+  expect((await wide.find({ key: 'remove-stopped' }))?.props['label']).toBe('Remove stopped (12)')
+  await wide.unmount()
+  w.agents = REMOVE_FLEET
+  const ui = await $.ui.mount(paneAt(110))
+  await refreshPane(ui)
+  await ui.press({ key: 'remove-stopped' })
+  expect(w.filled).toEqual(['Remove the stopped sessions'])
+  expect(w.asked).toEqual([]) // the press only fills; the tool asks
+  await ui.unmount()
 })

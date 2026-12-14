@@ -596,3 +596,16 @@ Verified: register tests for the reminder (once, then not; again after an update
 notice's prompt; a new card after `/clear`), a mounted test for the digest (rides once, skipped when unchanged,
 again after a change, whole on `/fleet digest`), and unit tests for the compact line and the fingerprint. The
 reminder and digest tests fail on main.
+
+## Remove: the bar's Remove, and "Remove stopped (N)" (2026-12-14)
+
+Record: [decisions/remove.md](decisions/remove.md). The bar's `Stop` is now **Remove**. On a running session it reads
+**Stop & remove** when that label costs the bar no extra line. It works on stopped sessions, with a question that
+fits them. The header gains a red **Remove stopped (N)**, hidden at 0, on its own line when the pane is narrow. It
+fills the prompt for `fleet_remove_stopped`, which removes every stopped or finished background session after **one**
+confirmation naming them. Never one that works, asks or is a window. Each goes through `decide` as `stop` (a denied
+one is skipped and logged) and the worktree guard (unsaved work is skipped and named). It is always confirmed, each is
+re-checked before it goes, and there is one audit line per session. The bar's one-row widths change from 59/62 to
+61/64 (`Remove`) and 68/71 (`Stop & remove`), superseding the figures in "Review" above. Verified with real
+removals in the pane rig.
+

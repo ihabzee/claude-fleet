@@ -16,6 +16,7 @@ import {
   markSeen,
   migrateList,
   migrateRun,
+  removeStopped,
   rename,
   send,
   listAgents,
@@ -24,7 +25,7 @@ import {
   type Brain,
 } from './brain'
 import { paneHeader, paneRows, resolveTarget, selfLine } from './fleet'
-import { BAR_BORDER, BAR_CHROME, barHeight, barText, BUTTON_GAP, DISMISS, FOCUS_GAP, FOCUS_HEADER_BUTTONS, PREVIEW_HEADING, PREVIEW_LABEL, REACH_NOTE_MS, SCROLL_MARKS, ensureVisible, focusLayout, itemHeight, listItems, maxOffset, previewLines, previewRows, reachNote, scrollStep, windowCount, STOPPED_STYLE, disabledActions, HEADER_BUTTONS, REVIEW_HINT, STOP, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
+import { BAR_BORDER, BAR_CHROME, barHeight, barText, BUTTON_GAP, DISMISS, FOCUS_GAP, headerRows, PREVIEW_HEADING, PREVIEW_LABEL, REACH_NOTE_MS, SCROLL_MARKS, ensureVisible, focusLayout, itemHeight, listItems, maxOffset, previewLines, previewRows, reachNote, scrollStep, windowCount, STOPPED_STYLE, disabledActions, headerLayout, REVIEW_HINT, REMOVE, removeLabel, removeStoppedLabel, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
 import { emptyThread, envelopeSender, filterLine, isOwnPrompt, isShown, parseThread, senderId, SHOW_ALL, tagTurn, type Sender, type Thread } from './thread'
 
 export const PANE = 'fleet'
@@ -77,8 +78,15 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'fleet_stop',
-    description: 'Stop and remove a background session (its conversation stays on disk). Refuses when its worktree has work that would be lost. Always confirmed.',
+    description:
+      'Remove a background session from the fleet: stops it if it runs, then removes it (its conversation stays on disk). Works on stopped sessions too. The pane\'s Remove / Stop & remove fills `Remove "<name>"` or `Stop and remove "<name>"`. Refuses when its worktree has work that would be lost. Always confirmed.',
     inputSchema: { type: 'object', properties: { target: str('Exact session name or id') }, required: ['target'] },
+  },
+  {
+    name: 'fleet_remove_stopped',
+    description:
+      'Remove every stopped or finished background session from the fleet in one go, after ONE confirmation that names them all. Never touches working, waiting (needs-you) or interactive sessions; skips any whose worktree has unsaved work and names it. Call it only when the person asks (the pane\'s "Remove stopped (N)" fills "Remove the stopped sessions"). Each removal is logged.',
+    inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'fleet_rename',
@@ -192,6 +200,8 @@ async function runTool($: EngineInterface, b: Brain, tool: string, input: Record
     }
     case 'fleet_stop':
       return stop($, b, s('target'))
+    case 'fleet_remove_stopped':
+      return removeStopped($, b)
     case 'fleet_rename':
       return rename($, b, s('target'), s('name'))
     case 'fleet_handoff':
@@ -658,7 +668,7 @@ export function registerBrain(on: On): void {
       }
       const isWindow = r.kind === 'interactive'
       const actions = actionsFor(r)
-      const layout = barLayout(width, barTail(r.kind), actions)
+      const layout = barLayout(width, barTail(r, width), actions)
       const press: Record<string, () => Promise<unknown>> = {
         // Not awaited: the attach lasts as long as the person stays there, and the engine gives a press 10 s
         // ("ui.press: fleet did not answer within 10000ms", seen in the rig). The work goes on after the press.
@@ -693,8 +703,12 @@ export function registerBrain(on: On): void {
           {clip(WINDOW_NOTE, width - BAR_CHROME)}
         </Text>
       ) : (
-        <Button key={`${STOP.id}-${r.sessionId}`} label={STOP.label} onPress={() => fill($, `Stop "${r.name}"`)}>
-          <Text color="error">{STOP.label}</Text>
+        <Button
+          key={`${REMOVE.id}-${r.sessionId}`}
+          label={removeLabel(r, width)}
+          onPress={() => fill($, `${r.isStopped ? 'Remove' : 'Stop and remove'} "${r.name}"`)}
+        >
+          <Text color="error">{removeLabel(r, width)}</Text>
         </Button>
       )
       const isReview = r.needsReason === 'finished'
@@ -758,23 +772,38 @@ export function registerBrain(on: On): void {
       )
     }
 
-    const headerView = (width: number) => (
-      <Box key="header" flexDirection={header.length + HEADER_BUTTONS <= width ? 'row' : 'column'} justifyContent="space-between" columnGap={2}>
-        <Text bold>{clip(header, width)}</Text>
-        <Box columnGap={BUTTON_GAP}>
-          {!isFocus && <Button key="focus" label="Focus" onPress={() => openFocus($)} />}
-          <Button key="new" label="New" onPress={() => fill($, 'Start a session in ~/ about ')} />
-          <Button
-            key="group"
-            label={`Group: ${group}`}
-            onPress={async () => {
-              await update($, groupRef, g => (g === 'project' ? 'status' : 'project'))
-              await refresh($)
-            }}
-          />
+    // "Remove stopped (N)": red, set apart after the others, on its own line when the pane is too narrow for both.
+    const removable = rows.filter(r => r.isRemovable === true).length
+    const headerView = (width: number) => {
+      const hl = headerLayout(header.length, width, isFocus, removable)
+      const stoppedLabel = removeStoppedLabel(removable, width)
+      const removeButton =
+        removable === 0 ? null : (
+          <Button key="remove-stopped" label={stoppedLabel} onPress={() => fill($, 'Remove the stopped sessions')}>
+            <Text color="error">{stoppedLabel}</Text>
+          </Button>
+        )
+      return (
+        <Box key="header" flexDirection={hl.inline ? 'row' : 'column'} justifyContent="space-between" columnGap={2}>
+          <Text bold>{clip(header, width)}</Text>
+          <Box flexDirection={hl.removeOwnLine ? 'column' : 'row'} columnGap={STOP_GAP}>
+            <Box columnGap={BUTTON_GAP}>
+              {!isFocus && <Button key="focus" label="Focus" onPress={() => openFocus($)} />}
+              <Button key="new" label="New" onPress={() => fill($, 'Start a session in ~/ about ')} />
+              <Button
+                key="group"
+                label={`Group: ${group}`}
+                onPress={async () => {
+                  await update($, groupRef, g => (g === 'project' ? 'status' : 'project'))
+                  await refresh($)
+                }}
+              />
+            </Box>
+            {removeButton}
+          </Box>
         </Box>
-      </Box>
-    )
+      )
+    }
     // The line under the docked header: how to filter, or what the conversation is filtered to and how to undo it.
     const filterView = (width: number) => {
       if (rows.length === 0 && filter.sessionId === '') return null
@@ -897,7 +926,7 @@ export function registerBrain(on: On): void {
     if (isFocus) {
       const layout = focusLayout(e.props.bodyColumns ?? 80)
       const bodyRows = e.props.scroll?.bodyRows ?? 40
-      const chrome = (w: number) => (header.length + FOCUS_HEADER_BUTTONS <= w ? 1 : 2) + (self === '' ? 0 : 3)
+      const chrome = (w: number) => headerRows(headerLayout(header.length, w, true, removable)) + (self === '' ? 0 : 3)
       if (!layout.columns) {
         const w = layout.width
         return (
@@ -923,10 +952,9 @@ export function registerBrain(on: On): void {
     // Docked: the same list window, so its marks count sessions (a scrolling Box's own mark counts lines), sized to the
     // rows the header, the filter line and the bar leave.
     const bodyRows = e.props.scroll?.bodyRows ?? 40
-    const headerRows = header.length + HEADER_BUTTONS <= width ? 1 : 2
     const note = target === null ? '' : noteFor(target)
     const noteLines = note === '' ? 1 : wrapText(note, width - BAR_CHROME, 2).length
-    const used = headerRows + filterRows(width) + (self === '' ? 0 : 3) + (rows.length > 0 ? barHeight(target, width, false, noteLines) : 0)
+    const used = headerRows(headerLayout(header.length, width, false, removable)) + filterRows(width) + (self === '' ? 0 : 3) + (rows.length > 0 ? barHeight(target, width, false, noteLines) : 0)
     return (
       <Box flexDirection="column" width={width}>
         {headerView(width)}

@@ -4,8 +4,8 @@ import type { PaneRow } from '../types'
 import { clip } from './card'
 
 /**
- * The action bar's buttons, in order. Stop comes last and stands apart (DECISIONS: pane rows). Widths are what the
- * terminal draws: `[ label ]`.
+ * The action bar's buttons, in order. Remove comes last and stands apart (DECISIONS: pane rows, Remove). Widths are
+ * what the terminal draws: `[ label ]`.
  */
 export const ACTIONS = [
   { id: 'open', label: 'Open' },
@@ -13,7 +13,11 @@ export const ACTIONS = [
   { id: 'hand', label: 'Hand off' },
   { id: 'ren', label: 'Rename' },
 ] as const
-export const STOP = { id: 'stop', label: 'Stop' } as const
+/**
+ * The bar's last button: it takes the session out of the fleet (`claude stop` when it runs, then `claude rm`).
+ * `Stop & remove` on a running session when that label costs the bar no extra line, else `Remove` (removeLabel).
+ */
+export const REMOVE = { id: 'remove', label: 'Remove', long: 'Stop & remove' } as const
 /**
  * For a finished session (the Review group), in Open's place: switches this terminal to it, so its whole last reply
  * is there to read in the real transcript, and marks it seen once the person comes back. Open would do the same
@@ -29,12 +33,12 @@ export type Action = { readonly id: string; readonly label: string }
 export const primaryAction = (r: Pick<PaneRow, 'needsReason'>): string => (r.needsReason === 'finished' ? READ.id : 'open')
 
 /**
- * The bar's frame: one neutral selection colour in every state. Red is for Stop and danger only; how much a session
+ * The bar's frame: one neutral selection colour in every state. Red is for Remove and danger only; how much a session
  * needs you shows on its name (red, yellow, blue), never on the frame around the selection.
  */
 export const BAR_BORDER = 'suggestion'
 
-/** The bar's buttons for a row, Stop aside: a finished one has Read where the others have Open. */
+/** The bar's buttons for a row, Remove aside: a finished one has Read where the others have Open. */
 export const actionsFor = (r: Pick<PaneRow, 'needsReason'>): readonly Action[] =>
   r.needsReason === 'finished' ? ACTIONS.map(a => (a.id === 'open' ? READ : a)) : ACTIONS
 
@@ -45,14 +49,14 @@ export const actionsFor = (r: Pick<PaneRow, 'needsReason'>): readonly Action[] =
  */
 export const MIN_WIDTH = 22
 export const MAX_WIDTH = 120
-/** The dock width the pane asks for: a Review bar (Seen and the four, Stop apart) on one roomy row, plus margins. */
+/** The dock width the pane asks for: a bar (the four, `Stop & remove` apart) on one roomy row, plus margins. */
 export const WANTED_COLUMNS = 80
 export const contentWidth = (bodyColumns: number): number => Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, bodyColumns - 2))
 
 /**
  * Cells between two buttons of the bar: 2 when the whole bar fits on one row so, else 1 (still a clear gap: the
  * misclicks came from `][` with none) to keep one row; the bar wraps only when even that doesn't fit. STOP_GAP is the
- * least between the last button and Stop, which the row pushes to its right edge.
+ * least between the last button and Remove, which the row pushes to its right edge.
  */
 export const BUTTON_GAP = 2
 export const TIGHT_GAP = 1
@@ -72,12 +76,37 @@ export const HEADER_BUTTONS = 2 + buttonWidth('Focus') + BUTTON_GAP + buttonWidt
 export const FOCUS_HEADER_BUTTONS = 2 + buttonWidth('New') + BUTTON_GAP + buttonWidth('Group: project')
 
 /**
- * The bar's buttons as drawn lines and the gap between them: one row with Stop when it fits (roomy, else tight);
- * otherwise as many as fit per line at the roomy gap, Stop on the last line when it fits there, else its own.
+ * The header's bulk action: removes every stopped or finished background session, after one confirmation.
+ * `Remove stopped (N)`, or `Remove N stopped` (two cells less) where that doesn't fit the pane: at N >= 10 the
+ * dock's narrowest width (22) is one cell short of `[ Remove stopped (10) ]`.
+ */
+export function removeStoppedLabel(n: number, width = Infinity): string {
+  const full = `Remove stopped (${n})`
+  return buttonWidth(full) <= width ? full : `Remove ${n} stopped`
+}
+
+/**
+ * The header's lines at this width (DECISIONS "Remove"): `inline`, the buttons beside the count; `removeOwnLine`,
+ * "Remove stopped (N)" on a line of its own under the other buttons rather than past the pane's edge. It stands STOP_GAP
+ * apart from them, as Remove does in the bar. `removable` 0 draws no such button.
+ */
+export function headerLayout(headerLength: number, width: number, isFocus: boolean, removable: number): { inline: boolean; removeOwnLine: boolean } {
+  const others = (isFocus ? FOCUS_HEADER_BUTTONS : HEADER_BUTTONS) - 2
+  const remove = removable === 0 ? 0 : STOP_GAP + buttonWidth(removeStoppedLabel(removable, width))
+  if (headerLength + 2 + others + remove <= width) return { inline: true, removeOwnLine: false }
+  return { inline: false, removeOwnLine: remove > 0 && others + remove > width }
+}
+
+/** The rows the header takes as headerLayout lays it out: the count, the buttons, Remove stopped's own line. */
+export const headerRows = (l: { inline: boolean; removeOwnLine: boolean }): number => (l.inline ? 1 : l.removeOwnLine ? 3 : 2)
+
+/**
+ * The bar's buttons as drawn lines and the gap between them: one row with Remove when it fits (roomy, else tight);
+ * otherwise as many as fit per line at the roomy gap, Remove on the last line when it fits there, else its own.
  */
 export type BarLayout = { lines: string[][]; stopOwnLine: boolean; gap: number }
 
-/** `tail`: the width of what ends the bar (Stop, or the note an interactive row has in its place), 0 for none. */
+/** `tail`: the width of what ends the bar (Remove, or the note an interactive row has in its place), 0 for none. */
 export function barLayout(paneWidth: number, tail: number, actions: readonly Action[] = ACTIONS): BarLayout {
   const inner = paneWidth - BAR_CHROME
   const ids = actions.map(a => a.id)
@@ -105,18 +134,33 @@ export function barLayout(paneWidth: number, tail: number, actions: readonly Act
   return { lines, stopOwnLine: used + STOP_GAP + end > inner, gap: BUTTON_GAP }
 }
 
-/** The width a bar line takes as drawn, with `tail` (Stop or its note) when it sits on that line. */
+/** The width a bar line takes as drawn, with `tail` (Remove or its note) when it sits on that line. */
 export function barLineWidth(ids: readonly string[], tail = 0, gap = BUTTON_GAP): number {
   const widths = ids.map(id => buttonWidth([READ, ...ACTIONS].find(a => a.id === id)?.label ?? ''))
   const base = widths.reduce((s, w) => s + w, 0) + gap * Math.max(0, widths.length - 1)
   return tail === 0 ? base : base + STOP_GAP + tail
 }
 
-/** What an interactive session's bar shows where Stop would be: the brain can't stop a Terminal window. */
+/** What an interactive session's bar shows where Remove would be: the brain can't stop a Terminal window. */
 export const WINDOW_NOTE = 'close its window to stop'
 
-/** The width of what ends the bar for this row. */
-export const barTail = (kind: PaneRow['kind']): number => (kind === 'background' ? buttonWidth(STOP.label) : WINDOW_NOTE.length)
+const barLines = (b: BarLayout): number => b.lines.length + (b.stopOwnLine ? 1 : 0)
+
+/**
+ * Remove's label for this row at this width: `Remove` on a stopped session (nothing to stop), and on a running one
+ * `Stop & remove`, so it reads as more than a stop, unless that label would cost the bar a line `Remove` doesn't.
+ */
+export function removeLabel(r: Pick<PaneRow, 'isStopped' | 'needsReason'>, paneWidth: number): string {
+  if (r.isStopped) return REMOVE.label
+  const actions = actionsFor(r)
+  const long = barLayout(paneWidth, buttonWidth(REMOVE.long), actions)
+  const short = barLayout(paneWidth, buttonWidth(REMOVE.label), actions)
+  return barLines(long) === barLines(short) ? REMOVE.long : REMOVE.label
+}
+
+/** The width of what ends the bar for this row: its Remove button, or a window's note. */
+export const barTail = (r: Pick<PaneRow, 'kind' | 'isStopped' | 'needsReason'>, paneWidth: number): number =>
+  r.kind === 'background' ? buttonWidth(removeLabel(r, paneWidth)) : WINDOW_NOTE.length
 
 /**
  * The selection after a refresh, by session id, never by position: unset (the pane never had one) takes the top
@@ -138,8 +182,11 @@ export function listRows(rows: readonly PaneRow[]): number {
   return rows.length === 0 ? 1 : groups * 2 + rows.length * 2 + (rows.length - groups)
 }
 
-/** The bar's rows at this width: border 2, title, up to RESULT_LINES of result, hint, the button lines, Stop's own line. */
-export function barRows(paneWidth: number, tail = buttonWidth(STOP.label)): number {
+/**
+ * The bar's rows at this width: border 2, title, up to RESULT_LINES of result, hint, the button lines, Remove's own
+ * line. The default tail is the longest Remove label: the most a background row's bar can take.
+ */
+export function barRows(paneWidth: number, tail = buttonWidth(REMOVE.long)): number {
   const b = barLayout(paneWidth, tail)
   return 4 + RESULT_LINES + b.lines.length + (b.stopOwnLine ? 1 : 0)
 }
@@ -390,14 +437,14 @@ export function previewRows(r: PaneRow | null, width: number, noteLines = 1): nu
 
 /**
  * The bar's rows as drawn: its border, its title line (docked; under the preview only a Review item's Dismiss), its
- * text lines (barText), the hint (or what Open just did, `noteLines`), the button lines and Stop's own line. What the list
+ * text lines (barText), the hint (or what Open just did, `noteLines`), the button lines and Remove's own line. What the list
  * window has to leave it.
  */
 export function barHeight(r: PaneRow | null, width: number, inPreview: boolean, noteLines = 1): number {
   if (r === null) return 3
   const title = inPreview ? (r.needsReason === 'finished' ? 1 : 0) : 1
   const text = barText(r) === '' ? 0 : wrapText(barText(r), width - BAR_CHROME).length
-  const layout = barLayout(width, barTail(r.kind), actionsFor(r))
+  const layout = barLayout(width, barTail(r, width), actionsFor(r))
   return 2 + title + text + noteLines + layout.lines.length + (layout.stopOwnLine ? 1 : 0)
 }
 
