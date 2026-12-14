@@ -776,10 +776,11 @@ export function registerBrain(on: On): void {
     const removable = rows.filter(r => r.isRemovable === true).length
     const headerView = (width: number) => {
       const hl = headerLayout(header.length, width, isFocus, removable)
+      const stoppedLabel = removeStoppedLabel(removable, width)
       const removeButton =
         removable === 0 ? null : (
-          <Button key="remove-stopped" label={removeStoppedLabel(removable)} onPress={() => fill($, 'Remove the stopped sessions')}>
-            <Text color="error">{removeStoppedLabel(removable)}</Text>
+          <Button key="remove-stopped" label={stoppedLabel} onPress={() => fill($, 'Remove the stopped sessions')}>
+            <Text color="error">{stoppedLabel}</Text>
           </Button>
         )
       return (

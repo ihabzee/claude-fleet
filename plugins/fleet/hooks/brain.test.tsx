@@ -1004,12 +1004,17 @@ test('Remove stopped asks once, naming each one and what it skips, then removes 
   expect(w.asked.length).toBe(1)
   expect(w.options).toEqual([['Cancel', 'Do it']])
   const q = w.asked[0] ?? ''
-  expect(q.startsWith('PROD · Remove 3 stopped or finished background sessions from the fleet? ')).toBe(true)
-  for (const name of ['"Cloud Armor prod preview" (ee211aa1)', '"test-old" (f0f0aaaa)', '"REDCap upgrade 15.2" (dddd4444) (finished, still running: stopped first)']) {
-    expect(q).toContain(name)
-  }
-  // Skips in a few words: a worktree's file list would bury the names (the answer has it whole).
-  expect(q.endsWith('Their conversations stay on disk. Skipped, not removed: "test-tree" (f2f2cccc): its worktree has unsaved work.')).toBe(true)
+  // One session per line; skips in a few words (a worktree's file list would bury the names; the answer has it whole).
+  expect(q).toBe(
+    [
+      'PROD · Remove 3 stopped or finished background sessions from the fleet? Their conversations stay on disk.',
+      '• "Cloud Armor prod preview" (ee211aa1)',
+      '• "test-old" (f0f0aaaa)',
+      '• "REDCap upgrade 15.2" (dddd4444) (finished, still running: stopped first)',
+      'Skipped, not removed:',
+      '• "test-tree" (f2f2cccc): its worktree has unsaved work',
+    ].join('\n'),
+  )
   // Never a permission wait, a question (even stopped), a busy one, an idle one, a window or the brain.
   for (const name of ['test-a', LONG, 'Jen request', 'test-asks', 'test-idle', 'brain']) expect(q).not.toContain(`"${name}"`)
   expect(removals(w)).toEqual(['stop ee211aa1', 'rm ee211aa1', 'stop f0f0aaaa', 'rm f0f0aaaa', 'stop dddd4444', 'rm dddd4444'])
@@ -1052,9 +1057,9 @@ test('Remove stopped goes through the policy: a denied target is skipped and log
   const r = String((await $.tool.call(fleetTool('fleet_remove_stopped'))).result)
   // Only test-old is left to remove: still one question, though the policy would let a stop run by itself.
   expect(w.asked).toEqual([
-    expect.stringContaining('Remove 1 stopped or finished background session from the fleet? "test-old" (f0f0aaaa). Its conversation stays on disk.') as unknown as string,
+    expect.stringContaining('Remove 1 stopped or finished background session from the fleet? Its conversation stays on disk.\n• "test-old" (f0f0aaaa)\n') as unknown as string,
   ])
-  expect(w.asked[0]).toContain('"Cloud Armor prod preview" (ee211aa1): refused by policy')
+  expect(w.asked[0]).toContain('\n• "Cloud Armor prod preview" (ee211aa1): refused by policy')
   expect(r).toContain('"Cloud Armor prod preview" (ee211aa1), refused by policy: "Cloud Armor prod preview" is outside targetPattern ^test-')
   expect(removals(w)).toEqual(['stop f0f0aaaa', 'rm f0f0aaaa'])
   expect(r).toContain('Removed 1: "test-old" (f0f0aaaa).')
@@ -1088,7 +1093,20 @@ test('the header shows Remove stopped (N) in red only when there are some, and i
     for (const t of await ui.findAll({ type: 'Text' })) for (const line of t.text.split('\n')) expect(line.length).toBeLessThanOrEqual(columns)
     await ui.unmount()
   }
+  // The person's fleet: ten or more stopped. At the narrowest dock the label still fits.
+  w.agents = [...REMOVE_FLEET, ...Array.from({ length: 8 }, (_, i) => stoppedAgent(`f9f9000${i}`, `test-gone-${i}`))]
+  const narrow = await $.ui.mount(paneAt(24))
+  await refreshPane(narrow)
+  const label = String((await narrow.find({ key: 'remove-stopped' }))?.props['label'])
+  expect(label).toBe('Remove 12 stopped')
+  expect(label.length + 4).toBeLessThanOrEqual(24 - 2)
+  await narrow.unmount()
+  const wide = await $.ui.mount(paneAt(110))
+  expect((await wide.find({ key: 'remove-stopped' }))?.props['label']).toBe('Remove stopped (12)')
+  await wide.unmount()
+  w.agents = REMOVE_FLEET
   const ui = await $.ui.mount(paneAt(110))
+  await refreshPane(ui)
   await ui.press({ key: 'remove-stopped' })
   expect(w.filled).toEqual(['Remove the stopped sessions'])
   expect(w.asked).toEqual([]) // the press only fills; the tool asks

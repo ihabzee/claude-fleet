@@ -137,6 +137,10 @@ test('the header puts Remove stopped (N) beside the others when it fits, else un
   expect(headerRows({ inline: false, removeOwnLine: true })).toBe(3)
   // The focus view has no Focus button, so it fits sooner.
   expect(headerLayout(header.length, 59, true, 10).removeOwnLine).toBe(false)
+  // The person's fleet has 10+ stopped: at the narrowest dock the label drops its brackets and still fits.
+  expect(removeStoppedLabel(10, 23)).toBe('Remove stopped (10)')
+  expect(removeStoppedLabel(10, MIN_WIDTH)).toBe('Remove 10 stopped')
+  for (const n of [1, 9, 10, 99, 100]) expect(buttonWidth(removeStoppedLabel(n, MIN_WIDTH))).toBeLessThanOrEqual(MIN_WIDTH)
 })
 
 test('the bar frame is one neutral colour in every state; the primary button is Read for Review, else Open', () => {

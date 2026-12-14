@@ -42,7 +42,10 @@ way to clear stopped sessions but one at a time.
   when stopped**, since its ask is still open), and either stopped (process gone) or finished (in Review). A finish
   marked Seen is idle again, so it counts only once it stops. The brain is never listed. N includes a session whose
   worktree has unsaved work: git is read only when removing, and that one is named as skipped then.
-- **Hidden at N = 0.** In red (`error`), after the other header buttons and STOP_GAP (3) apart from them. When the
+- **Hidden at N = 0.** The person's fleet usually has 10 or more (idle background sessions stop after about an hour;
+  "Lighter context" saw `10 stopped`), so a double-digit N is the normal case, and the one confirmation is the
+  safeguard. Where `[ Remove stopped (10) ]` (23 cells) is wider than the pane (the dock's floor is 22), it reads
+  `Remove 10 stopped`. In red (`error`), after the other header buttons and STOP_GAP (3) apart from them. When the
   count and buttons don't fit on one line the buttons go under the count (as before). When the buttons and it don't
   fit either, it takes a line of its own (`headerLayout`, `headerRows`); the list window leaves room for it.
 - **It fills the prompt** with `Remove the stopped sessions`, like every other acting button (DECISIONS "Pane rows":
@@ -58,9 +61,10 @@ way to clear stopped sessions but one at a time.
 3. For each, the worktree guard (`worktreeGuard`: only a worktree the session created, DECISIONS "Stop"). Unsaved work
    means skipped ("its worktree has unsaved work"), not logged, as fleet_stop's refusal isn't.
 4. Nothing left: say so, no dialog (and no dialog at all when nothing is stopped or finished).
-5. **One** `$.ui.ask`: Cancel first, only the exact `Do it` counts. It names each one (`"name" (id)`, with `(finished,
-   still running: stopped first)` or `, with its clean worktree <path>` when that applies), then
-   `Skipped, not removed: "name" (id): <a few words>; …`. `PROD · ` and the PROD header when any target is prod.
+5. **One** `$.ui.ask`: Cancel first, only the exact `Do it` counts. One session per line (the dialog keeps line
+   breaks): `• "name" (id)`, with `(finished, still running: stopped first)` or `, with its clean worktree <path>` when
+   that applies, then `Skipped, not removed:` and `• "name" (id): <a few words>` each. `PROD · ` and the PROD header
+   when any target is prod.
    **Always asked**, even where the policy would let a single stop run by itself: it removes many at once.
 6. Declined or dismissed: one `declined` line each, nothing run. Yes: each is **checked again** against a fresh list
    (one resumed or asking since the question, or no longer listed, is skipped), then `claude stop` + `claude rm`, its
@@ -76,6 +80,8 @@ Thread tagging (decisions/filter.md rule 3) isn't extended: the sessions a bulk 
 | --- | --- |
 | First build's question gave each skip its whole reason: a worktree's file list and commit made the dialog 7 lines and buried the names ([shot](../pane/remove-stopped-ask-first.png)) | The question gives a few words per skip; the tool's answer, which the brain reads, keeps the whole reason |
 | "Their conversations stay on disk" for one session | `Its conversation stays` for one |
+| Names in one paragraph, separated by `;`, read as a wall at the person's usual 10+ ([one name](../pane/remove-stopped-ask.png) looked fine) | One per line; with 10 ([shot](../pane/remove-stopped-ask-many.png)) it reads as a list |
+| At N >= 10 the header button was one cell wider than the narrowest dock | `Remove N stopped` there |
 | The prompt showed `Remove "test-rm3"` and `commit the test-rm3 worktree changes` after removals | Claude Code's own dim prompt suggestions (`ESC[2m`), not fleet: nothing was filled or sent |
 | `claude rm` of a session at the root of a worktree it didn't create (test-rm3, at this branch's worktree root) left the worktree | Matches decisions/stop-worktree.md: rm deletes only a worktree the session was created with |
 
@@ -84,7 +90,7 @@ Thread tagging (decisions/filter.md rule 3) isn't extended: the sessions a bulk 
 - **Unit:** `isRemovable` for every case (stopped, finished, finished then stopped, idle or Seen, busy, each ask even
   stopped, windows). `removeLabel` at every width band, `Remove` on stopped at every width, the bar's lines inside the
   pane with both labels at 22 to 120 columns. `headerLayout` inline, under, its own line, N = 0, the focus view, and
-  `headerRows`.
+  `headerRows`. The narrow label at N = 1 to 100 within the dock's floor.
 - **Mounted (brain.test.tsx):**
   - Remove stopped asks once, names the three, PROD, the skip in a few words, and never names the six it mustn't. It
     runs stop + rm only for those three, in order, drops their cards and rename, keeps the skipped and asking ones,
@@ -93,7 +99,7 @@ Thread tagging (decisions/filter.md rule 3) isn't extended: the sessions a bulk 
   - Policy with `targetPattern` and `stop: auto`: denied ones skipped and logged `denied`, still one question.
   - One resumed while the question was open is skipped, not removed.
   - The header button is red with its count at 24 to 200 columns, no line wider than the pane, and only fills the
-    prompt.
+    prompt. With 12, `Remove 12 stopped` at 24 columns and `Remove stopped (12)` at 110.
   - The bar's `Stop & remove` on a running session (red; fills `Stop and remove "…"`), `Remove` on a stopped one
     (fills `Remove "…"`), and fleet_stop's question and answer for a stopped one.
 - **E2E in the pane rig** (an interactive Haiku rig brain on this branch, fullscreen, real clicks). Real throwaway
@@ -112,6 +118,10 @@ Thread tagging (decisions/filter.md rule 3) isn't extended: the sessions a bulk 
     test-rm3 (worktree with unsaved work) and the two fake sessions (refused by policy). On Do it, test-rm2 was
     stopped and removed. test-rm3 stayed. The log had two `denied` lines and one `approved`.
   - Cancel on the next one: nothing removed, one `declined` line.
-  - The corrected question ([200](../pane/remove-stopped-ask.png), [110](../pane/remove-stopped-ask-narrow.png)), then
-    Do it: test-rm4 was removed, with one `approved` line.
+  - The question with skips in a few words ([200](../pane/remove-stopped-ask.png),
+    [110](../pane/remove-stopped-ask-narrow.png); still one paragraph then), then Do it: test-rm4 was removed, with one
+    `approved` line.
+  - The final format with ten fake stopped `test-rm*` sessions ([shot](../pane/remove-stopped-ask-many.png)): `Remove
+    stopped (12)`, one session per line, the two policy skips listed under it. Cancel: nothing reached the shim
+    (whose allowlist was empty), and ten `declined` lines were written.
   - Afterwards: no `test-*` session left (test-rm3 was removed by hand), and the rig stopped.

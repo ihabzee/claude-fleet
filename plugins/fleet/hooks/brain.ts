@@ -440,10 +440,12 @@ export async function removeStopped($: EngineInterface, brain: Brain): Promise<s
 
   const anyProd = go.some(g => g.isProd)
   const names = go.map(g => `${label(g.row)}${g.row.activity === 'ended' ? '' : ' (finished, still running: stopped first)'}${g.tree === null ? '' : `, with its clean worktree ${g.tree}`}`)
+  // One session per line: with the person's ten or more stopped sessions a paragraph buried the names.
   const question =
     `${anyProd ? 'PROD · ' : ''}Remove ${go.length} stopped or finished background session${go.length === 1 ? '' : 's'} from the fleet? ` +
-    `${names.join('; ')}. ${go.length === 1 ? 'Its conversation stays' : 'Their conversations stay'} on disk.` +
-    (skipped.length === 0 ? '' : ` Skipped, not removed: ${skipped.map(s => `${label(s.row)}: ${s.brief}`).join('; ')}.`)
+    `${go.length === 1 ? 'Its conversation stays' : 'Their conversations stay'} on disk.\n` +
+    names.map(n => `• ${n}`).join('\n') +
+    (skipped.length === 0 ? '' : `\nSkipped, not removed:\n${skipped.map(s => `• ${label(s.row)}: ${s.brief}`).join('\n')}`)
   let answer = ''
   try {
     answer = await $.ui.ask(question, { options: [CANCEL, CONFIRM], header: anyProd ? 'PROD' : 'Fleet' })

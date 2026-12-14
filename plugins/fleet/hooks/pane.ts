@@ -75,8 +75,15 @@ export const HEADER_BUTTONS = 2 + buttonWidth('Focus') + BUTTON_GAP + buttonWidt
 /** The same in the focus view, which has no Focus button. */
 export const FOCUS_HEADER_BUTTONS = 2 + buttonWidth('New') + BUTTON_GAP + buttonWidth('Group: project')
 
-/** The header's bulk action: removes every stopped or finished background session, after one confirmation. */
-export const removeStoppedLabel = (n: number): string => `Remove stopped (${n})`
+/**
+ * The header's bulk action: removes every stopped or finished background session, after one confirmation.
+ * `Remove stopped (N)`, or `Remove N stopped` (two cells less) where that doesn't fit the pane: at N >= 10 the
+ * dock's narrowest width (22) is one cell short of `[ Remove stopped (10) ]`.
+ */
+export function removeStoppedLabel(n: number, width = Infinity): string {
+  const full = `Remove stopped (${n})`
+  return buttonWidth(full) <= width ? full : `Remove ${n} stopped`
+}
 
 /**
  * The header's lines at this width (DECISIONS "Remove"): `inline`, the buttons beside the count; `removeOwnLine`,
@@ -85,7 +92,7 @@ export const removeStoppedLabel = (n: number): string => `Remove stopped (${n})`
  */
 export function headerLayout(headerLength: number, width: number, isFocus: boolean, removable: number): { inline: boolean; removeOwnLine: boolean } {
   const others = (isFocus ? FOCUS_HEADER_BUTTONS : HEADER_BUTTONS) - 2
-  const remove = removable === 0 ? 0 : STOP_GAP + buttonWidth(removeStoppedLabel(removable))
+  const remove = removable === 0 ? 0 : STOP_GAP + buttonWidth(removeStoppedLabel(removable, width))
   if (headerLength + 2 + others + remove <= width) return { inline: true, removeOwnLine: false }
   return { inline: false, removeOwnLine: remove > 0 && others + remove > width }
 }
