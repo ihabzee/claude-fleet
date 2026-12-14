@@ -132,9 +132,10 @@ session's own AskUserQuestion call, never a transcript; gone when it is answered
   brain loses nothing.
 - The `fleet` mod turns on **brain mode** when the session's root holds a `.fleet-brain` marker (JSON; `~/claude-brain`
   has one, and so does the sandbox brain):
-  - **Pane**: header `Fleet · 13 · 3 need you  [New] [Group: status|project]`; a scrolling list of sessions (name and
+  - **Pane**: header `Fleet · 13 · 3 need you  [New] [Group: status|project]   [Remove stopped (N)]` (the last only
+    when some background session is stopped or finished; one confirmation for all, DECISIONS "Remove"); a scrolling list of sessions (name and
     status, then folder · branch · state), grouped, that **only selects**; under it one fixed **action bar** for the
-    selected session: **Open · Message · Hand off · Rename**, and **Stop** apart at the right, in red (none for a
+    selected session: **Open · Message · Hand off · Rename**, and **Remove** (Stop & remove on a running one) apart at the right, in red (none for a
     Terminal window), with a line on getting there (`claude attach <id>`). A needs-you row leads its detail line with
     what the session said. Finished sessions are a separate **Review** group (not "Needs you"): the bar shows the
     whole result, and **Read** (in Open's place) opens the session here to read its last reply, marking it seen on

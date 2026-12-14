@@ -13,11 +13,13 @@ claude plugin test plugins/fleet          # hooks/*.test.ts against the engine's
   targetPattern), the agents JSON join, strict target lookup, the digest text, pane groups and GC.
 - `hooks/brain.test.tsx` runs brain mode with stubbed engine calls: list, confirmed send (exact question, Cancel
   first, audit with a hash), declined/dismissed, PROD label, ambiguous targets, stop (interactive refused, stop + rm,
-  confirmed even in orchestrator mode), the SendMessage/shell guard, hand-off PHI refusal and saving, migrate refused
+  confirmed even in orchestrator mode; Remove on a stopped one), Remove stopped (one question naming each, skips,
+  policy deny, decline, a resume mid-question, one audit line each), the SendMessage/shell guard, hand-off PHI refusal and saving, migrate refused
   while the window is open, and the **pane** with 14 sessions at 24–200 columns: no line wider than the pane, one
-  row button per session, the action bar's buttons all keyed to the selected session, one Stop and last, the bar
-  kept on its session through a re-sort and emptied (not moved) when that session closes, no Stop for a window.
-- `hooks/pane.test.ts` covers the pane's pure layout: the bar's line breaks at every width, Stop's own line, the
+  row button per session, the action bar's buttons all keyed to the selected session, one Remove and last
+  (`Stop & remove` on a running one), the bar kept on its session through a re-sort and emptied (not moved) when that
+  session closes, no Remove for a window, the header's Remove stopped (N) at 24–200 columns.
+- `hooks/pane.test.ts` covers the pane's pure layout: the bar's line breaks at every width, Remove's label and own line, the header's Remove stopped line, the
   selection rules, the bar title and row head at narrow widths, the width clamp and the rows the pane asks for.
 - `hooks/register.test.ts` runs the hooks module with every engine call stubbed: the card written at start, a
   permission wait (one banner, tool name only), finished/error banners by kind, subagent turns ignored, PHI refused
@@ -88,7 +90,8 @@ Not run end to end yet: the **confirm dialog** with you at it (manual), **migrat
 
 `sandbox/pane-rig/` runs a throwaway brain named `test-pane-rig` in a private tmux server (`tmux -L panerig`). It
 shows a fake fleet of 14 sessions: `make-fleet.mjs` writes `out/agents.json`, and `bin/claude`, first on the rig's
-PATH, answers `claude agents --json` from it and refuses stop/rm/attach/--bg. `brain/policy.json` denies every
+PATH, answers `claude agents --json` from it and refuses stop/rm/attach/--bg (stop/rm pass only for the real
+`test-*` ids listed in `out/remove-ok`, one per line, and attach only for `out/attach-ok`). `brain/policy.json` denies every
 action. The cards go into the `--plugin-dir` store (`~/.claude/plugins/store/fleet_inline-*.json`, shared with the
 sandbox brain), so **back that file up first and put it back after**.
 
@@ -186,3 +189,11 @@ Before and after shots and what they showed: DECISIONS "Pane rows". Checked at 4
 columns, inline and in the fullscreen dock, in dark and light themes. In fullscreen, real clicks: a row selects it,
 the gap between rows does nothing, and the bar's Message fills the prompt for the selected session. Keyboard: Tab to
 a row, then Enter. Closing the selected session (dropped from the fake fleet) emptied the bar.
+
+### Run, 2026-12-14: remove
+
+Real throwaway `test-rm1`..`test-rm4` (Haiku, one-word prompts, `--plugin-dir` the branch), stopped with `claude
+stop` and put into the fake fleet. Only their ids went in `out/remove-ok`. The rig brain's `policy.json` (`stop:
+confirm`, `targetPattern: ^test-rm`) and `CLAUDE.md` (call the tools) were changed for the run and put back. Real clicks
+on Remove and Remove stopped; the dialogs answered in the rig. Results and shots: decisions/remove.md.
+

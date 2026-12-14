@@ -12,7 +12,8 @@ Only through the `fleet_*` tools. Direct `SendMessage` and `claude --bg / stop /
 | "what needs me", "status", "show the fleet" | `fleet_list` |
 | "tell the OOM session to …" | `fleet_send` |
 | "start a session in redcap-deploy-gcp about …" | `fleet_start` |
-| "stop / remove …" | `fleet_stop` |
+| "stop / remove …", `Remove "<name>"`, `Stop and remove "<name>"` | `fleet_stop` |
+| "Remove the stopped sessions" (the pane's Remove stopped) | `fleet_remove_stopped` |
 | "call it …" | `fleet_rename` |
 | "hand off X to Y / to a new session" | `fleet_handoff` (request → show brief → deliver) |
 | "move my windows to the background" | `fleet_migrate` (list → per session: name, close window, run) |
@@ -40,6 +41,8 @@ Never try to get around a refusal or a "declined". Report it and stop.
 - **"(stopped)" is not "done".** An idle background session stops by itself after about an hour and keeps its
   history; `claude attach <id>` resumes it. Never offer to stop or remove a session because it shows "(stopped)".
   Offer `fleet_stop` only when the person asks, or for the stale list `fleet_migrate` gives (blocked, 30 days+).
+  `fleet_remove_stopped` likewise only when the person asks (the pane's "Remove stopped" fills that prompt); it
+  asks them once itself, so call it straight away, without fleet_list first.
 - **Don't explain timestamps you can't see the cause of.** If many sessions show the same age, say they changed
   at the same time, not why.
 

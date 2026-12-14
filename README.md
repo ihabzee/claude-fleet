@@ -43,12 +43,13 @@ Each step is skipped when it's already done.
 | Start one | "start a session in ~/php/redcap-deploy-gcp about the OOM restarts", or pane **New** |
 | Message one | "tell OOM restarts to rerun the tests", or pane **Message** |
 | Hand off | "hand off OOM restarts to a new session": the brain asks it for a brief, you review it, it's delivered |
-| Stop one | "stop test-a", or pane **Stop**. Always confirmed; refused if its worktree has unsaved work (worktrees: ⏳ S8) |
+| Remove one | "remove test-a", or pane **Remove** (**Stop & remove** on a running one). Stops it if it runs, then takes it out of the fleet; works on stopped ones too. Always confirmed; refused if its worktree has unsaved work |
+| Remove every stopped one | Pane header **Remove stopped (N)**: every stopped or finished background session, after one confirmation that names them. Never one that works, waits on you or is a window; one whose worktree has unsaved work is skipped and named. Each removal is logged |
 | Move your Terminal windows to the background | "migrate my sessions": one at a time, you close each window when asked (⏳ rehearsal pending) |
 
 In the pane, **click a session (or Tab to it and press Enter) to select it**. Its actions are in the framed bar under
-the list, titled with that session's name. Stop sits apart at the right. Pane buttons fill the brain's prompt (e.g.
-`Stop "test-a"`) so that every action takes the same confirmed path.
+the list, titled with that session's name. Remove sits apart at the right, in red. Pane buttons fill the brain's
+prompt (e.g. `Remove "test-a"`) so that every action takes the same confirmed path.
 **Rename** changes the name the fleet shows; the session's own name changes only if you `/rename` in it.
 
 **Clicks do nothing in the pane but the keys work?** That's the terminal window, not fleet. In macOS Terminal,

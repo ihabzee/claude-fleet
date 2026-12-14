@@ -395,8 +395,11 @@ export async function stop($: EngineInterface, brain: Brain, target: string): Pr
   })
 }
 
-/** Why a session was left out of "Remove stopped": the name and the reason, for the question and the answer. */
-type Skipped = { row: Row; why: string }
+/**
+ * Why a session was left out of "Remove stopped": `why` whole, for the answer the brain reads; `brief`, a few words for
+ * the person's question (a worktree's file list there buried the names; seen in the rig).
+ */
+type Skipped = { row: Row; why: string; brief: string }
 
 /**
  * fleet_remove_stopped, the pane's "Remove stopped (N)": every stopped or finished background session (isRemovable)
@@ -420,13 +423,13 @@ export async function removeStopped($: EngineInterface, brain: Brain): Promise<s
   for (const row of candidates) {
     const d = decide(policy, 'stop', { name: row.name, payload: row.cwd })
     if (d.verdict === 'deny') {
-      skipped.push({ row, why: `refused by policy: ${d.reason}` })
+      skipped.push({ row, why: `refused by policy: ${d.reason}`, brief: 'refused by policy' })
       await log(entry(row, d.verdict, d.isProd), 'denied', 'policy', `Remove stopped: ${d.reason}`)
       continue
     }
     const { tree, problem } = await worktreeGuard($, row)
     if (problem !== null) {
-      skipped.push({ row, why: `its worktree ${tree} has unsaved work: ${problem}` })
+      skipped.push({ row, why: `its worktree ${tree} has unsaved work: ${problem}`, brief: 'its worktree has unsaved work' })
       continue
     }
     go.push({ row, tree, isProd: d.isProd, verdict: d.verdict })
@@ -439,8 +442,8 @@ export async function removeStopped($: EngineInterface, brain: Brain): Promise<s
   const names = go.map(g => `${label(g.row)}${g.row.activity === 'ended' ? '' : ' (finished, still running: stopped first)'}${g.tree === null ? '' : `, with its clean worktree ${g.tree}`}`)
   const question =
     `${anyProd ? 'PROD · ' : ''}Remove ${go.length} stopped or finished background session${go.length === 1 ? '' : 's'} from the fleet? ` +
-    `${names.join('; ')}. Their conversations stay on disk.` +
-    (skipped.length === 0 ? '' : ` Not removed (skipped): ${skipped.map(s => `${label(s.row)}, ${s.why}`).join('; ')}.`)
+    `${names.join('; ')}. ${go.length === 1 ? 'Its conversation stays' : 'Their conversations stay'} on disk.` +
+    (skipped.length === 0 ? '' : ` Skipped, not removed: ${skipped.map(s => `${label(s.row)}: ${s.brief}`).join('; ')}.`)
   let answer = ''
   try {
     answer = await $.ui.ask(question, { options: [CANCEL, CONFIRM], header: anyProd ? 'PROD' : 'Fleet' })
@@ -460,7 +463,8 @@ export async function removeStopped($: EngineInterface, brain: Brain): Promise<s
   for (const g of go) {
     const fresh = now.get(g.row.sessionId)
     if (fresh === undefined || !isRemovable(fresh)) {
-      skipped.push({ row: g.row, why: fresh === undefined ? 'no longer listed' : 'it resumed or asks for you since the question' })
+      const why = fresh === undefined ? 'no longer listed' : 'it resumed or asks for you since the question'
+      skipped.push({ row: g.row, why, brief: why })
       continue
     }
     try {
@@ -469,7 +473,7 @@ export async function removeStopped($: EngineInterface, brain: Brain): Promise<s
       await log(entry(g.row, 'confirm', g.isProd), 'approved', 'user', 'Remove stopped')
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      failed.push({ row: g.row, why: msg })
+      failed.push({ row: g.row, why: msg, brief: msg })
       await log(entry(g.row, 'confirm', g.isProd), 'failed', 'user', `Remove stopped: ${msg}`)
     }
   }

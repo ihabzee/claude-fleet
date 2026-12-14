@@ -1008,12 +1008,13 @@ test('Remove stopped asks once, naming each one and what it skips, then removes 
   for (const name of ['"Cloud Armor prod preview" (ee211aa1)', '"test-old" (f0f0aaaa)', '"REDCap upgrade 15.2" (dddd4444) (finished, still running: stopped first)']) {
     expect(q).toContain(name)
   }
-  expect(q).toContain(`Not removed (skipped): "test-tree" (f2f2cccc), its worktree ${TREE} has unsaved work`)
+  // Skips in a few words: a worktree's file list would bury the names (the answer has it whole).
+  expect(q.endsWith('Their conversations stay on disk. Skipped, not removed: "test-tree" (f2f2cccc): its worktree has unsaved work.')).toBe(true)
   // Never a permission wait, a question (even stopped), a busy one, an idle one, a window or the brain.
   for (const name of ['test-a', LONG, 'Jen request', 'test-asks', 'test-idle', 'brain']) expect(q).not.toContain(`"${name}"`)
   expect(removals(w)).toEqual(['stop ee211aa1', 'rm ee211aa1', 'stop f0f0aaaa', 'rm f0f0aaaa', 'stop dddd4444', 'rm dddd4444'])
   expect(r).toContain('Removed 3: "Cloud Armor prod preview" (ee211aa1), "test-old" (f0f0aaaa), "REDCap upgrade 15.2" (dddd4444).')
-  expect(r).toContain('Skipped 1: "test-tree" (f2f2cccc)')
+  expect(r).toContain(`Skipped 1: "test-tree" (f2f2cccc), its worktree ${TREE} has unsaved work: git status failed in ${TREE}.`)
   // Cards and the fleet rename of the removed ones are gone; the skipped and the asking ones keep theirs.
   expect(w.store.has('card:dddd4444-x')).toBe(false)
   expect(w.store.get('renames')).toEqual({})
@@ -1051,9 +1052,10 @@ test('Remove stopped goes through the policy: a denied target is skipped and log
   const r = String((await $.tool.call(fleetTool('fleet_remove_stopped'))).result)
   // Only test-old is left to remove: still one question, though the policy would let a stop run by itself.
   expect(w.asked).toEqual([
-    expect.stringContaining('Remove 1 stopped or finished background session from the fleet? "test-old" (f0f0aaaa).') as unknown as string,
+    expect.stringContaining('Remove 1 stopped or finished background session from the fleet? "test-old" (f0f0aaaa). Its conversation stays on disk.') as unknown as string,
   ])
-  expect(w.asked[0]).toContain('"Cloud Armor prod preview" (ee211aa1), refused by policy')
+  expect(w.asked[0]).toContain('"Cloud Armor prod preview" (ee211aa1): refused by policy')
+  expect(r).toContain('"Cloud Armor prod preview" (ee211aa1), refused by policy: "Cloud Armor prod preview" is outside targetPattern ^test-')
   expect(removals(w)).toEqual(['stop f0f0aaaa', 'rm f0f0aaaa'])
   expect(r).toContain('Removed 1: "test-old" (f0f0aaaa).')
   const lines = auditLines(w)
