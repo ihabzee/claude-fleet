@@ -20,17 +20,23 @@ const CANCEL = 'Cancel'
 /**
  * `home`: the brain folder. `pluginDirs`: from the marker file (JSON), plugin folders every session the brain launches
  * loads with --plugin-dir. Empty for an installed fleet; the sandbox brain names plugins/fleet so its children share
- * the brain's store (DECISIONS S1).
+ * the brain's store (DECISIONS S1). `newFolder`: where the pane's New starts the folder (marker `newFolder`, else the
+ * home folder), absolute, no trailing slash (DECISIONS "New").
  */
-export type Brain = { home: string; selfId: string; pluginDirs: string[] }
+export type Brain = { home: string; selfId: string; pluginDirs: string[]; newFolder: string }
 
-/** The marker's JSON: `{ "pluginDirs": [...] }`; anything else (an old plain-text marker) means none. */
-export function parseMarker(text: string): string[] {
+export type Marker = { pluginDirs: string[]; newFolder: string | null }
+
+/** The marker's JSON: `{ "pluginDirs": [...], "newFolder": "~/php" }`; anything else (an old plain-text marker) means none. */
+export function parseMarker(text: string): Marker {
   try {
-    const raw = JSON.parse(text) as { pluginDirs?: unknown }
-    return Array.isArray(raw.pluginDirs) ? raw.pluginDirs.filter((d): d is string => typeof d === 'string') : []
+    const raw = JSON.parse(text) as { pluginDirs?: unknown; newFolder?: unknown }
+    return {
+      pluginDirs: Array.isArray(raw.pluginDirs) ? raw.pluginDirs.filter((d): d is string => typeof d === 'string') : [],
+      newFolder: typeof raw.newFolder === 'string' && raw.newFolder.trim() !== '' ? raw.newFolder.trim() : null,
+    }
   } catch {
-    return []
+    return { pluginDirs: [], newFolder: null }
   }
 }
 
@@ -41,8 +47,9 @@ async function iso($: EngineInterface): Promise<string> {
 export async function detectBrain($: EngineInterface): Promise<Brain | null> {
   const home = await $.session.root()
   if (!(await $.fs.exists(`${home}/${MARKER}`))) return null
-  const pluginDirs = parseMarker(await $.fs.read(`${home}/${MARKER}`).catch(() => ''))
-  return { home, selfId: await $.session.id(), pluginDirs }
+  const marker = parseMarker(await $.fs.read(`${home}/${MARKER}`).catch(() => ''))
+  const newFolder = (await resolveFolder($, marker.newFolder ?? '~')) || '/'
+  return { home, selfId: await $.session.id(), pluginDirs: marker.pluginDirs, newFolder }
 }
 
 // --- reading the fleet ---------------------------------------------------------------------
@@ -290,6 +297,17 @@ async function expandHome($: EngineInterface, path: string): Promise<string> {
   return path.startsWith('~') ? `${(await $.env.get('HOME')) ?? ''}${path.slice(1)}` : path
 }
 
+/**
+ * A folder as the person or the model gave it: an `@` mention (`@/Users/me/php/redcap`, `@~/php`, the pane's New
+ * fills one so the prompt's typeahead lists folders) or a plain path; `~` expanded, no trailing slash.
+ */
+export async function resolveFolder($: EngineInterface, raw: string): Promise<string> {
+  return (await expandHome($, raw.trim().replace(/^@/, ''))).replace(/\/+$/, '')
+}
+
+/** What the pane's New puts in the prompt: the folder as an `@` mention, caret after its slash (DECISIONS "New"). */
+export const newSessionPrompt = (folder: string): string => `Start a session in @${folder.replace(/\/+$/, '')}/`
+
 export type StartArgs = {
   folder: string
   title: string
@@ -302,7 +320,7 @@ export type StartArgs = {
 }
 
 export async function start($: EngineInterface, brain: Brain, args: StartArgs): Promise<string> {
-  const folder = (await expandHome($, args.folder.trim())).replace(/\/+$/, '')
+  const folder = await resolveFolder($, args.folder)
   const title = clip(args.title, 40)
   if (folder === '' || title === '' || args.prompt.trim() === '') return 'fleet_start needs folder, title and prompt.'
   if (findSensitive(`${title}\n${args.prompt}`).length > 0) return 'The title or first prompt looks like it holds PHI or a secret. Rewrite it.'
@@ -560,13 +578,14 @@ export async function handoffDeliver(
   }
   if (args.folder !== undefined && args.title !== undefined) {
     const title = args.title
+    const folder = await resolveFolder($, args.folder)
     return start($, brain, {
-      folder: args.folder,
+      folder,
       title,
       prompt: text,
       place: 'share',
       as: 'handoff',
-      question: `Start a new background session "${clip(title, 40)}" in ${args.folder} with the hand-off brief (${brief.split('\n').length} lines) as its first prompt?`,
+      question: `Start a new background session "${clip(title, 40)}" in ${folder} with the hand-off brief (${brief.split('\n').length} lines) as its first prompt?`,
       after: async () => `Brief saved to ${await save(title)}.`,
     })
   }

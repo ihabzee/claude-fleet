@@ -3,11 +3,12 @@ import type { On } from 'claude-code'
 
 import type { Card } from '../types'
 import { newCard } from './card'
-import { launchedId, parseMarker, slug } from './brain'
+import { launchedId, newSessionPrompt, parseMarker, slug } from './brain'
 import { SESSION_CONTROL } from './brain-hooks'
 import { ownWorktree, worktreeProblems } from './worktree'
 
 const HOME = '/Users/me/claude-brain'
+const USER_HOME = '/Users/me'
 const NOW = Date.parse('2026-12-07T22:00:00Z')
 const LONG = 'OOM restarts on som-prod pods and memory'
 // As `claude agents --json --all` gives them: a live background session has its process (`pid`) and a `status`.
@@ -36,10 +37,12 @@ type World = {
   logs: string[]
 }
 
-function world(on: On, opts: { answer?: string; policy?: unknown; agents?: unknown[]; attachExit?: number; brainKind?: string } = {}): World {
+type WorldOpts = { answer?: string; policy?: unknown; agents?: unknown[]; attachExit?: number; brainKind?: string; marker?: string; dirs?: string[] }
+function world(on: On, opts: WorldOpts = {}): World {
   const files = new Map<string, string>([
-    [`${HOME}/.fleet-brain`, '{"pluginDirs": []}'],
+    [`${HOME}/.fleet-brain`, opts.marker ?? '{"pluginDirs": []}'],
     [`${HOME}/policy.json`, JSON.stringify(opts.policy ?? POLICY)],
+    ...(opts.dirs ?? []).map(d => [d, ''] as [string, string]),
   ])
   const store = new Map<string, unknown>()
   const card: Card = {
@@ -53,7 +56,11 @@ function world(on: On, opts: { answer?: string; policy?: unknown; agents?: unkno
   on('session.id', () => ({ value: 'brain-x' }))
   on('session.root', () => ({ value: HOME }))
   on('session.cwd', () => ({ value: HOME }))
-  on('env.get', ($, e) => ({ value: (e as { name?: string }).name === 'CLAUDE_CODE_SESSION_KIND' ? (opts.brainKind ?? 'bg') : 'bg' }) as never)
+  on('env.get', ($, e) => {
+    const name = (e as { name?: string }).name
+    if (name === 'HOME') return { value: USER_HOME } as never
+    return { value: name === 'CLAUDE_CODE_SESSION_KIND' ? (opts.brainKind ?? 'bg') : 'bg' } as never
+  })
   on('fs.exists', ($, e) => ({ value: files.has(e.path as string) }) as never)
   on('fs.stat', ($, e) => ({ value: { kind: 'file', size: (files.get(e.path as string) ?? '').length, mtimeMs: 0, isLink: false } }) as never)
   on('fs.rename', ($, e) => {
@@ -75,6 +82,7 @@ function world(on: On, opts: { answer?: string; policy?: unknown; agents?: unkno
     const argv = e.argv as string[]
     w.argv.push(argv)
     if (argv[0] === 'claude' && argv[1] === 'agents') return { value: { exitCode: 0, stdout: JSON.stringify(w.agents), stderr: '' } } as never
+    if (argv[0] === 'claude' && argv[1] === '--bg') return { value: { exitCode: 0, stdout: 'backgrounded · 5eed0001 · x', stderr: '' } } as never
     if (argv[0] === 'claude' && (argv[1] === 'stop' || argv[1] === 'rm')) return { value: { exitCode: 0, stdout: 'ok', stderr: '' } } as never
     // `claude attach` returns when the person comes back; exit 0 means it really attached.
     // -1: no terminal to hand over (a background brain), as the host rejects `terminal: true` there.
@@ -675,8 +683,13 @@ test('focus view: one go-back hint (the host\'s), the title once, and a list win
 test('helpers: launch output, marker, slugs, the shell pattern, worktree problems', () => {
   expect(launchedId('Starting background service…\nbackgrounded · e2181fcb · test-a\n')).toBe('e2181fcb')
   expect(launchedId('Workspace not trusted.')).toBe(null)
-  expect(parseMarker('{"pluginDirs": ["/a"]}')).toEqual(['/a'])
-  expect(parseMarker('plain text marker')).toEqual([])
+  expect(parseMarker('{"pluginDirs": ["/a"]}')).toEqual({ pluginDirs: ['/a'], newFolder: null })
+  expect(parseMarker('{"pluginDirs": [], "newFolder": " ~/php "}')).toEqual({ pluginDirs: [], newFolder: '~/php' })
+  expect(parseMarker('{"newFolder": ""}')).toEqual({ pluginDirs: [], newFolder: null })
+  expect(parseMarker('{"newFolder": 7}')).toEqual({ pluginDirs: [], newFolder: null })
+  expect(parseMarker('plain text marker')).toEqual({ pluginDirs: [], newFolder: null })
+  expect(newSessionPrompt('/Users/me/php')).toBe('Start a session in @/Users/me/php/')
+  expect(newSessionPrompt('/Users/me/php/')).toBe('Start a session in @/Users/me/php/')
   expect(slug('Jen request: survey queue!')).toBe('jen-request-survey-queue')
   expect(SESSION_CONTROL.test('claude --bg -n x "hi"')).toBe(true)
   expect(SESSION_CONTROL.test('ls && claude rm 1234')).toBe(true)
@@ -1153,4 +1166,48 @@ test('a click on Remove always asks, even where the policy would run a stop by i
   expect(r).toBe('Removed "Cloud Armor prod preview" (ee211aa1).')
   expect(w.asked.length).toBe(1)
   await ui.unmount()
+})
+
+// --- New: the folder as an @ mention (DECISIONS "New") ---------------------------------------
+
+const NEW_CASES: [string, string | undefined, string][] = [
+  ['no newFolder: the home folder', undefined, `Start a session in @${USER_HOME}/`],
+  ['newFolder ~/php', '{"pluginDirs": [], "newFolder": "~/php"}', `Start a session in @${USER_HOME}/php/`],
+  ['newFolder with a trailing slash', '{"pluginDirs": [], "newFolder": "/srv/code/"}', 'Start a session in @/srv/code/'],
+  ['an old plain-text marker', 'plain text marker', `Start a session in @${USER_HOME}/`],
+]
+for (const [name, marker, filled] of NEW_CASES) {
+  test(`New fills the folder as an @ mention, caret after it (${name})`, async ($, on) => {
+    const w = world(on, marker === undefined ? {} : { marker })
+    await $.session.start(START)
+    const ui = await $.ui.mount(paneAt(110))
+    await ui.press({ key: 'new' })
+    expect(w.filled).toEqual([filled])
+    await ui.unmount()
+  })
+}
+
+for (const folder of ['@/Users/me/php/newproj/', '@~/php/newproj', '~/php/newproj', '/Users/me/php/newproj']) {
+  test(`fleet_start takes the folder ${folder}`, async ($, on) => {
+    const w = world(on, { answer: 'Do it', dirs: ['/Users/me/php/newproj'] })
+    await $.session.start(START)
+    const r = await $.tool.call(fleetTool('fleet_start', { folder, title: 'test-new', prompt: 'look at the pods' }))
+    expect(String(r.result)).toContain('Started "test-new" (5eed0001) in /Users/me/php/newproj.')
+    expect(w.asked).toEqual(['Start a background session "test-new" in /Users/me/php/newproj, first prompt: "look at the pods"?'])
+  })
+}
+
+test('fleet_start names the resolved folder when it is missing, not the @ text', async ($, on) => {
+  world(on, { answer: 'Do it' })
+  await $.session.start(START)
+  const r = await $.tool.call(fleetTool('fleet_start', { folder: '@/Users/me/php/nope', title: 'test-new', prompt: 'x' }))
+  expect(r.result).toBe('No folder at /Users/me/php/nope.')
+})
+
+test('a hand-off into a new session takes an @ folder and asks with the resolved path', async ($, on) => {
+  const w = world(on, { answer: 'Do it', dirs: ['/Users/me/php/redcap'] })
+  await $.session.start(START)
+  const r = await $.tool.call(fleetTool('fleet_handoff', { action: 'deliver', brief: 'Continue the pod check.', folder: '@~/php/redcap/', title: 'test-ho' }))
+  expect(String(r.result)).toContain('in /Users/me/php/redcap.')
+  expect(w.asked.at(-1)).toBe('Start a new background session "test-ho" in /Users/me/php/redcap with the hand-off brief (1 lines) as its first prompt?')
 })

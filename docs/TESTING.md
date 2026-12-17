@@ -204,6 +204,12 @@ with the shim on its PATH, and views it with `claude attach` in `tmux -L attachr
 `click` work as in rig.sh. `stop` detaches, then stops and removes the rig brain by the id it recorded, and only while
 that id still has the rig's name. `PLUGIN=~/claude-fleet/plugins/fleet` runs main, for before shots.
 
+### Run, 2026-12-17: New with an @ folder
+
+Pane rig (`rig.sh start fullscreen`), rig marker `"newFolder": "~/php"`, before on main and after on the branch, real
+clicks on `[ New ]` at 200×60 and 90×40, and once in an attached background brain (`attach-rig.sh`), one submitted request (rig policy denies every action; the share/worktree
+dialog was cancelled). Card store backed up and put back. Results and shots: decisions/new-folder.md.
+
 ### Run, 2026-12-14: remove on click
 
 Attached background brain, before on main and after on the branch; one real throwaway `test-rc1` in
