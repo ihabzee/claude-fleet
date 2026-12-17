@@ -16,6 +16,7 @@ import {
   markSeen,
   migrateList,
   migrateRun,
+  newSessionPrompt,
   removeStopped,
   rename,
   send,
@@ -69,7 +70,7 @@ export const TOOLS: ToolDef[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        folder: str('Absolute path or ~/…'),
+        folder: str('Absolute path, ~/… or an @ mention as the person typed it (@/Users/me/php/redcap)'),
         title: str('Session name, max 40 chars'),
         prompt: str('First prompt for the new session'),
         place: { type: 'string', enum: ['share', 'worktree'] },
@@ -826,7 +827,7 @@ export function registerBrain(on: On): void {
           <Box flexDirection={hl.removeOwnLine ? 'column' : 'row'} columnGap={STOP_GAP}>
             <Box columnGap={BUTTON_GAP}>
               {!isFocus && <Button key="focus" label="Focus" onPress={() => openFocus($)} />}
-              <Button key="new" label="New" onPress={() => fill($, 'Start a session in ~/ about ')} />
+              <Button key="new" label="New" onPress={() => fill($, newSessionPrompt(brain?.newFolder ?? '~'))} />
               <Button
                 key="group"
                 label={`Group: ${group}`}

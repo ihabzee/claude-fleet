@@ -617,3 +617,12 @@ policy's own confirmation. A click always asks, even where the policy would let 
 time; the audit log as before; the outcome under the header and as a `fleet:` notice. Message, Hand off, Rename and New
 still fill the prompt: they need words. Reproduced and verified in an attached background brain (`attach-rig.sh`).
 
+
+## New: the folder as an @ mention, from a set default (2026-12-17)
+
+Record: [decisions/new-folder.md](decisions/new-folder.md). The pane's New used to fill `Start a session in ~/ about `.
+Now it fills `Start a session in @<folder>/` with the caret at the end, so the host's `@` typeahead lists that folder's
+subfolders at once. The folder comes from `newFolder` in the brain's `.fleet-brain` marker (the person's:
+`/Users/ihabz/php`), else the home folder. `fleet_start` and hand-offs take an `@` folder (`resolveFolder`). Verified
+in the pane rig with real clicks. At narrow widths, with the pane inline, the host draws no typeahead, but Tab still
+completes.

@@ -40,7 +40,7 @@ Each step is skipped when it's already done.
 | See what a session and the brain said | Click the session in the pane (or Enter on it): the brain's conversation on the left shows only its messages. Click it again or **[ Show all ]** for everything |
 | Look over sessions without leaving the brain | Pane **[ Focus ]** (or `/fleet focus`): pick a session on the right, its card shows on the left. Card only, not its transcript: Open shows the session itself. Esc returns |
 | Done with a finished one | It is under **Review**: select it and press **Read**. This terminal switches to it, with its whole last reply on screen. ← then Esc comes back, and it's marked seen. **Dismiss** (dim, top right of the bar) clears it without opening |
-| Start one | "start a session in ~/php/redcap-deploy-gcp about the OOM restarts", or pane **New** |
+| Start one | "start a session in ~/php/redcap-deploy-gcp about the OOM restarts", or pane **New**: it fills `Start a session in @<folder>/` and the `@` typeahead lists the folders there (↓ and Tab pick one), then type ` about …`. The folder is `newFolder` in `~/claude-brain/.fleet-brain` (e.g. `"newFolder": "~/php"`), else your home folder |
 | Message one | "tell OOM restarts to rerun the tests", or pane **Message** |
 | Hand off | "hand off OOM restarts to a new session": the brain asks it for a brief, you review it, it's delivered |
 | Remove one | "remove test-a", or pane **Remove** (**Stop & remove** on a running one). Stops it if it runs, then takes it out of the fleet; works on stopped ones too. Always confirmed; refused if its worktree has unsaved work |

@@ -32,6 +32,8 @@ Never try to get around a refusal or a "declined". Report it and stop.
   Requester first names ("Jen"), PIDs and ticket keys are fine.
 - **Prod.** A message mentioning prod, deploy, kubectl, gcloud, helm… is labelled PROD and always confirmed. Say so
   plainly when you propose one.
+- **Folders may come as `@` mentions** (`@/Users/me/php/redcap`, from the pane's New and the prompt's typeahead):
+  that is the folder. Pass it to `fleet_start` as given or without the `@`; both work.
 - **Starting in a busy git folder:** the tool tells you when to ask "share the folder or a new worktree?". Ask with
   AskUserQuestion, then call again with `place`.
 - **Hand-offs:** request the brief, show it to the person in full, apply their edits, then deliver. Never deliver a

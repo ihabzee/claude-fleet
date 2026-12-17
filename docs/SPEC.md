@@ -130,7 +130,7 @@ session's own AskUserQuestion call, never a transcript; gone when it is answered
 - **The brain keeps no state in its own context.** Cards, pending hand-offs, confirmations and the audit log live in
   the store or in files. The digest and pane are rebuilt from those every time, so `/clear` or auto-compaction of the
   brain loses nothing.
-- The `fleet` mod turns on **brain mode** when the session's root holds a `.fleet-brain` marker (JSON; `~/claude-brain`
+- The `fleet` mod turns on **brain mode** when the session's root holds a `.fleet-brain` marker (JSON: `pluginDirs`, `newFolder`; `~/claude-brain`
   has one, and so does the sandbox brain):
   - **Pane**: header `Fleet · 13 · 3 need you  [New] [Group: status|project]   [Remove stopped (N)]` (the last only
     when some background session is stopped or finished; one confirmation for all, DECISIONS "Remove"); a scrolling list of sessions (name and
@@ -161,8 +161,8 @@ session's own AskUserQuestion call, never a transcript; gone when it is answered
 1. **Open the brain:** `claude attach brain` → plain-text digest: "3 need you: OOM restarts (permission, 12m) · Jen
    request (question, 40m) · SSO renewal (finished)". The pane opens too if the window is wide enough; `/fleet` opens
    it at any width.
-2. **Start:** "start a session in redcap-deploy-gcp about the OOM restarts", or pane **New** → recent folders →
-   topic. If the folder already has a live session and is a git repo, it asks: **share folder** or **new worktree**
+2. **Start:** "start a session in redcap-deploy-gcp about the OOM restarts", or pane **New** → the prompt reads
+   `Start a session in @<newFolder>/` and the `@` typeahead picks the folder → topic (DECISIONS "New"). If the folder already has a live session and is a git repo, it asks: **share folder** or **new worktree**
    (branch `fleet/<slug>`). Confirm screen shows folder, name, worktree choice and first prompt. It launches with
    `claude --bg --name …` (+ `--worktree`) and sends the first prompt.
 3. **Switch** (as built: Open runs `claude attach <id>` with the terminal handed over, else copies that command):
