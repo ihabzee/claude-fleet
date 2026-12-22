@@ -138,6 +138,8 @@ declare module 'claude-code' {
        * over), and after an attach that couldn't; true after one that did. The bar's hint says which.
        */
       canSwitch: boolean
+      /** SPIKE: the session shown on the left of the fleet split, by id; '' when the brain has the whole window. */
+      left: string
     }
     'fix-ledger': { items: { stage: string }[]; root: string }
   }

@@ -41,6 +41,7 @@ const threadVersionRef = { plugin: 'fleet', key: 'threadVersion' } as const
 const reachRef = { plugin: 'fleet', key: 'reach' } as const
 const canSwitchRef = { plugin: 'fleet', key: 'canSwitch' } as const
 const actionRef = { plugin: 'fleet', key: 'action' } as const
+const leftRef = { plugin: 'fleet', key: 'left' } as const
 const NO_FILTER = { sessionId: '', elsewhere: 0 }
 /** The filtered session's row mark (DECISIONS "Filter"): one cell in every terminal font, unlike ▶ the selection. */
 export const FILTER_MARK = '\u00bb '
@@ -326,8 +327,67 @@ async function selectRow($: EngineInterface, sessionId: string): Promise<void> {
  */
 async function pressRow($: EngineInterface, sessionId: string): Promise<void> {
   await selectRow($, sessionId)
+  const row = ((await read($, rowsRef)) ?? []).find(r => r.sessionId === sessionId)
+  if (row !== undefined && (await showLeft($, row))) return
   await update($, filterRef, f => (f?.sessionId === sessionId ? NO_FILTER : { sessionId, elsewhere: 0 }))
   await keepRing($, sessionId)
+}
+
+/** SPIKE: the fleet split (tmux -L fleet-left, session `fleet`): the brain on the right, a session's own terminal left. */
+const LEFT = ['tmux', '-L', 'fleet-left'] as const
+/** The list's share of the window: 80 columns at most, less in a narrow window, so the session stays the wider half. */
+const listColumns = (window: number) => Math.min(80, Math.floor(window * 0.43))
+
+/**
+ * SPIKE: which tmux pane is which. The left one carries the mark `@fleet left`, so no call here can name the brain's
+ * own pane by mistake: when the left one has already gone, the brain's pane takes its index.
+ */
+async function splitPanes($: EngineInterface): Promise<{ brain: string; left: string; width: number } | null> {
+  const format = '#{pane_id} #{window_width} #{@fleet}'
+  const r = await $.process.run([...LEFT, 'list-panes', '-t', 'fleet', '-F', format]).catch(() => null)
+  if (r === null || r.exitCode !== 0) return null
+  const panes = r.stdout
+    .trim()
+    .split('\n')
+    .map(line => {
+      const [id = '', width = '', mark = ''] = line.trim().split(' ')
+      return { id, width: Number(width), isLeft: mark === 'left' }
+    })
+  const brain = panes.find(p => !p.isLeft)
+  if (brain === undefined || brain.id === '') return null
+  return { brain: brain.id, left: panes.find(p => p.isLeft)?.id ?? '', width: brain.width }
+}
+
+async function showLeft($: EngineInterface, row: PaneRow): Promise<boolean> {
+  if (row.kind !== 'background' || !/^[0-9a-f]{8}$/.test(row.shortId)) return false
+  const at = await splitPanes($)
+  if (at === null) return false
+  const tmux = (...args: string[]) => $.process.run([...LEFT, ...args])
+  const home = (await $.env.get('HOME').catch(() => undefined)) ?? ''
+  const command = `env -u CLAUDECODE ${home}/.local/bin/claude attach ${row.shortId}` // the rig's shim refuses `claude attach`
+  const columns = String(at.width - listColumns(at.width) - 1)
+  const r =
+    at.left !== ''
+      ? await tmux('respawn-pane', '-k', '-t', at.left, command)
+      : await tmux('split-window', '-hb', '-P', '-F', '#{pane_id}', '-l', columns, '-t', at.brain, command)
+  if (r.exitCode !== 0) {
+    $.ui.log(`left: ${r.stderr.trim()}`)
+    return false
+  }
+  const id = at.left !== '' ? at.left : r.stdout.trim()
+  await tmux('set-option', '-p', '-t', id, '@fleet', 'left')
+  await tmux('select-pane', '-t', id)
+  await update($, leftRef, () => row.sessionId)
+  await $.ui.open({ id: PANE, title: 'Fleet', placement: 'full', focus: true })
+  return true
+}
+
+/** SPIKE: back to the brain: the left side closes and the brain has the whole window again. */
+async function closeLeft($: EngineInterface): Promise<void> {
+  const at = await splitPanes($)
+  if (at !== null && at.left !== '') await $.process.run([...LEFT, 'kill-pane', '-t', at.left]).catch(() => undefined)
+  await update($, leftRef, () => '')
+  await openPane($, false)
 }
 
 async function showAll($: EngineInterface): Promise<void> {
@@ -647,7 +707,8 @@ export function registerBrain(on: On): void {
     const self = (await read($, selfRef)) ?? ''
     const target = selectedRow(rows, nextSelection(rows, await read($, selectedRef)))
     const width = contentWidth(e.props.bodyColumns ?? 80)
-    const isFocus = e.props.placement === 'full'
+    const left = (await read($, leftRef)) ?? ''
+    const isFocus = e.props.placement === 'full' && left === ''
     const groups = [...new Set(rows.map(r => r.group))]
     const filter = (await read($, filterRef)) ?? NO_FILTER
     await read($, threadVersionRef) // the filtered session's count changes as its turns are tagged
@@ -844,6 +905,21 @@ export function registerBrain(on: On): void {
     }
     // The line under the docked header: how to filter, or what the conversation is filtered to and how to undo it.
     const filterView = (width: number) => {
+      if (left !== '') {
+        return (
+          <Box key="filter" columnGap={1}>
+            <Text wrap="truncate">
+              <Text bold color={BAR_BORDER}>
+                On the left:
+              </Text>{' '}
+              {rows.find(r => r.sessionId === left)?.name ?? 'a session'}
+            </Text>
+            <Box flexShrink={0}>
+              <Button key="back" label="Back to the brain" onPress={() => closeLeft($)} />
+            </Box>
+          </Box>
+        )
+      }
       if (rows.length === 0 && filter.sessionId === '') return null
       const name = filter.sessionId === '' ? '' : (filtered?.name ?? 'a session no longer listed')
       const line = filterLine({ name, turns: thread.turns[filter.sessionId] ?? 0, elsewhere: filter.elsewhere }, width)

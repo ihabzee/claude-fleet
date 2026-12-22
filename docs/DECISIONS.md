@@ -626,3 +626,9 @@ subfolders at once. The folder comes from `newFolder` in the brain's `.fleet-bra
 `/Users/ihabz/php`), else the home folder. `fleet_start` and hand-offs take an `@` folder (`resolveFolder`). Verified
 in the pane rig with real clicks. At narrow widths, with the pane inline, the host draws no typeahead, but Tab still
 completes.
+
+## The session itself on the left: a prototype (2026-12-22)
+
+Record: [decisions/session-on-the-left.md](decisions/session-on-the-left.md). **Not in main.** A click on a session
+opens the session itself in the left half of the brain's window (`claude attach` in a tmux split), instead of
+filtering the brain's chat. It works in the rig. The record has the options, what was measured and what is left to do.
