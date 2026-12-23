@@ -34,15 +34,12 @@ import {
   disabledActions,
   barText,
   ensureVisible,
-  focusLayout,
   itemHeight,
   listItems,
   maxOffset,
   scrollStep,
   windowCount,
   openHint,
-  previewLines,
-  PREVIEW_HEADING,
   primaryAction,
   resultLabel,
   rowHead,
@@ -55,7 +52,6 @@ import {
 const row = (id: string, group = 'Idle', kind: PaneRow['kind'] = 'background'): PaneRow => ({
   sessionId: id, shortId: id.slice(0, 8), name: `session ${id}`, kind, folder: 'redcap', branch: null,
   status: 'idle', line: 'redcap', needsReason: null, group, result: '', isStopped: false, isRemovable: false, ask: '',
-  preview: { hasCard: false, title: '', topic: '', who: null, ticket: null, pids: [], ledgerOpen: 0, worktree: null, startedAgo: '', updatedAgo: '' },
 })
 
 test('the bar keeps every line inside the pane, Remove apart, at every width, with or without Read', () => {
@@ -125,19 +121,19 @@ test('the header puts Remove stopped (N) beside the others when it fits, else un
   const header = 'Fleet · 14 · 1 needs you · 2 to review' // 38
   expect(removeStoppedLabel(10)).toBe('Remove stopped (10)')
   // No stopped session: no button, the header as before.
-  expect(headerLayout(header.length, header.length + HEADER_BUTTONS, false, 0)).toEqual({ inline: true, removeOwnLine: false })
-  expect(headerLayout(header.length, header.length + HEADER_BUTTONS - 1, false, 0)).toEqual({ inline: false, removeOwnLine: false })
+  expect(headerLayout(header.length, header.length + HEADER_BUTTONS, 0)).toEqual({ inline: true, removeOwnLine: false })
+  expect(headerLayout(header.length, header.length + HEADER_BUTTONS - 1, 0)).toEqual({ inline: false, removeOwnLine: false })
   // With one: 3 cells apart plus `[ Remove stopped (10) ]` (23).
-  expect(headerLayout(header.length, 200, false, 10)).toEqual({ inline: true, removeOwnLine: false })
-  expect(headerLayout(header.length, header.length + HEADER_BUTTONS + 26, false, 10)).toEqual({ inline: true, removeOwnLine: false })
-  expect(headerLayout(header.length, header.length + HEADER_BUTTONS + 25, false, 10).inline).toBe(false)
-  expect(headerLayout(header.length, 78, false, 10)).toEqual({ inline: false, removeOwnLine: false }) // the dock: under
-  expect(headerLayout(header.length, 59, false, 10)).toEqual({ inline: false, removeOwnLine: true }) // 140-col dock
+  expect(headerLayout(header.length, 200, 10)).toEqual({ inline: true, removeOwnLine: false })
+  expect(headerLayout(header.length, header.length + HEADER_BUTTONS + 26, 10)).toEqual({ inline: true, removeOwnLine: false })
+  expect(headerLayout(header.length, header.length + HEADER_BUTTONS + 25, 10).inline).toBe(false)
+  expect(headerLayout(header.length, 78, 10)).toEqual({ inline: false, removeOwnLine: false }) // the dock: under
+  // `[ New ]  [ Group: project ]` 27, then 3 cells and `[ Remove stopped (10) ]` 26: 53 is the least for one line.
+  expect(headerLayout(header.length, 53, 10)).toEqual({ inline: false, removeOwnLine: false })
+  expect(headerLayout(header.length, 52, 10)).toEqual({ inline: false, removeOwnLine: true })
   expect(headerRows({ inline: true, removeOwnLine: false })).toBe(1)
   expect(headerRows({ inline: false, removeOwnLine: false })).toBe(2)
   expect(headerRows({ inline: false, removeOwnLine: true })).toBe(3)
-  // The focus view has no Focus button, so it fits sooner.
-  expect(headerLayout(header.length, 59, true, 10).removeOwnLine).toBe(false)
   // The person's fleet has 10+ stopped: at the narrowest dock the label drops its brackets and still fits.
   expect(removeStoppedLabel(10, 23)).toBe('Remove stopped (10)')
   expect(removeStoppedLabel(10, MIN_WIDTH)).toBe('Remove 10 stopped')
@@ -281,50 +277,7 @@ test('on a stopped session Message and Hand off are disabled; stopped has its ow
   expect(STOPPED_STYLE.italic).toBe(true)
 })
 
-test('the focus view splits the window: preview left, list right (44 to 64), stacked under 95 columns', () => {
-  expect(focusLayout(200)).toEqual({ columns: true, listWidth: 64, previewWidth: 120 })
-  expect(focusLayout(110)).toEqual({ columns: true, listWidth: 44, previewWidth: 61 })
-  expect(focusLayout(96)).toEqual({ columns: true, listWidth: 44, previewWidth: 47 })
-  expect(focusLayout(95)).toEqual({ columns: true, listWidth: 44, previewWidth: 46 })
-  expect(focusLayout(94)).toEqual({ columns: false, width: 92 })
-  expect(focusLayout(80)).toEqual({ columns: false, width: 78 })
-  for (const w of [96, 110, 144, 200, 260]) {
-    const l = focusLayout(w)
-    if (l.columns) expect(l.listWidth + 3 + l.previewWidth).toBeLessThanOrEqual(w - 2)
-  }
-})
-
-test('the preview holds card data only, leaves out what the card lacks, and says how to see the session itself', () => {
-  const full = {
-    kind: 'background' as const, folder: 'redcap-deploy-gcp', branch: 'fix/oom', shortId: '1ab7a221', isStopped: false,
-    status: 'permission: Bash · 12m', name: 'OOM restarts', result: 'Raising the memory limit', ask: '',
-    preview: { hasCard: true, title: 'OOM restarts', topic: 'Investigate OOM restarts on som-prod', who: 'Jen', ticket: 'RSSD-1',
-      pids: [1342], ledgerOpen: 2, worktree: '/x/wt', startedAgo: '2h', updatedAgo: '3m' },
-  }
-  expect(previewLines(full)).toEqual([
-    { label: 'Status', value: 'permission: Bash · 12m' },
-    { label: 'Topic', value: 'Investigate OOM restarts on som-prod' },
-    { label: 'Where', value: 'redcap-deploy-gcp · ⎇ fix/oom · worktree' },
-    { label: 'Kind', value: 'background' },
-    { label: 'For', value: 'Jen · RSSD-1 · PID 1342' },
-    { label: 'Fix-ledger', value: '2 open items' },
-    { label: 'When', value: 'started 2h ago · card updated 3m ago' },
-    { label: 'Id', value: '1ab7a221 · claude attach 1ab7a221' },
-  ])
-  // No card, a window, stopped, the topic the same as the result: each says so or is left out.
-  const bare = { ...full, kind: 'interactive' as const, branch: null, isStopped: true, name: 'redcap', result: 'same',
-    preview: { hasCard: false, title: '', topic: 'same', who: null, ticket: null, pids: [], ledgerOpen: 0, worktree: null, startedAgo: '', updatedAgo: '' } }
-  expect(previewLines(bare)).toEqual([
-    { label: 'Status', value: 'stopped (its process is gone; Open resumes it)' },
-    { label: 'Where', value: 'redcap-deploy-gcp' },
-    { label: 'Kind', value: 'Terminal window' },
-    { label: 'Card', value: 'none: the fleet mod is not loaded in it' },
-    { label: 'Id', value: '1ab7a221' },
-  ])
-  expect(PREVIEW_HEADING).toContain('card only')
-})
-
-test("the focus view's list window: what fits, how far it goes, a scroll's step, keeping a pick in view", () => {
+test("the list window: what fits, how far it goes, a scroll's step, keeping a pick in view", () => {
   const rows = ['a', 'b', 'c', 'd', 'e', 'f'].map((id, i) => ({ ...row(id, i < 2 ? 'Needs you' : 'Idle') }))
   const items = listItems(rows)
   expect(items.map(i => (i.kind === 'group' ? `#${i.label}` : i.row.sessionId))).toEqual(['#Needs you', 'a', 'b', '#Idle', 'c', 'd', 'e', 'f'])
@@ -352,14 +305,14 @@ test("when Open or Read can't switch, the bar says plainly what happened and wha
 
 test("the bar's height counts its lines as drawn: border, title, result, hint or note, buttons", () => {
   const r = { ...row('a'), result: 'Raising the memory limit' }
-  // Docked at 110: border 2, title, one result line, the hint, one button row.
-  expect(barHeight(r, 110, false)).toBe(2 + 1 + 1 + 1 + 1)
-  expect(barHeight(r, 110, false, 2)).toBe(2 + 1 + 1 + 2 + 1) // a note on two lines
-  expect(barHeight({ ...r, result: '' }, 110, true)).toBe(2 + 0 + 0 + 1 + 1) // under the preview: no title
-  expect(barHeight(null, 110, false)).toBe(3)
+  // At 110: border 2, title, one result line, the hint, one button row.
+  expect(barHeight(r, 110)).toBe(2 + 1 + 1 + 1 + 1)
+  expect(barHeight(r, 110, 2)).toBe(2 + 1 + 1 + 2 + 1) // a note on two lines
+  expect(barHeight({ ...r, result: '' }, 110)).toBe(2 + 1 + 0 + 1 + 1)
+  expect(barHeight(null, 110)).toBe(3)
 })
 
-test('a question row: the bar says what it asks and that Open answers it; the preview leaves that to its bar', () => {
+test('a question row: the bar says what it asks and that Open answers it', () => {
   const q = { ...row('q'), needsReason: 'question' as const, status: 'question · 11m', result: 'Planning the prod apply', ask: 'Apply rule 1500? [Yes / No]' }
   expect(barText(q)).toBe('Asks: Apply rule 1500? [Yes / No]')
   expect(barText({ ...q, ask: '' })).toBe('Latest: Planning the prod apply')
@@ -367,12 +320,8 @@ test('a question row: the bar says what it asks and that Open answers it; the pr
   expect(openHint(q, 104)).toBe('Open answers it here: this terminal switches to it; ← then Esc comes back · or: claude attach q')
   expect(openHint(q, 44)).toBe('Open answers it here (← then Esc returns)')
   expect(openHint(q, 30)).toBe('Open answers it here')
-  // The preview's bar says "Asks: …"; its fields don't repeat it.
-  expect(previewLines(q)[0]).toEqual({ label: 'Status', value: 'question · 11m' })
-  expect(previewLines(q).some(f => f.value.includes('Apply rule 1500'))).toBe(false)
   // The bar's height counts its lines: border 2, title, text, hint, one button row.
-  expect(barHeight(q, 110, false)).toBe(2 + 1 + 1 + 1 + 1)
-  expect(barHeight(null, 110, false)).toBe(3)
+  expect(barHeight(q, 110)).toBe(2 + 1 + 1 + 1 + 1)
 })
 
 test("a click's outcome in the pane's voice: first line only, a decline reads as Cancelled", () => {

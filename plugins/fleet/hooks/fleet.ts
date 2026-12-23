@@ -18,7 +18,7 @@ export type Agent = {
   isLive: boolean
   cwd: string
   startedAt: number
-  /** Its process, while it runs: a peer message's envelope names the sender's socket by it (thread.ts senderId). */
+  /** Its process, while it runs. */
   pid?: number
 }
 
@@ -333,18 +333,6 @@ export function paneRows(rows: readonly Row[], by: 'status' | 'project', nowMs: 
         ask: n?.ask ?? '',
         isStopped: r.activity === 'ended',
         isRemovable: isRemovable(r),
-        preview: {
-          hasCard: r.card !== null,
-          title: r.card?.title ?? '',
-          topic: r.card?.topic ?? '',
-          who: r.card?.who ?? null,
-          ticket: r.card?.ticket ?? null,
-          pids: r.card?.pids ?? [],
-          ledgerOpen: r.card?.ledgerOpen ?? 0,
-          worktree: r.card?.where.worktree ?? null,
-          startedAgo: r.startedAt > 0 ? age(nowMs - r.startedAt) : '',
-          updatedAgo: r.card === null ? '' : age(nowMs - (Date.parse(r.card.updatedAt) || nowMs)),
-        },
       }
     }),
   )

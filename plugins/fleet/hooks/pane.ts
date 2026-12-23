@@ -68,12 +68,10 @@ export const BAR_CHROME = 4
 export const buttonWidth = (label: string): number => label.length + 4
 
 /**
- * What the header's `[ Focus ]  [ New ]  [ Group: project ]` take, with the gap before them. A header that leaves less room
- * than this draws them on the line below it rather than cutting the count.
+ * What the header's `[ New ]  [ Group: project ]` take, with the gap before them. A header that leaves less room than
+ * this draws them on the line below it rather than cutting the count.
  */
-export const HEADER_BUTTONS = 2 + buttonWidth('Focus') + BUTTON_GAP + buttonWidth('New') + BUTTON_GAP + buttonWidth('Group: project')
-/** The same in the focus view, which has no Focus button. */
-export const FOCUS_HEADER_BUTTONS = 2 + buttonWidth('New') + BUTTON_GAP + buttonWidth('Group: project')
+export const HEADER_BUTTONS = 2 + buttonWidth('New') + BUTTON_GAP + buttonWidth('Group: project')
 
 /**
  * The header's bulk action: removes every stopped or finished background session, after one confirmation.
@@ -90,8 +88,8 @@ export function removeStoppedLabel(n: number, width = Infinity): string {
  * "Remove stopped (N)" on a line of its own under the other buttons rather than past the pane's edge. It stands STOP_GAP
  * apart from them, as Remove does in the bar. `removable` 0 draws no such button.
  */
-export function headerLayout(headerLength: number, width: number, isFocus: boolean, removable: number): { inline: boolean; removeOwnLine: boolean } {
-  const others = (isFocus ? FOCUS_HEADER_BUTTONS : HEADER_BUTTONS) - 2
+export function headerLayout(headerLength: number, width: number, removable: number): { inline: boolean; removeOwnLine: boolean } {
+  const others = HEADER_BUTTONS - 2
   const remove = removable === 0 ? 0 : STOP_GAP + buttonWidth(removeStoppedLabel(removable, width))
   if (headerLength + 2 + others + remove <= width) return { inline: true, removeOwnLine: false }
   return { inline: false, removeOwnLine: remove > 0 && others + remove > width }
@@ -272,7 +270,7 @@ export const barText = (r: Pick<PaneRow, 'needsReason' | 'result' | 'ask'>): str
  *
  * `canSwitch` false: this terminal can't be handed over (a background brain viewed with `claude attach`: the host gives
  * a terminal only to an interactive session on this machine), so Open and Read copy `claude attach <id>`, and the hint
- * says that instead (DECISIONS "Filter").
+ * says that instead (DECISIONS "Read, Dismiss").
  */
 export function openHint(r: Pick<PaneRow, 'kind' | 'shortId' | 'needsReason' | 'isStopped' | 'ask'>, room: number, canSwitch = true): string {
   if (r.kind === 'interactive') return clip('A Terminal window: switch to it to answer.', room)
@@ -322,58 +320,9 @@ export function disabledActions(r: Pick<PaneRow, 'isStopped'>): ReadonlySet<stri
 /** How "stopped" looks in a row: its own colour (the theme's purple), italic, never red and never idle's grey. */
 export const STOPPED_STYLE = { color: 'merged', italic: true } as const
 
-/**
- * The focus view (the pane in the full window): the selected session's preview on the left, the list on the right.
- * Two columns from 95 columns of body, the list 44 to 64 wide; under that, the preview stacks above the list.
- */
-export const FOCUS_GAP = 3
-export const FOCUS_LIST_MIN = 44
-export const FOCUS_LIST_MAX = 64
-export const FOCUS_PREVIEW_MIN = 46
-export type FocusLayout = { columns: true; previewWidth: number; listWidth: number } | { columns: false; width: number }
-
-export function focusLayout(bodyColumns: number): FocusLayout {
-  const total = Math.max(MIN_WIDTH, bodyColumns - 2)
-  if (total < FOCUS_LIST_MIN + FOCUS_GAP + FOCUS_PREVIEW_MIN) return { columns: false, width: Math.min(total, MAX_WIDTH) }
-  const listWidth = Math.min(FOCUS_LIST_MAX, Math.max(FOCUS_LIST_MIN, Math.floor(total * 0.4)))
-  return { columns: true, listWidth, previewWidth: Math.min(MAX_WIDTH, total - FOCUS_GAP - listWidth) }
-}
-
-/** The preview's heading: what it is, and that it is the card, not the session. */
-export const PREVIEW_HEADING = 'Previewing \u00b7 card only (Open shows the session itself)'
-
-/**
- * The preview's fields for one session, from its card and `claude agents` only (DECISIONS "Focus"): never its
- * transcript, its last reply beyond the card's one state line, tool output or diffs. Fields it doesn't have are left
- * out. The latest state, or what a question dialog asks, is in the bar below the fields, whole (not twice).
- */
-export function previewLines(
-  r: Pick<PaneRow, 'kind' | 'folder' | 'branch' | 'shortId' | 'isStopped' | 'status' | 'name' | 'result' | 'preview'>,
-): { label: string; value: string }[] {
-  const p = r.preview
-  const out: { label: string; value: string }[] = []
-  out.push({ label: 'Status', value: r.isStopped ? 'stopped (its process is gone; Open resumes it)' : r.status })
-  if (p.title !== '' && p.title !== r.name) out.push({ label: 'Title', value: p.title })
-  if (p.topic !== '' && p.topic !== r.result) out.push({ label: 'Topic', value: p.topic }) // the bar shows the result
-  const where = [r.folder, r.branch === null ? '' : `\u2387 ${r.branch}`, p.worktree === null ? '' : 'worktree'].filter(Boolean).join(' \u00b7 ')
-  out.push({ label: 'Where', value: where })
-  out.push({ label: 'Kind', value: r.kind === 'interactive' ? 'Terminal window' : 'background' })
-  const forWhom = [p.who ?? '', p.ticket ?? '', p.pids.length === 0 ? '' : `PID ${p.pids.join(', ')}`].filter(Boolean).join(' \u00b7 ')
-  if (forWhom !== '') out.push({ label: 'For', value: forWhom })
-  if (p.ledgerOpen > 0) out.push({ label: 'Fix-ledger', value: `${p.ledgerOpen} open item${p.ledgerOpen === 1 ? '' : 's'}` })
-  const times = [p.startedAgo === '' ? '' : `started ${p.startedAgo} ago`, p.updatedAgo === '' ? '' : `card updated ${p.updatedAgo} ago`]
-  if (times.some(Boolean)) out.push({ label: 'When', value: times.filter(Boolean).join(' \u00b7 ') })
-  if (!p.hasCard) out.push({ label: 'Card', value: 'none: the fleet mod is not loaded in it' })
-  out.push({ label: 'Id', value: r.kind === 'interactive' ? r.shortId : `${r.shortId} \u00b7 claude attach ${r.shortId}` })
-  return out
-}
-
-/** Cells a preview label takes, with its gap: the longest label is "Fix-ledger". */
-export const PREVIEW_LABEL = 12
-
-// --- the focus view's own list window ------------------------------------------------------------------------
-// In the focus view the list scrolls by itself while the preview stays put. A scrolling Box may have nothing beside
-// it, so the pane draws a window of the list and moves it on `ui.scroll` (DECISIONS "Focus").
+// --- the list window -----------------------------------------------------------------------------------------
+// The list scrolls by itself while the header and the bar stay put: the pane draws a window of it and moves that on
+// `ui.scroll` (DECISIONS "The list window").
 
 /** The list as drawn, item by item: a group's heading, then its rows. */
 export type ListItem = { kind: 'group'; label: string; count: number } | { kind: 'row'; row: PaneRow; first: boolean }
@@ -429,26 +378,18 @@ export function ensureVisible(heights: readonly number[], offset: number, idx: n
 /** Items a scroll moves: a wheel tick one, a page key about a page (its rows over a session's three). */
 export const scrollStep = (by: number): number => (by === 0 ? 0 : Math.sign(by) * Math.max(1, Math.round(Math.abs(by) / 3)))
 
-/** The rows the focus view's preview takes at this width, as drawn: what the stacked list has to leave it. */
-export function previewRows(r: PaneRow | null, width: number, noteLines = 1): number {
-  if (r === null) return 1 + 1 + barHeight(null, width, true)
-  return 1 + 1 + 1 + 1 + previewLines(r).length + 1 + barHeight(r, width, true, noteLines)
-}
-
 /**
- * The bar's rows as drawn: its border, its title line (docked; under the preview only a Review item's Dismiss), its
- * text lines (barText), the hint (or what Open just did, `noteLines`), the button lines and Remove's own line. What the list
- * window has to leave it.
+ * The bar's rows as drawn: its border, its title line, its text lines (barText), the hint (or what Open just did,
+ * `noteLines`), the button lines and Remove's own line. What the list window has to leave it.
  */
-export function barHeight(r: PaneRow | null, width: number, inPreview: boolean, noteLines = 1): number {
+export function barHeight(r: PaneRow | null, width: number, noteLines = 1): number {
   if (r === null) return 3
-  const title = inPreview ? (r.needsReason === 'finished' ? 1 : 0) : 1
   const text = barText(r) === '' ? 0 : wrapText(barText(r), width - BAR_CHROME).length
   const layout = barLayout(width, barTail(r, width), actionsFor(r))
-  return 2 + title + text + noteLines + layout.lines.length + (layout.stopOwnLine ? 1 : 0)
+  return 2 + 1 + text + noteLines + layout.lines.length + (layout.stopOwnLine ? 1 : 0)
 }
 
-/** How long the bar keeps saying what Open or Read did instead of switching (DECISIONS "Filter", Open and Read). */
+/** How long the bar keeps saying what Open or Read did instead of switching (DECISIONS "Read, Dismiss"). */
 export const REACH_NOTE_MS = 3 * 60 * 1000
 
 /**

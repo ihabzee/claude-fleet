@@ -81,26 +81,6 @@ export type PaneRow = {
   isRemovable: boolean
   /** What its question dialog asks (NeedsMe.ask), checked and clipped on the card; '' when none waits. */
   ask: string
-  /** What the focus view's preview shows: card data only, each field as the card holds it (privacy-checked there). */
-  preview: PanePreview
-}
-
-/**
- * The focus view's preview of one session: what its card holds and what `claude agents` says, never its transcript.
- * Empty strings and null where the card has nothing (a session without the fleet mod has no card).
- */
-export type PanePreview = {
-  hasCard: boolean
-  title: string
-  topic: string
-  who: string | null
-  ticket: string | null
-  pids: number[]
-  ledgerOpen: number
-  worktree: string | null
-  /** How long ago it started and its card last changed: `2h`, `<1m`; '' when unknown. */
-  startedAgo: string
-  updatedAgo: string
 }
 
 declare module 'claude-code' {
@@ -114,15 +94,8 @@ declare module 'claude-code' {
       selected: string
       /** The brain's own wait (fleet.ts selfLine), '' when it waits on nobody. */
       self: string
-      /** The list window, docked or in the focus view: the first item it shows (pane.ts listItems). */
-      focusOffset: number
-      /**
-       * The session the brain's conversation is filtered to, by id (DECISIONS "Filter"); '' shows everything. With
-       * `elsewhere`, the turns about other sessions since it went on.
-       */
-      filter: { sessionId: string; elsewhere: number }
-      /** Bumped when rows are tagged, so the transcript rows draw again (thread.ts). */
-      threadVersion: number
+      /** The list window: the first item it shows (pane.ts listItems). */
+      listOffset: number
       /**
        * Open or Read couldn't switch this terminal (an attached background brain has none to hand over): what the bar
        * says instead, for that session, until another press or a few minutes pass.

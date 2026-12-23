@@ -22,7 +22,7 @@ import {
   shouldNotify,
   stripEnvelope,
 } from './card'
-import { brainContext, brainPromptSubmit, brainStart, brainToolCall, brainTurnComplete, brainTurnStart, isBrain, registerBrain } from './brain-hooks'
+import { brainContext, brainStart, brainToolCall, isBrain, registerBrain } from './brain-hooks'
 
 export const TOOL = 'mcp__fleet__card'
 export const cardKey = (sessionId: string): string => `card:${sessionId}`
@@ -221,7 +221,6 @@ export const register: Register = on => {
       peerTurns.set(e.turnId, isPeerPrompt(e.text))
       runningTurn = e.turnId
     }
-    await brainTurnStart($, e)
     return next(e)
   })
 
@@ -229,7 +228,6 @@ export const register: Register = on => {
     // A peer's message, or a background task's notice, doesn't answer what the session asked the person.
     const isFromPeer = isPeerPrompt(e.text) || isNoticePrompt(e.text)
     if (e.turnId === undefined) nextTurnFromPeer = isPeerPrompt(e.text)
-    await brainPromptSubmit($, e)
     const card = await change($, (c, now) => applyFallback(applyPrompt(c, now, isFromPeer), { prompt: e.text }, now))
     const text = stripEnvelope(e.text)
     const nowMs = await $.clock.now()
@@ -276,7 +274,6 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId !== undefined) return next(e)
-    await brainTurnComplete($, e)
     const isFromPeer = isTurnFromPeer(e.turnId)
     peerTurns.delete(e.turnId)
     if (runningTurn === e.turnId) runningTurn = null
