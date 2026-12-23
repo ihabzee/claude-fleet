@@ -5,7 +5,7 @@
 #   attach-rig.sh start                      # starts the background rig brain (one short Haiku turn) and attaches
 #   attach-rig.sh shot <cols> <rows> <name> [title]
 #   attach-rig.sh keys <tmux keys…> | find <text> | click <col> <row>
-#   attach-rig.sh stop                       # detaches, then claude stop + rm of the rig brain (by its recorded id)
+#   attach-rig.sh stop                       # detaches, then claude stop + rm of the rig brain (end.sh)
 # PLUGIN=<a plugins/fleet folder> runs another copy (e.g. ~/claude-fleet/plugins/fleet, for before shots).
 RIG="$(cd "$(dirname "$0")" && pwd)"
 PLUGIN="${PLUGIN:-$(cd "$RIG/../../plugins/fleet" && pwd)}"
@@ -17,7 +17,7 @@ case "$1" in
   start)
     mkdir -p "$RIG/out"
     out=$(cd "$RIG/brain" && $CLEAN "$HOME/.local/bin/claude" --bg -n test-pane-rig-bg --model haiku \
-      --plugin-dir "$PLUGIN" --settings "$("$RIG/settings.sh" bin clip)" \
+      --plugin-dir "$PLUGIN" --settings "$("$RIG/settings.sh" bin "${RIG_CLIP-clip}")" \
       "Reply with the single word ready." < /dev/null 2>&1)
     id=$(printf '%s' "$out" | sed -n 's/.*backgrounded[^0-9a-f]*\([0-9a-f]\{8\}\).*/\1/p' | head -1)
     [ -n "$id" ] || { echo "did not start: $out" >&2; exit 1; }
@@ -51,12 +51,6 @@ for n, line in enumerate(sys.stdin, 1):
     ;;
   stop)
     $T kill-server 2>/dev/null
-    id=$(cat "$RIG/out/attach-rig-id" 2>/dev/null)
-    # Only the id this script started, and only while it still carries the rig's name.
-    if [ -n "$id" ] && "$HOME/.local/bin/claude" agents --json --all < /dev/null \
-        | jq -e --arg id "$id" 'any(.[]; .id == $id and .name == "test-pane-rig-bg")' > /dev/null; then
-      "$HOME/.local/bin/claude" stop "$id" < /dev/null; "$HOME/.local/bin/claude" rm "$id" < /dev/null
-    fi
-    rm -f "$RIG/out/attach-rig-id"
+    "$RIG/end.sh" "$RIG/out/attach-rig-id" "$RIG/brain" test-pane-rig-bg
     ;;
 esac

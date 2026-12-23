@@ -5,8 +5,14 @@ RIG="$(cd "$(dirname "$0")/.." && pwd)"
 case "$1" in
   agents) if [ -s "$RIG/out/split-ids" ]; then exec node "$RIG/agents.mjs"; fi
     cat "$RIG/out/agents.json"; exit 0 ;;
-  # out/attach-ok names the one real test-* session Open may attach (to try Open from the pane for real).
-  attach) if [ -n "$2" ] && [ "$2" = "$(cat "$RIG/out/attach-ok" 2>/dev/null)" ]; then exec "$HOME/.local/bin/claude" "$@"; fi
+  # What may open: the rig's own brain and sessions (split-rig.sh), and the one real test-* session that out/attach-ok
+  # names (to try Open from the pane for real). A made-up row, clicked in `split-rig.sh try`, says what it is.
+  attach) if [ -n "$2" ] && cat "$RIG/out/attach-rig-id" "$RIG/out/split-ids" "$RIG/out/attach-ok" 2>/dev/null | grep -qxF -- "$2"; then exec "$HOME/.local/bin/claude" "$@"; fi
+    if [ -t 1 ] && [ -n "$2" ] && grep -qF -- "\"id\": \"$2\"" "$RIG/out/agents.json" 2>/dev/null; then
+      stty -echo
+      printf '\n  This row is made up: it is only here to fill the list.\n  The real ones are test-left-report and test-left-question.\n'
+      exec tail -f /dev/null
+    fi
     echo "pane rig: refused claude attach $2" >&2; exit 1 ;;
   # out/remove-ok names real throwaway test-* sessions (short ids, one per line) that stop and rm may act on, to try
   # Remove and Remove stopped for real. Every other id is refused.
