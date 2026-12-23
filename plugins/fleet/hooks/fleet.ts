@@ -1,6 +1,6 @@
 // The brain's view of the fleet: cards joined with `claude agents --json`, the digest, GC and target lookup.
 // Pure: no engine calls.
-import type { Card, NeedsMe, PaneRow } from '../types'
+import type { Card, HostApp, NeedsMe, PaneRow } from '../types'
 import { clip, compareForDigest, displayName } from './card'
 
 /** One row of `claude agents --json`: background rows carry `id` and `state`, interactive ones `pid` and `status`. */
@@ -64,6 +64,8 @@ export type Row = {
   activity: Card['activity'] | 'unknown'
   cwd: string
   startedAt: number
+  /** Its process, while it runs: which app holds a session with its own window (app.ts). */
+  pid?: number
 }
 
 const folderOf = (cwd: string): string => cwd.replace(/\/+$/, '').split('/').pop() ?? cwd
@@ -118,6 +120,7 @@ export function joinFleet(
           : (card?.activity ?? (a.state === 'working' || a.state === 'busy' ? 'busy' : a.state === 'blocked' ? 'waiting' : 'unknown')),
         cwd: card?.where.cwd ?? a.cwd,
         startedAt: a.startedAt,
+        ...(a.pid === undefined ? {} : { pid: a.pid }),
       }
     })
 }
@@ -296,8 +299,11 @@ export function gcKeys(cards: readonly Card[], known: readonly Agent[], nowMs: n
     .map(c => `card:${c.sessionId}`)
 }
 
-/** Rows for the pane: one status word or wait, one detail line, the group they draw under. */
-export function paneRows(rows: readonly Row[], by: 'status' | 'project', nowMs: number): PaneRow[] {
+/**
+ * Rows for the pane: one status word or wait, one detail line, the group they draw under. `apps`: the app that holds each
+ * session with a window of its own, by session id.
+ */
+export function paneRows(rows: readonly Row[], by: 'status' | 'project', nowMs: number, apps: ReadonlyMap<string, HostApp> = new Map()): PaneRow[] {
   return groupRows(rows, by).flatMap(g =>
     g.rows.map(r => {
       const n = r.needsMe
@@ -315,7 +321,8 @@ export function paneRows(rows: readonly Row[], by: 'status' | 'project', nowMs: 
       // What a question dialog asks leads; otherwise what the session last said.
       const detail = n?.ask ?? (r.card?.state || r.card?.topic || '')
       const stopped = r.activity === 'ended' && n !== null ? 'stopped' : '' // an idle row's status already says so
-      const place = [folderOf(r.cwd), branch === null ? '' : `⎇ ${branch}`, r.kind === 'interactive' ? 'window' : '', stopped]
+      const app = r.kind === 'interactive' ? (apps.get(r.sessionId) ?? null) : null
+      const place = [folderOf(r.cwd), branch === null ? '' : `⎇ ${branch}`, r.kind === 'interactive' ? (app?.name ?? 'window') : '', stopped]
       // A session that needs you leads with what it said, the why; the others with where they are.
       const parts = n !== null ? [detail, ...place] : [...place, detail]
       return {
@@ -333,6 +340,7 @@ export function paneRows(rows: readonly Row[], by: 'status' | 'project', nowMs: 
         ask: n?.ask ?? '',
         isStopped: r.activity === 'ended',
         isRemovable: isRemovable(r),
+        app,
       }
     }),
   )

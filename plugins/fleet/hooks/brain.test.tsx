@@ -1,144 +1,15 @@
-import { expect, mock, test } from 'claude-code/testing'
+import { expect, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import type { Card } from '../types'
+import {
+  AGENTS, FLEET14, GONE, HOME, LONG, NOW, POLICY, REVIEW_RESULT, START, USER_HOME, actions, allText, attaches, auditLines,
+  finishedCard, fleetTool, paneAt, refreshPane, world, type Found, type World,
+} from './brain-world'
 import { newCard } from './card'
 import { launchedId, newSessionPrompt, parseMarker, slug } from './brain'
 import { SESSION_CONTROL } from './brain-hooks'
 import { ownWorktree, worktreeProblems } from './worktree'
-
-const HOME = '/Users/me/claude-brain'
-const USER_HOME = '/Users/me'
-const NOW = Date.parse('2026-12-07T22:00:00Z')
-const LONG = 'OOM restarts on som-prod pods and memory'
-// As `claude agents --json --all` gives them: a live background session has its process (`pid`) and a `status`.
-const AGENTS = [
-  { id: 'aaaa1111', sessionId: 'aaaa1111-x', name: 'test-a', kind: 'background', state: 'blocked', status: 'idle', pid: 11, cwd: '/Users/me/sandbox/plain', startedAt: NOW - 60_000 },
-  { id: 'bbbb2222', sessionId: 'bbbb2222-x', name: LONG, kind: 'background', state: 'working', status: 'busy', pid: 12, cwd: '/Users/me/php/redcap-deploy-gcp', startedAt: NOW },
-  { sessionId: 'cccc3333-x', name: 'Jen request', kind: 'interactive', status: 'idle', pid: 4, cwd: '/Users/me/php/redcap', startedAt: NOW - 3_600_000 },
-  { id: 'brain000', sessionId: 'brain-x', name: 'brain', kind: 'background', state: 'working', status: 'busy', pid: 13, cwd: HOME, startedAt: NOW },
-]
-/** A background session that idled out: its process is gone (no `pid`, no `status`), its last `state` kept. */
-const GONE = { id: 'ee211aa1', sessionId: 'ee211aa1-x', name: 'Cloud Armor prod preview', kind: 'background', state: 'done', cwd: '/Users/me/php/redcap-deploy-gcp', startedAt: NOW - 7_200_000 }
-const POLICY = {
-  mode: 'dispatcher',
-  actions: { start: 'confirm', send: 'confirm', handoff: 'confirm', rename: 'confirm', stop: 'confirm', migrate: 'confirm' },
-  alwaysConfirm: ['prod', 'stop'],
-  prodPatterns: ['kubectl', '\\bprod\\b', 'som-prod'],
-}
-
-type World = {
-  files: Map<string, string>; sent: unknown[]; asked: string[]; options: string[][]; argv: string[][]; store: Map<string, unknown>
-  agents: unknown[]; filled: string[]; toasts: string[]; attachExit: number; opened: Record<string, unknown>[]
-  clock: ReturnType<typeof mock.clock>
-  /** Runs while a question is open, before it is answered: what changes while the person reads it. */
-  onAsk?: () => void
-  /** Lines the brain wrote to its transcript with $.ui.log (not sent to the model). */
-  logs: string[]
-}
-
-type WorldOpts = { answer?: string; policy?: unknown; agents?: unknown[]; attachExit?: number; brainKind?: string; marker?: string; dirs?: string[] }
-function world(on: On, opts: WorldOpts = {}): World {
-  const files = new Map<string, string>([
-    [`${HOME}/.fleet-brain`, opts.marker ?? '{"pluginDirs": []}'],
-    [`${HOME}/policy.json`, JSON.stringify(opts.policy ?? POLICY)],
-    ...(opts.dirs ?? []).map(d => [d, ''] as [string, string]),
-  ])
-  const store = new Map<string, unknown>()
-  const card: Card = {
-    ...newCard('aaaa1111-x', 'background', { cwd: '/Users/me/sandbox/plain', repoRoot: null, branch: 'main', worktree: null }, '2026-12-07T21:00:00Z'),
-    title: 'test-a',
-    needsMe: { reason: 'permission', since: '2026-12-07T21:48:00Z', tool: 'Bash' },
-  }
-  store.set('card:aaaa1111-x', card)
-  const w: World = { files, sent: [], asked: [], options: [], argv: [], store, agents: opts.agents ?? AGENTS, filled: [], toasts: [], attachExit: opts.attachExit ?? 1, opened: [], clock: undefined as never, logs: [] }
-  on('session.start', ($, e) => ({ cwd: e.cwd }))
-  on('session.id', () => ({ value: 'brain-x' }))
-  on('session.root', () => ({ value: HOME }))
-  on('session.cwd', () => ({ value: HOME }))
-  on('env.get', ($, e) => {
-    const name = (e as { name?: string }).name
-    if (name === 'HOME') return { value: USER_HOME } as never
-    return { value: name === 'CLAUDE_CODE_SESSION_KIND' ? (opts.brainKind ?? 'bg') : 'bg' } as never
-  })
-  on('fs.exists', ($, e) => ({ value: files.has(e.path as string) }) as never)
-  on('fs.stat', ($, e) => ({ value: { kind: 'file', size: (files.get(e.path as string) ?? '').length, mtimeMs: 0, isLink: false } }) as never)
-  on('fs.rename', ($, e) => {
-    const from = (e as { from: string }).from
-    files.set((e as { to: string }).to, files.get(from) ?? '')
-    files.delete(from)
-    return { value: undefined } as never
-  })
-  on('fs.read', ($, e) => {
-    const text = files.get(e.path as string)
-    if (text === undefined) throw new Error('ENOENT')
-    return { value: text } as never
-  })
-  on('fs.write', ($, e) => {
-    files.set(e.path as string, (e as { text?: string }).text ?? '')
-    return { value: undefined } as never
-  })
-  on('process.run', ($, e) => {
-    const argv = e.argv as string[]
-    w.argv.push(argv)
-    if (argv[0] === 'claude' && argv[1] === 'agents') return { value: { exitCode: 0, stdout: JSON.stringify(w.agents), stderr: '' } } as never
-    if (argv[0] === 'claude' && argv[1] === '--bg') return { value: { exitCode: 0, stdout: 'backgrounded · 5eed0001 · x', stderr: '' } } as never
-    if (argv[0] === 'claude' && (argv[1] === 'stop' || argv[1] === 'rm')) return { value: { exitCode: 0, stdout: 'ok', stderr: '' } } as never
-    // `claude attach` returns when the person comes back; exit 0 means it really attached.
-    // -1: no terminal to hand over (a background brain), as the host rejects `terminal: true` there.
-    if (argv[0] === 'claude' && argv[1] === 'attach' && w.attachExit === -1) throw new Error('no terminal to hand over')
-    if (argv[0] === 'claude' && argv[1] === 'attach') return { value: { exitCode: w.attachExit, stdout: '', stderr: '' } } as never
-    return { value: { exitCode: 1, stdout: '', stderr: '' } } as never
-  })
-  on('store.get', ($, e) => ({ value: store.get(e.key) }) as never)
-  on('store.set', ($, e) => {
-    store.set(e.key, e.value)
-    return { value: undefined } as never
-  })
-  on('store.delete', ($, e) => {
-    store.delete(e.key)
-    return { value: undefined } as never
-  })
-  on('store.keys', () => ({ value: [...store.keys()] }) as never)
-  on('tool.register', () => ({ value: { tool: 'x' } }) as never)
-  on('command.register', () => ({ value: { command: 'fleet' } }) as never)
-  on('ui.open', ($, e) => {
-    w.opened.push(e as unknown as Record<string, unknown>)
-    return { value: { isPlaced: true } } as never
-  })
-  on('ui.toast', ($, e) => {
-    w.toasts.push(String((e as { text?: unknown }).text ?? ''))
-    return { value: undefined } as never
-  })
-  on('ui.copy', () => ({ value: { isCopied: true } }) as never)
-  on('ui.log', ($, e) => {
-    w.logs.push(String((e as { text?: unknown }).text ?? ''))
-    return { value: undefined } as never
-  })
-  on('prompt.fill', ($, e) => {
-    w.filled.push((e as { text: string }).text)
-    return { isFilled: true } as never
-  })
-  on('session.send', ($, e) => {
-    w.sent.push(e)
-    return { isDelivered: true } as never
-  })
-  on('tool.call', ($, e) => {
-    if (e.tool !== 'AskUserQuestion') return { result: 'ran' } as never
-    const q = (e as unknown as { questions: { question: string; options: { label: string }[] }[] }).questions[0]!
-    w.asked.push(q.question)
-    w.options.push(q.options.map(o => o.label))
-    w.onAsk?.()
-    if (opts.answer === undefined) return { deny: 'dismissed' } as never
-    return { result: { questions: [q], answers: { [q.question]: opts.answer } } } as never
-  })
-  w.clock = mock.clock(on, { now: NOW })
-  return w
-}
-
-const START = { cwd: HOME, surface: 'terminal' as const, isInteractive: true }
-const fleetTool = (name: string, args: Record<string, unknown> = {}) => ({ tool: `mcp__fleet__${name}`, tool_use_id: `tu-${name}`, ...args }) as never
-const auditLines = (w: World) => (w.files.get(`${HOME}/log/actions.jsonl`) ?? '').trim().split('\n').filter(Boolean).map(l => JSON.parse(l))
 
 test('fleet_list gives the digest and table, leaving out the brain itself', async ($, on) => {
   world(on)
@@ -175,7 +46,7 @@ test('a declined or dismissed confirmation does nothing and is logged as decline
 test('a prod payload is labelled PROD in the question', async ($, on) => {
   const w = world(on, { answer: 'Do it' })
   await $.session.start(START)
-  await $.tool.call(fleetTool('fleet_send', { target: 'test-a', text: 'kubectl rollout restart deploy/redcap' }))
+  await $.tool.call(fleetTool('fleet_send', { target: 'test-a', text: 'kubectl rollout restart deploy/webapp' }))
   expect(w.asked[0]?.startsWith('PROD · Send this to')).toBe(true)
   expect(auditLines(w)[0]).toMatchObject({ isProd: true })
 })
@@ -191,7 +62,7 @@ test('ambiguous or unknown targets are refused before any question', async ($, o
 test('stop refuses interactive sessions, and asks then stops and removes a background one', async ($, on) => {
   const w = world(on, { answer: 'Do it' })
   await $.session.start(START)
-  const refused = await $.tool.call(fleetTool('fleet_stop', { target: 'Jen request' }))
+  const refused = await $.tool.call(fleetTool('fleet_stop', { target: 'Kim request' }))
   expect(String(refused.result)).toContain("can't stop it")
   const r = await $.tool.call(fleetTool('fleet_stop', { target: 'test-a' }))
   expect(String(r.result)).toContain('Stopped and removed "test-a"')
@@ -255,8 +126,8 @@ test('migrate run refuses while the window is still open', async ($, on) => {
   const w = world(on, { answer: 'Do it' })
   await $.session.start(START)
   const listed = await $.tool.call(fleetTool('fleet_migrate', { action: 'list' }))
-  expect(String(listed.result)).toContain('Jen request — cccc3333-x')
-  const r = await $.tool.call(fleetTool('fleet_migrate', { action: 'run', sessionId: 'cccc3333-x', name: 'Jen request' }))
+  expect(String(listed.result)).toContain('Kim request — cccc3333-x')
+  const r = await $.tool.call(fleetTool('fleet_migrate', { action: 'run', sessionId: 'cccc3333-x', name: 'Kim request' }))
   expect(String(r.result)).toContain('still open in its window')
   expect(w.asked).toEqual([])
 })
@@ -283,54 +154,6 @@ test('the pane fits 110, 144 and 200 columns without cutting names', async ($, o
 })
 
 // --- the pane: layout and click targets (DECISIONS "pane rows") -----------------------------
-
-const MORE = [
-  ['dddd4444', 'REDCap upgrade 15.2', 'working', 'redcap'],
-  ['eeee5555', 'EM security review', 'working', 'em-autonotify'],
-  ['ffff6666', 'Data dictionary diff', 'working', 'dd-tools'],
-  ['abab7777', 'Survey invite bounce', 'blocked', 'redcap-mailer'],
-  ['acac8888', 'SSO renewal', 'idle', 'redcapcloud'],
-  ['adad9999', 'MLM Lexie questions', 'idle', 'mlm'],
-  ['aeae0000', 'Alerts cron audit', 'idle', 'redcap-deploy-gcp'],
-  ['afaf1111', 'Helm chart bump', 'idle', 'redcap-helm'],
-  ['baba2222', 'Old export cleanup', 'idle', 'exports'],
-  ['bcbc3333', 'redcap-deploy-gcp-8e', 'idle', 'redcap-deploy-gcp'],
-  ['bdbd4444', 'PICD SOW', 'idle', 'picd'],
-].map(([id, name, state, folder], i) => ({ id, sessionId: `${id}-x`, name, kind: 'background', state, status: state === 'working' ? 'busy' : 'idle', pid: 100 + i, cwd: `/Users/me/php/${folder}`, startedAt: NOW - i * 60_000 }))
-const FLEET14 = [...AGENTS, ...MORE] // 14 sessions and the brain
-
-// Tall by default, so the whole list is drawn; a short one tests the list window.
-const paneAt = (columns: number, bodyRows = 120) =>
-  ({
-    plugin: 'fleet',
-    component: 'Pane',
-    requestId: 'fleet',
-    surface: 'terminal',
-    props: { title: 'Fleet', isFocused: true, bodyColumns: columns, placement: 'dock', scroll: { offset: 0, bodyRows }, view: {} },
-  }) as never
-
-type Found = { key: string | undefined }
-const ACTION_KEY = /^(dismiss|read|open|msg|hand|ren|remove)-(?!stopped$)(.+)$/
-/** The action bar's buttons, as [action, session id]. */
-const actions = (buttons: Found[]): string[][] =>
-  buttons.flatMap(b => {
-    const m = ACTION_KEY.exec(b.key ?? '')
-    return m === null ? [] : [[m[1] ?? '', m[2] ?? '']]
-  })
-/** Every string under an element's children, in order. */
-const allText = (children: unknown): string => {
-  if (typeof children === 'string') return children
-  if (Array.isArray(children)) return children.map(allText).join('')
-  if (children !== null && typeof children === 'object') {
-    const el = children as { children?: unknown; props?: { children?: unknown } }
-    return allText(el.children ?? el.props?.children ?? '')
-  }
-  return ''
-}
-const refreshPane = async (ui: { press: (t: { key: string }) => Promise<unknown> }) => {
-  await ui.press({ key: 'group' }) // to project, refreshed
-  await ui.press({ key: 'group' }) // back to status, refreshed
-}
 
 test('with 14 sessions the pane fits 24 to 200 columns: no line too wide, names whole, one row button each', async ($, on) => {
   world(on, { agents: FLEET14 })
@@ -378,7 +201,7 @@ test('the list only selects: the bar alone holds actions, all for the selected s
   await ui.press({ key: 'remove-bbbb2222-x' })
   await w.clock.settle()
   expect(w.filled).toEqual([`Tell "${LONG}": `])
-  expect(w.asked).toEqual([`PROD · Stop and remove "${LONG}" (bbbb2222, redcap-deploy-gcp, background)? Its conversation stays on disk.`])
+  expect(w.asked).toEqual([`PROD · Stop and remove "${LONG}" (bbbb2222, webapp-deploy-gcp, background)? Its conversation stays on disk.`])
   expect(w.options).toEqual([['Cancel', 'Do it']])
   expect(w.argv.some(a => a[0] === 'claude' && (a[1] === 'stop' || a[1] === 'rm'))).toBe(false)
   expect(auditLines(w).map(l => [l.target, l.outcome])).toEqual([[LONG, 'declined']])
@@ -395,7 +218,7 @@ test('a re-sort keeps the bar on its session; a closed session leaves no actions
   await $.session.start(START)
   const ui = await $.ui.mount(paneAt(110))
   await ui.press({ key: 'row-eeee5555-x' })
-  // EM security review starts waiting on a permission: it moves up into "Needs you".
+  // IT security review starts waiting on a permission: it moves up into "Needs you".
   w.agents = FLEET14.map(a => (a.sessionId === 'eeee5555-x' ? { ...a, state: 'blocked' } : a))
   await refreshPane(ui)
   expect(await ui.find({ type: 'Text', text: /^Needs you · 3/ })).toBeDefined()
@@ -426,22 +249,13 @@ test("the brain's own question shows at the top of its pane; a finish doesn't; t
   // The bar says how to get to the selected session: from a background brain, Open copies the command.
   expect(await ui.find({ type: 'Text', text: 'Open: copies claude attach aaaa1111 to paste in a new terminal tab' })).toBeDefined()
   await ui.press({ key: 'row-cccc3333-x' })
-  expect(await ui.find({ type: 'Text', text: 'A Terminal window: switch to it to answer.' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: "It has a window of its own, so it can't open here." })).toBeDefined()
   // The brain finished (every brain answer does): no line.
   w.store.set('card:brain-x', own({ reason: 'finished', since: '2026-12-07T21:59:00Z' }))
   await refreshPane(ui)
   expect(await ui.find({ key: 'self' })).toBeUndefined()
   await ui.unmount()
 })
-
-const REVIEW_RESULT = 'Log audit done: no legit traffic blocked in 24h; 3 bot IPs denied; frontend flipped at 11:40 and the 403 rate is flat'
-const finishedCard = () => ({
-  ...newCard('dddd4444-x', 'background', { cwd: '/Users/me/php/redcap', repoRoot: null, branch: null, worktree: null }, '2026-12-07T21:00:00Z'),
-  title: 'REDCap upgrade 15.2',
-  state: REVIEW_RESULT,
-  needsMe: { reason: 'finished' as const, since: '2026-12-07T21:15:00Z' },
-})
-const attaches = (w: World) => w.argv.filter(a => a[0] === 'claude' && a[1] === 'attach').map(a => a[2])
 
 test('a finished session is under Review with its whole result; Read is its one primary way in, Open is not there', async ($, on) => {
   const w = world(on, { agents: FLEET14 })
@@ -517,12 +331,12 @@ test('Dismiss clears a finished one without opening it; the frame stays neutral 
   await ui.unmount()
 })
 
-test('a Terminal window gets no Stop button, a note in its place; project grouping keeps the selection', async ($, on) => {
+test('a session with a window of its own gets no Open and no Remove, a note in its place; grouping keeps the selection', async ($, on) => {
   world(on, { agents: FLEET14 })
   await $.session.start(START)
   const ui = await $.ui.mount(paneAt(82))
-  await ui.press({ key: 'row-cccc3333-x' }) // Jen request, interactive
-  expect(actions(await ui.findAll({ type: 'Button' })).map(a => a[0])).toEqual(['open', 'msg', 'hand', 'ren'])
+  await ui.press({ key: 'row-cccc3333-x' }) // Kim request, interactive; ps doesn't say which app holds it
+  expect(actions(await ui.findAll({ type: 'Button' })).map(a => a[0])).toEqual(['msg', 'hand', 'ren'])
   expect(await ui.find({ type: 'Text', text: 'close its window to stop' })).toBeDefined()
   await ui.press({ key: 'group' })
   expect(await ui.find({ key: 'group' })).toMatchObject({ props: { label: 'Group: project' } })
@@ -542,7 +356,7 @@ test('a background session whose process is gone shows stopped everywhere; a sen
   await $.session.start(START)
   const listed = String((await $.tool.call(fleetTool('fleet_list'))).result)
   expect(listed).toContain('Idle: 2 (1 stopped)') // the digest counts idle sessions: the table names each
-  expect(listed).toContain('Cloud Armor prod preview | ee211aa1 | background | /Users/me/php/redcap-deploy-gcp | stopped')
+  expect(listed).toContain('Cloud Armor prod preview | ee211aa1 | background | /Users/me/php/webapp-deploy-gcp | stopped')
   // The send is refused up front with how to resume it: no question, nothing sent.
   const r = String((await $.tool.call(fleetTool('fleet_send', { target: 'ee211aa1', text: 'rerun the preview' }))).result)
   expect(r).toBe(
@@ -569,7 +383,7 @@ test('a background session whose process is gone shows stopped everywhere; a sen
   await ui.press({ key: 'remove-ee211aa1-x' })
   await w.clock.settle()
   expect(w.filled).toEqual([])
-  expect(w.asked.at(-1)).toBe('PROD · Remove "Cloud Armor prod preview" (ee211aa1, redcap-deploy-gcp, background) (already stopped)? Its conversation stays on disk.')
+  expect(w.asked.at(-1)).toBe('PROD · Remove "Cloud Armor prod preview" (ee211aa1, webapp-deploy-gcp, background) (already stopped)? Its conversation stays on disk.')
   expect(w.argv.filter(a => a[0] === 'claude' && a[1] === 'rm').map(a => a[2])).toEqual(['ee211aa1'])
   expect(auditLines(w).at(-1)).toMatchObject({ action: 'stop', target: 'Cloud Armor prod preview', verdict: 'confirm', outcome: 'approved', by: 'user' })
   expect((await ui.find({ type: 'Text', text: 'Removed "Cloud Armor prod preview" (ee211aa1).' }))?.props).toMatchObject({ color: 'success' })
@@ -596,7 +410,7 @@ test('helpers: launch output, marker, slugs, the shell pattern, worktree problem
   expect(parseMarker('plain text marker')).toEqual({ pluginDirs: [], newFolder: null })
   expect(newSessionPrompt('/Users/me/php')).toBe('Start a session in @/Users/me/php/')
   expect(newSessionPrompt('/Users/me/php/')).toBe('Start a session in @/Users/me/php/')
-  expect(slug('Jen request: survey queue!')).toBe('jen-request-survey-queue')
+  expect(slug('Kim request: survey queue!')).toBe('kim-request-survey-queue')
   expect(SESSION_CONTROL.test('claude --bg -n x "hi"')).toBe(true)
   expect(SESSION_CONTROL.test('ls && claude rm 1234')).toBe(true)
   expect(SESSION_CONTROL.test('claude agents --json')).toBe(false)
@@ -641,6 +455,7 @@ test('a short pane shows a window of the list and keeps the picked row in it', a
 test('a row press only selects: it opens nothing, fills nothing, and hides nothing of the conversation', async ($, on) => {
   const w = world(on, { agents: FLEET14 })
   await $.session.start(START)
+  await w.clock.settle()
   const opened = w.opened.length
   const ui = await $.ui.mount(paneAt(110))
   await ui.press({ key: 'row-eeee5555-x' })
@@ -650,8 +465,9 @@ test('a row press only selects: it opens nothing, fills nothing, and hides nothi
   expect(w.opened.length).toBe(opened)
   expect(w.filled).toEqual([])
   expect(attaches(w)).toEqual([])
-  // The conversation filter is gone, and so is the Focus view.
-  for (const key of ['filter', 'show-all', 'focus']) expect(await ui.find({ key })).toBeUndefined()
+  // Without the brain's split window (scripts/brain) nothing opens here, and the line under the header says how to get it.
+  expect(await ui.find({ type: 'Text', text: 'To open sessions here, start the brain with: brain' })).toBeDefined()
+  for (const key of ['next', 'back', 'ask']) expect(await ui.find({ key })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -764,19 +580,19 @@ test("the digest rides on a prompt only when the fleet changed since the brain l
   }
   const first = await digestOn('what needs me?')
   expect(first).toContain('Idle: ')
-  expect(first).not.toContain('PICD SOW') // idle sessions are counted, not named
+  expect(first).not.toContain('ACME SOW') // idle sessions are counted, not named
   // Ten minutes on, nothing changed: not again.
   await w.clock.advance(11 * 60 * 1000)
   expect(await digestOn('anything new?')).toBeUndefined()
   // A session starts waiting on the person: the next prompt after ten minutes carries it.
-  w.store.set('card:eeee5555-x', { ...(w.store.get('card:aaaa1111-x') as Card), sessionId: 'eeee5555-x', title: 'EM security review' })
+  w.store.set('card:eeee5555-x', { ...(w.store.get('card:aaaa1111-x') as Card), sessionId: 'eeee5555-x', title: 'IT security review' })
   await w.clock.advance(11 * 60 * 1000)
-  expect(await digestOn('and now?')).toContain('EM security review')
+  expect(await digestOn('and now?')).toContain('IT security review')
   // Within ten minutes, nothing rides, changed or not.
   expect(await digestOn('ok')).toBeUndefined()
   // The person asks for it: the whole digest, idle names and all.
   const asked = (await $.command.run({ command: 'fleet', args: 'digest' } as never)) as { text?: string }
-  expect(asked.text).toContain('PICD SOW')
+  expect(asked.text).toContain('ACME SOW')
 })
 
 // --- Remove stopped: the header's bulk removal (DECISIONS "Remove") -------------------------
@@ -793,7 +609,7 @@ const REMOVE_FLEET = [
   ...AGENTS,
   GONE,
   stoppedAgent('f0f0aaaa', 'test-old'),
-  { id: 'dddd4444', sessionId: 'dddd4444-x', name: 'REDCap upgrade 15.2', kind: 'background', state: 'done', status: 'idle', pid: 21, cwd: '/Users/me/php/redcap', startedAt: NOW - 3_600_000 },
+  { id: 'dddd4444', sessionId: 'dddd4444-x', name: 'Webapp upgrade 15.2', kind: 'background', state: 'done', status: 'idle', pid: 21, cwd: '/Users/me/php/webapp', startedAt: NOW - 3_600_000 },
   stoppedAgent('f1f1bbbb', 'test-asks'),
   stoppedAgent('f2f2cccc', 'test-tree', TREE),
   { id: 'f3f3dddd', sessionId: 'f3f3dddd-x', name: 'test-idle', kind: 'background', state: 'done', status: 'idle', pid: 22, cwd: '/Users/me/sandbox/plain', startedAt: NOW },
@@ -829,15 +645,15 @@ test('Remove stopped asks once, naming each one and what it skips, then removes 
       'PROD · Remove 3 stopped or finished background sessions from the fleet? Their conversations stay on disk.',
       '• "Cloud Armor prod preview" (ee211aa1)',
       '• "test-old" (f0f0aaaa)',
-      '• "REDCap upgrade 15.2" (dddd4444) (finished, still running: stopped first)',
+      '• "Webapp upgrade 15.2" (dddd4444) (finished, still running: stopped first)',
       'Skipped, not removed:',
       '• "test-tree" (f2f2cccc): its worktree has unsaved work',
     ].join('\n'),
   )
   // Never a permission wait, a question (even stopped), a busy one, an idle one, a window or the brain.
-  for (const name of ['test-a', LONG, 'Jen request', 'test-asks', 'test-idle', 'brain']) expect(q).not.toContain(`"${name}"`)
+  for (const name of ['test-a', LONG, 'Kim request', 'test-asks', 'test-idle', 'brain']) expect(q).not.toContain(`"${name}"`)
   expect(removals(w)).toEqual(['stop ee211aa1', 'rm ee211aa1', 'stop f0f0aaaa', 'rm f0f0aaaa', 'stop dddd4444', 'rm dddd4444'])
-  expect(r).toContain('Removed 3: "Cloud Armor prod preview" (ee211aa1), "test-old" (f0f0aaaa), "REDCap upgrade 15.2" (dddd4444).')
+  expect(r).toContain('Removed 3: "Cloud Armor prod preview" (ee211aa1), "test-old" (f0f0aaaa), "Webapp upgrade 15.2" (dddd4444).')
   expect(r).toContain(`Skipped 1: "test-tree" (f2f2cccc), its worktree ${TREE} has unsaved work: git status failed in ${TREE}.`)
   // Cards and the fleet rename of the removed ones are gone; the skipped and the asking ones keep theirs.
   expect(w.store.has('card:dddd4444-x')).toBe(false)
@@ -849,7 +665,7 @@ test('Remove stopped asks once, naming each one and what it skips, then removes 
   expect(lines.map(l => [l.target, l.action, l.verdict, l.outcome, l.by])).toEqual([
     ['Cloud Armor prod preview', 'stop', 'confirm', 'approved', 'user'],
     ['test-old', 'stop', 'confirm', 'approved', 'user'],
-    ['REDCap upgrade 15.2', 'stop', 'confirm', 'approved', 'user'],
+    ['Webapp upgrade 15.2', 'stop', 'confirm', 'approved', 'user'],
   ])
   expect(lines.every(l => l.detail === 'Remove stopped')).toBe(true)
   expect(lines[0]).toMatchObject({ isProd: true })
@@ -883,7 +699,7 @@ test('Remove stopped goes through the policy: a denied target is skipped and log
   expect(removals(w)).toEqual(['stop f0f0aaaa', 'rm f0f0aaaa'])
   expect(r).toContain('Removed 1: "test-old" (f0f0aaaa).')
   const lines = auditLines(w)
-  expect(lines.filter(l => l.outcome === 'denied').map(l => l.target)).toEqual(['Cloud Armor prod preview', 'REDCap upgrade 15.2'])
+  expect(lines.filter(l => l.outcome === 'denied').map(l => l.target)).toEqual(['Cloud Armor prod preview', 'Webapp upgrade 15.2'])
   expect(lines.filter(l => l.outcome === 'approved').map(l => l.target)).toEqual(['test-old'])
 })
 
@@ -996,9 +812,9 @@ test('fleet_start names the resolved folder when it is missing, not the @ text',
 })
 
 test('a hand-off into a new session takes an @ folder and asks with the resolved path', async ($, on) => {
-  const w = world(on, { answer: 'Do it', dirs: ['/Users/me/php/redcap'] })
+  const w = world(on, { answer: 'Do it', dirs: ['/Users/me/php/webapp'] })
   await $.session.start(START)
-  const r = await $.tool.call(fleetTool('fleet_handoff', { action: 'deliver', brief: 'Continue the pod check.', folder: '@~/php/redcap/', title: 'test-ho' }))
-  expect(String(r.result)).toContain('in /Users/me/php/redcap.')
-  expect(w.asked.at(-1)).toBe('Start a new background session "test-ho" in /Users/me/php/redcap with the hand-off brief (1 lines) as its first prompt?')
+  const r = await $.tool.call(fleetTool('fleet_handoff', { action: 'deliver', brief: 'Continue the pod check.', folder: '@~/php/webapp/', title: 'test-ho' }))
+  expect(String(r.result)).toContain('in /Users/me/php/webapp.')
+  expect(w.asked.at(-1)).toBe('Start a new background session "test-ho" in /Users/me/php/webapp with the hand-off brief (1 lines) as its first prompt?')
 })

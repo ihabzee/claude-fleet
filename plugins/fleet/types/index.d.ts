@@ -61,6 +61,9 @@ export type Card = {
   endReason?: string
 }
 
+/** The app whose terminal a session runs in (PhpStorm, Terminal), and its bundle, which `open -a` brings forward. */
+export type HostApp = { name: string; path: string }
+
 /** One pane row as the brain draws it: a live session joined with its card. */
 export type PaneRow = {
   sessionId: string
@@ -81,6 +84,8 @@ export type PaneRow = {
   isRemovable: boolean
   /** What its question dialog asks (NeedsMe.ask), checked and clipped on the card; '' when none waits. */
   ask: string
+  /** The app a session with its own window runs in; null for a background one, and when it isn't known. */
+  app: HostApp | null
 }
 
 declare module 'claude-code' {
@@ -111,6 +116,15 @@ declare module 'claude-code' {
        * over), and after an attach that couldn't; true after one that did. The bar's hint says which.
        */
       canSwitch: boolean
+      /** The brain is shown in its own split window (scripts/brain): a click opens a session on the left (split.ts). */
+      isSplit: boolean
+      /** The session on the left of that window, by id; '' when the brain has it all. tmux's answer, never a guess. */
+      left: string
+      /**
+       * Where the list was asked for while a session is on the left: over the brain's chat, or above its prompt, which
+       * keeps the person's words; '' is the chat with the strip. The host alone says when `full` ends (Esc, a dialog).
+       */
+      listSeat: 'full' | 'inline' | ''
     }
     'fix-ledger': { items: { stage: string }[]; root: string }
   }
