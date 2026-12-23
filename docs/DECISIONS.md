@@ -114,6 +114,9 @@ host hands a terminal over only in an interactive session on this machine. In a 
 `claude attach` (the person's) it rejects, and still no other way exists. So there Open and Read copy the command and
 the **bar** says so (a toast alone hid under the focus view).
 
+**Update (2026-12-22, "Session on the left"):** `brain` now opens the brain inside a tmux split, and a click runs
+`claude attach` in the other half. That needs nothing from the host.
+
 ### S6 — SendMessage and resume: yes
 
 - A SendMessage from the dev session (auto mode) to a background session in default mode was **not held**. The
@@ -184,9 +187,9 @@ edits `~/.claude.json` itself. The install script trusts `~/claude-brain` and `s
 2. §4.1 Card tool → instructions in the tool description, no `prompt.compose` section (S7).
 3. §4.1 State tracking → `session.state`, not `classic.*` / AskUserQuestion hooks (S3).
 4. ✅ Items 1–3 are applied to SPEC §4.1/§4.2 with M1.
-5. §4.3 Digest trigger → `session.attach` is described as a *remote client* joining. Whether a terminal
-   `claude attach` raises it is ⏳ checked in the manual steps. Fallback: the digest comes with the first prompt
-   after attach (`prompt.submit`) and on `/fleet`.
+5. §4.3 Digest trigger → `session.attach` is described as a *remote client* joining. A terminal's `claude attach` does not
+   raise it (checked in the rig, 2026-12-22). There the digest comes with the first prompt after 10 minutes away
+   (`prompt.submit`) and on `/fleet`.
 6. §5 Flow 3 Switch → Open copies the attach command (S5, unless your check shows otherwise).
 
 ## Found while building M1–M6
@@ -374,6 +377,9 @@ staying selected, and nothing stopped or sent. In the rig, a **real click** on S
 
 ## Read: open a finished session to see it, marked seen on return (2026-12-08)
 
+> In the brain's own window Read now shows the session on the left, and it counts as seen once it leaves there
+> ("Session on the left"). What follows still holds for a brain viewed any other way.
+
 The person, after #2: "UI says seen, but in reality I can't see it. I want Seen to actually display it, not just
 dismiss the notification." Their decision, relayed by the brain: Read replaces Seen on Review items.
 
@@ -463,6 +469,9 @@ marked seen and showed live ([shot](pane/stopped-back.png)).
 
 ## Focus: the main area previews the selected session, from its card (2026-12-08)
 
+> **Removed on 2026-12-22.** The session itself on the left does what this was for ("Session on the left"). Its list window
+> stays, as the list's own ("The list window").
+
 The person: "I want the left pane to change based on the selected session from the right menu." The plan below went to
 them through the brain first, and they approved it as written.
 
@@ -531,6 +540,8 @@ them through the brain first, and they approved it as written.
   place ([shot](pane/focus-scrolled.png)); the stacked view keeps the pick in view after a resize.
 
 ## Filter: a click on a session shows only its messages (2026-12-08)
+
+> **Removed on 2026-12-22**, for the same reason ("Session on the left"). `/fleet gc` drops the tags it kept.
 
 The whole record (cause, host facts, design, verification, screenshots): [decisions/filter.md](decisions/filter.md).
 This file is long; new sections go under `decisions/`.
@@ -626,3 +637,24 @@ subfolders at once. The folder comes from `newFolder` in the brain's `.fleet-bra
 `/Users/ihabz/php`), else the home folder. `fleet_start` and hand-offs take an `@` folder (`resolveFolder`). Verified
 in the pane rig with real clicks. At narrow widths, with the pane inline, the host draws no typeahead, but Tab still
 completes.
+
+## The list window (2026-12-08, once part of "Focus")
+
+A scrolling Box may have nothing fixed beside or under it, so the pane draws a **window** of its list (`listItems`,
+`windowCount`) sized to the rows it has, with `↑ n more` / `↓ n more` counting sessions. Its `ui.scroll` hook keeps the
+pane still and moves the list: a wheel tick one item, a page key about a page. The window follows the selected row as it
+draws (`ensureVisible`) until the person scrolls by hand. So the header and the bar never move.
+
+## Session on the left: a click opens the session itself (2026-12-22)
+
+Record: [decisions/session-on-the-left.md](decisions/session-on-the-left.md). The person found the brain's left side useless:
+a click filtered the brain's chat, which shows what was said *about* a session, not the session. Now `brain` opens a window
+with two sides (a tmux split nobody sees), and **a click runs `claude attach` on the left**: the real session, live, to read
+and answer. The list stays on the right with **Next question (N)**, **Back to the brain** and a box to ask the brain. A
+finished session counts as read once it leaves the left. tmux is the one source for what is there. The filter, `Show all` and
+Focus are gone.
+
+What is typed on the left counts as the person's words, so the brain's guard now refuses tmux, AppleScript typing and
+`claude attach` from the model: a guard against a slip, not a sandbox. Without tmux 3.3, on the phone, or for a session with a
+window of its own, the pane works as before. Verified in the split rig with real mouse events; the real Terminal.app is still
+to be checked.

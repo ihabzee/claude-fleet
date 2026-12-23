@@ -1,5 +1,8 @@
 # Filter: a click on a session shows only its messages (2026-12-08)
 
+> **Removed on 2026-12-22**: a click now opens the session itself ([session-on-the-left.md](session-on-the-left.md)). The host
+> facts below still hold; `thread.ts` is gone.
+
 Summary in [DECISIONS.md](../DECISIONS.md) "Filter". This file has the whole record: cause, host facts, design,
 verification. Code: `plugins/fleet/hooks/thread.ts` (pure), `brain-hooks.tsx` (hooks, pane), `pane.ts`
 (`reachNote`, `barHeight`).

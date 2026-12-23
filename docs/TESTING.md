@@ -21,6 +21,10 @@ claude plugin test plugins/fleet          # hooks/*.test.ts against the engine's
   session closes, no Remove for a window, the header's Remove stopped (N) at 24–200 columns.
 - `hooks/pane.test.ts` covers the pane's pure layout: the bar's line breaks at every width, Remove's label and own line, the header's Remove stopped line, the
   selection rules, the bar title and row head at narrow widths, the width clamp and the rows the pane asks for.
+- `hooks/left.test.tsx` covers a session on the left: a click, Next question, back, the brain's chat and the list trading
+  places, a draft in the prompt, double clicks, a session that can't open or closes by itself, no tmux, a narrow window,
+  the phone, and the guard. `hooks/split.test.ts` covers what is asked of tmux, argv by argv. Both run against the fake
+  machine in `hooks/brain-world.ts` (sessions, files, tmux, a prompt box), as `brain.test.tsx` does.
 - `hooks/register.test.ts` runs the hooks module with every engine call stubbed: the card written at start, a
   permission wait (one banner, tool name only), finished/error banners by kind, subagent turns ignored, PHI refused
   without being stored, the prompt reminder, `session.end` and `/clear`.
@@ -201,8 +205,8 @@ on Remove and Remove stopped; the dialogs answered in the rig. Results and shots
 
 `sandbox/pane-rig/attach-rig.sh start` runs the rig brain as a background session (`claude --bg`, one short Haiku turn)
 with the shim on its PATH, and views it with `claude attach` in `tmux -L attachrig`. `shot`, `keys`, `find` and
-`click` work as in rig.sh. `stop` detaches, then stops and removes the rig brain by the id it recorded, and only while
-that id still has the rig's name. `PLUGIN=~/claude-fleet/plugins/fleet` runs main, for before shots.
+`click` work as in rig.sh. `stop` detaches, then stops and removes the rig brain (`end.sh`).
+`PLUGIN=~/claude-fleet/plugins/fleet` runs main, for before shots.
 
 ### Run, 2026-12-17: New with an @ folder
 
@@ -216,3 +220,57 @@ Attached background brain, before on main and after on the branch; one real thro
 `out/remove-ok`; rig policy `stop: confirm`, `targetPattern: ^test-rc` for the run. Results and shots:
 decisions/remove-on-click.md.
 
+## Split rig: the brain's window with a session on the left
+
+`split-rig.sh` opens the rig brain through `scripts/brain` itself, inside an outer tmux (`-L attachrig`) that plays the
+person's terminal, with two real Haiku sessions (one that reported, one that asks). So a click on their rows opens them on
+the left for real; the rest of the list is the made-up fleet.
+
+```
+cd sandbox/pane-rig
+export PLAYWRIGHT=~/.npm/_npx/<hash>/node_modules/playwright
+./split-rig.sh start 186 46                    # ~13 s; the card store is backed up, and put back by stop
+./split-rig.sh click test-left-report          # a real click on that row (`double`: two, 150 ms apart)
+./split-rig.sh keys -l "typed at the window"   # to whichever side has the keyboard
+./split-rig.sh panes; ./split-rig.sh shot left # each side's width; out/left.png
+./split-check.py                               # the main presses, each held against tmux's own word: ~30 s, no model call
+./split-rig.sh stop                            # ends all of it (end.sh), and puts the card store back
+node window-check.mjs                          # the window's own rules, without Claude: ~7 s
+```
+
+- **It must not touch the person's clipboard.** Claude Code copies what a drag or a double click selects, by itself, with
+  `pbcopy`, and the *session's* process does it, not the window. So every session the rig starts has `clip/` first on its PATH:
+  the copy lands in `out/clipboard`. (Before that, test clicks replaced what the person had copied.) To prove the
+  stand-in on a new Claude Code version, run a session under `sandbox-exec` with `com.apple.pasteboard.1` denied, and compare
+  the clipboard's change counter before and after. Never read the clipboard itself.
+- **`settings.sh`** writes those sessions' settings: PATH, the layout (`TUI=default`), the theme (`THEME=light`, with
+  `LIGHT=1` for the picture). They go in `--settings`, because a session that is stopped and resumed keeps its settings and
+  not its environment: it would list the person's real fleet and reach their clipboard.
+- **`window-check.mjs`** loads `scripts/brain.tmux.conf` with two small programs in place of Claude and logs what each is sent:
+  clicks, double clicks, drags that cross the border, the wheel, F6, titles, and what closes a side. Run it after any change
+  to that file, and after a tmux upgrade (3.8 reworked its hooks).
+- **`split-check.py`** needs a fresh `start 186 46`. It also closes the window and opens it again. Run it after any change to
+  how a press or the window is handled: the unit tests' tmux and host are stand-ins, and one of those tests once passed on
+  an event the real host never sends.
+- **`end.sh`** ends what the rig started: the ids it recorded, and any session with the rig's names in the rig's own folders,
+  so a start that was cut short leaves nothing.
+- **Only here:** the pane's ✕ (the unit kit has no `ui.close`), and anything the host decides about seats and drafts.
+- Real sessions' names never go in a picture: the made-up fleet has made-up names.
+
+The run of 2026-12-22 is in [decisions/session-on-the-left.md](decisions/session-on-the-left.md) "Checked".
+
+### By hand, in the real Terminal.app
+
+The rig's terminal is tmux itself, so these need a real window. `try` opens the same made-up fleet and two test sessions in
+the window you run it in, with this checkout's code (so before a merge too), your own colors and **your own clipboard**.
+It touches neither your brain nor your sessions, and ends its own when you leave: Ctrl+Z on the right side, or close the
+window. While it runs, its three sessions (`test-…`) also show in your own fleet list. It needs 120 columns by 36 rows.
+
+```
+sandbox/pane-rig/split-rig.sh try
+```
+
+1. Click a session, select a few lines on the left by dragging past the border, paste them elsewhere.
+2. In its prompt: paste text, paste an image (Ctrl+V), Option+Enter.
+3. The wheel on each side; drag the border; make the window narrow and wide again.
+4. The light theme: titles, border and the selected row readable.

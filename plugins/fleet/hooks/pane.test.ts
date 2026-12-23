@@ -1,25 +1,26 @@
 import { expect, test } from 'claude-code/testing'
 
-import type { PaneRow } from '../types'
+import type { HostApp, PaneRow } from '../types'
 import {
   ACTIONS,
   barHeight,
   reachNote,
+  BACK,
   BAR_BORDER,
   BAR_CHROME,
   MAX_WIDTH,
   MIN_WIDTH,
+  NOTHING_ELSE,
   REMOVE,
   actionNote,
   removeLabel,
   removeStoppedLabel,
   headerLayout,
   headerRows,
-  HEADER_BUTTONS,
   DISMISS,
   READ,
+  REVIEW_CLICK_HINT,
   REVIEW_HINT,
-  WINDOW_NOTE,
   actionsFor,
   barLayout,
   barLineWidth,
@@ -33,40 +34,57 @@ import {
   STOPPED_STYLE,
   disabledActions,
   barText,
+  barTextLines,
   ensureVisible,
-  focusLayout,
+  flow,
+  groupLabel,
+  lineWidth,
+  listHint,
   itemHeight,
   listItems,
   maxOffset,
   scrollStep,
   windowCount,
   openHint,
-  previewLines,
-  PREVIEW_HEADING,
   primaryAction,
   resultLabel,
   rowHead,
   selectedRow,
   WANTED_COLUMNS,
   wantedRows,
+  windowNote,
   wrapText,
+  type Where,
 } from './pane'
 
 const row = (id: string, group = 'Idle', kind: PaneRow['kind'] = 'background'): PaneRow => ({
-  sessionId: id, shortId: id.slice(0, 8), name: `session ${id}`, kind, folder: 'redcap', branch: null,
-  status: 'idle', line: 'redcap', needsReason: null, group, result: '', isStopped: false, isRemovable: false, ask: '',
-  preview: { hasCard: false, title: '', topic: '', who: null, ticket: null, pids: [], ledgerOpen: 0, worktree: null, startedAgo: '', updatedAgo: '' },
+  sessionId: id, shortId: id.slice(0, 8), name: `session ${id}`, kind, folder: 'webapp', branch: null,
+  status: 'idle', line: 'webapp', needsReason: null, group, result: '', isStopped: false, isRemovable: false, ask: '', app: null,
 })
 
-test('the bar keeps every line inside the pane, Remove apart, at every width, with or without Read', () => {
+/** A brain whose own terminal switches to a session (an interactive one). */
+const SWITCH: Where = { isSplit: false, isOnLeft: false, canSwitch: true }
+/** A background brain in a plain `claude attach`: Open can only copy the command. */
+const COPY: Where = { ...SWITCH, canSwitch: false }
+/** The brain's split window, the session not on its left; and there. */
+const SPLIT: Where = { ...COPY, isSplit: true }
+const ON_LEFT: Where = { ...SPLIT, isOnLeft: true }
+const PHPSTORM: HostApp = { name: 'PhpStorm', path: '/Users/me/Applications/PhpStorm.app' }
+/** What the layout of a bar reads of a row. */
+const plain = { kind: 'background' as const, needsReason: null, isStopped: false, app: null }
+
+test('the bar keeps every line inside the pane, what ends it apart, at every width, for every kind of row', () => {
   for (const width of [MIN_WIDTH, 28, 34, 40, 45, 50, 55, 56, 59, 60, 62, 64, 67, 68, 70, 72, 80, 110, MAX_WIDTH]) {
-    for (const tail of [buttonWidth(REMOVE.label), buttonWidth(REMOVE.long), WINDOW_NOTE.length]) {
-      for (const actions of [ACTIONS, actionsFor({ needsReason: 'finished' })]) {
+    for (const r of [plain, { ...plain, needsReason: 'finished' as const }, { ...plain, kind: 'interactive' as const }, { ...plain, kind: 'interactive' as const, app: PHPSTORM }]) {
+      for (const w of [SPLIT, ON_LEFT]) {
+        const actions = actionsFor(r, w, width)
+        const tail = barTail(r, width, w)
         const b = barLayout(width, tail, actions)
         expect(b.lines.flat()).toEqual(actions.map(a => a.id)) // all of them, in order, once
         b.lines.forEach((ids, i) => {
+          const line = actions.filter(a => ids.includes(a.id))
           const withTail = i === b.lines.length - 1 && !b.stopOwnLine
-          expect(barLineWidth(ids, withTail ? Math.min(tail, width - BAR_CHROME) : 0, b.gap)).toBeLessThanOrEqual(width - BAR_CHROME)
+          expect(barLineWidth(line, withTail ? Math.min(tail, width - BAR_CHROME) : 0, b.gap)).toBeLessThanOrEqual(width - BAR_CHROME)
         })
         expect(b.gap).toBeGreaterThanOrEqual(1) // never `][`
       }
@@ -90,7 +108,7 @@ test('the bar is one row at the usual widths: roomy when it fits, tight before i
   expect(barLayout(68, long)).toEqual(one(four, 1))
   expect(barLayout(67, long).stopOwnLine).toBe(true)
   // A Review row has Read in Open's place: the same widths, one row from 61, roomy from 64.
-  const review = actionsFor({ needsReason: 'finished' })
+  const review = actionsFor({ ...plain, needsReason: 'finished' }, SPLIT, 80)
   const readFour = ['read', 'msg', 'hand', 'ren']
   expect(barLayout(80, stop, review)).toEqual(one(readFour, 2))
   expect(barLayout(64, stop, review)).toEqual(one(readFour, 2))
@@ -98,57 +116,120 @@ test('the bar is one row at the usual widths: roomy when it fits, tight before i
   expect(barLayout(60, stop, review).stopOwnLine).toBe(true)
   // The dock asks for room for `Stop & remove` on one roomy row.
   expect(WANTED_COLUMNS - 2).toBeGreaterThanOrEqual(71)
-  expect(barTail({ kind: 'interactive', isStopped: false, needsReason: null }, 80)).toBe(WINDOW_NOTE.length)
   expect(barRows(80)).toBe(8)
   expect(barRows(58)).toBe(9)
 })
 
 test('Remove says Stop & remove on a running session when that costs no line, and Remove on a stopped one', () => {
-  const live = { isStopped: false, needsReason: null }
-  const stopped = { isStopped: true, needsReason: null }
+  const stopped = { ...plain, isStopped: true }
   // Wide: one row either way, so the running one says what happens to it.
-  expect(removeLabel(live, 80)).toBe('Stop & remove')
-  expect(removeLabel(live, 68)).toBe('Stop & remove')
+  expect(removeLabel(plain, 80, SPLIT)).toBe('Stop & remove')
+  expect(removeLabel(plain, 68, SPLIT)).toBe('Stop & remove')
   // 61 to 67: `Stop & remove` would wrap where `Remove` keeps one row.
-  for (const w of [61, 64, 67]) expect(removeLabel(live, w)).toBe('Remove')
+  for (const w of [61, 64, 67]) expect(removeLabel(plain, w, SPLIT)).toBe('Remove')
   // Narrower, Remove has its own line anyway, and the longer label fits on it.
-  for (const w of [MIN_WIDTH, 40, 59]) expect(removeLabel(live, w)).toBe('Stop & remove')
+  for (const w of [MIN_WIDTH, 40, 59]) expect(removeLabel(plain, w, SPLIT)).toBe('Stop & remove')
+  // The one on the left has no Open: three buttons, so the long label keeps one row there.
+  expect(removeLabel(plain, 61, ON_LEFT)).toBe('Stop & remove')
   // A stopped session has nothing to stop: Remove at every width, and it has the button (a window has none).
   for (const w of [MIN_WIDTH, 40, 64, 80, MAX_WIDTH]) {
-    expect(removeLabel(stopped, w)).toBe('Remove')
-    expect(barTail({ ...stopped, kind: 'background' }, w)).toBe(buttonWidth('Remove'))
+    expect(removeLabel(stopped, w, SPLIT)).toBe('Remove')
+    expect(barTail(stopped, w, SPLIT)).toBe(buttonWidth('Remove'))
   }
-  expect(removeLabel({ isStopped: false, needsReason: 'finished' }, 80)).toBe('Stop & remove')
+  expect(removeLabel({ ...plain, needsReason: 'finished' }, 80, SPLIT)).toBe('Stop & remove')
+})
+
+test('a session with a window of its own: Show brings its app forward, and a note stands where Remove would', () => {
+  const win = { ...plain, kind: 'interactive' as const, app: PHPSTORM }
+  const label = (width: number) => actionsFor(win, SPLIT, width)[0]?.label
+  expect(actionsFor(win, SPLIT, 80).map(a => a.id)).toEqual(['show', 'msg', 'hand', 'ren'])
+  expect(label(80)).toBe('Show PhpStorm')
+  expect(label(MIN_WIDTH)).toBe('Show PhpStorm') // 17 cells in the 18 the bar has
+  expect(actionsFor({ ...win, app: { name: 'IntelliJ IDEA Ultimate', path: '/x.app' } }, SPLIT, MIN_WIDTH)[0]?.label).toBe('Show it')
+  expect(primaryAction(win)).toBe('show')
+  expect(windowNote(win)).toBe('close it in PhpStorm to stop')
+  expect(barTail(win, 80, SPLIT)).toBe('close it in PhpStorm to stop'.length)
+  // Its app isn't known: nothing to show, and nothing to press for it.
+  const unknown = { ...win, app: null }
+  expect(actionsFor(unknown, SPLIT, 80).map(a => a.id)).toEqual(['msg', 'hand', 'ren'])
+  expect(windowNote(unknown)).toBe('close its window to stop')
 })
 
 test('the header puts Remove stopped (N) beside the others when it fits, else under them, else on its own line', () => {
-  const header = 'Fleet · 14 · 1 needs you · 2 to review' // 38
+  const header = 'Fleet · 14 · 1 needs you · 2 to review'.length // 38
+  const two = ['New', groupLabel('status')]
+  const buttons = 2 + lineWidth(['New', groupLabel('project')]) // `[ New ]  [ Group: project ]`, two cells after the count
+  expect(buttons).toBe(29)
   expect(removeStoppedLabel(10)).toBe('Remove stopped (10)')
+  const inline = { inline: true, lines: [two], removeOwnLine: false }
+  const under = { ...inline, inline: false }
   // No stopped session: no button, the header as before.
-  expect(headerLayout(header.length, header.length + HEADER_BUTTONS, false, 0)).toEqual({ inline: true, removeOwnLine: false })
-  expect(headerLayout(header.length, header.length + HEADER_BUTTONS - 1, false, 0)).toEqual({ inline: false, removeOwnLine: false })
+  expect(headerLayout(header, header + buttons, two, 0)).toEqual(inline)
+  expect(headerLayout(header, header + buttons - 1, two, 0)).toEqual(under)
   // With one: 3 cells apart plus `[ Remove stopped (10) ]` (23).
-  expect(headerLayout(header.length, 200, false, 10)).toEqual({ inline: true, removeOwnLine: false })
-  expect(headerLayout(header.length, header.length + HEADER_BUTTONS + 26, false, 10)).toEqual({ inline: true, removeOwnLine: false })
-  expect(headerLayout(header.length, header.length + HEADER_BUTTONS + 25, false, 10).inline).toBe(false)
-  expect(headerLayout(header.length, 78, false, 10)).toEqual({ inline: false, removeOwnLine: false }) // the dock: under
-  expect(headerLayout(header.length, 59, false, 10)).toEqual({ inline: false, removeOwnLine: true }) // 140-col dock
-  expect(headerRows({ inline: true, removeOwnLine: false })).toBe(1)
-  expect(headerRows({ inline: false, removeOwnLine: false })).toBe(2)
-  expect(headerRows({ inline: false, removeOwnLine: true })).toBe(3)
-  // The focus view has no Focus button, so it fits sooner.
-  expect(headerLayout(header.length, 59, true, 10).removeOwnLine).toBe(false)
+  expect(headerLayout(header, 200, two, 10)).toEqual(inline)
+  expect(headerLayout(header, header + buttons + 26, two, 10)).toEqual(inline)
+  expect(headerLayout(header, header + buttons + 25, two, 10)).toEqual(under)
+  expect(headerLayout(header, 78, two, 10)).toEqual(under) // the dock: under
+  // 27 for the two, then 3 cells and `[ Remove stopped (10) ]` 23: 53 is the least for one line.
+  expect(headerLayout(header, 53, two, 10)).toEqual(under)
+  expect(headerLayout(header, 52, two, 10)).toEqual({ ...under, removeOwnLine: true })
+  expect([inline, under, { ...under, removeOwnLine: true }].map(headerRows)).toEqual([1, 2, 3])
+  // With Next question before them: one line under the count in the dock, more where it is narrow, each inside the pane.
+  const three = ['Next question (12)', ...two]
+  expect(headerLayout(header, 78, three, 10)).toEqual({ inline: false, lines: [three], removeOwnLine: false })
+  expect(headerLayout(header, 45, three, 10)).toEqual({ inline: false, lines: [three.slice(0, 2), three.slice(2)], removeOwnLine: false })
+  for (let width = MIN_WIDTH; width <= MAX_WIDTH; width++) {
+    for (const by of ['status', 'project'] as const) {
+      const labels = ['Next question (12)', 'New', groupLabel(by)]
+      const l = headerLayout(header, width, labels, 10)
+      expect(l.lines.flat()).toEqual(labels)
+      const last = l.lines.length - 1
+      l.lines.forEach((line, i) => {
+        const beside = (l.inline ? header + 2 : 0) + (i === last && !l.removeOwnLine ? 3 + buttonWidth(removeStoppedLabel(10, width)) : 0)
+        expect(lineWidth(line) + beside).toBeLessThanOrEqual(width)
+      })
+      // Grouping by the other thing moves no button.
+      expect(headerLayout(header, width, ['Next question (12)', 'New', groupLabel('project')], 10)).toMatchObject({
+        inline: l.inline,
+        removeOwnLine: l.removeOwnLine,
+      })
+    }
+  }
   // The person's fleet has 10+ stopped: at the narrowest dock the label drops its brackets and still fits.
   expect(removeStoppedLabel(10, 23)).toBe('Remove stopped (10)')
   expect(removeStoppedLabel(10, MIN_WIDTH)).toBe('Remove 10 stopped')
   for (const n of [1, 9, 10, 99, 100]) expect(buttonWidth(removeStoppedLabel(n, MIN_WIDTH))).toBeLessThanOrEqual(MIN_WIDTH)
 })
 
+test('buttons fall into lines that fit; what stands in for Next takes about its room, so the way back stays put', () => {
+  expect(flow(['Next question (3)', BACK], 44)).toEqual([['Next question (3)', BACK]])
+  expect(flow(['Next question (3)', BACK], 43)).toEqual([['Next question (3)'], [BACK]])
+  expect(flow([], 40)).toEqual([])
+  expect(flow([BACK], 5)).toEqual([[BACK]]) // never an empty line, whatever the width
+  // Plain text, without a button's brackets.
+  expect(lineWidth([NOTHING_ELSE])).toBe(NOTHING_ELSE.length)
+  for (const next of ['Next question (3)', 'Next question (12)', 'Next to review (3)']) {
+    expect(Math.abs(lineWidth([next, BACK]) - lineWidth([NOTHING_ELSE, BACK]))).toBeLessThanOrEqual(1)
+  }
+})
+
+test("the docked list's line says what a click does here, or how to get the window where it opens a session", () => {
+  expect(listHint(SPLIT, true, 78)).toBe('Click a session to open it on the left')
+  expect(listHint(SPLIT, true, 78, true)).toBe('To open sessions here, make this window wider')
+  expect(listHint(COPY, true, 78)).toBe('Sessions open here when you start the brain with: brain')
+  expect(listHint(COPY, false, 78)).toBe('To open sessions here, install tmux and run: brain') // no circles: brain alone can't help
+  expect(listHint(SWITCH, true, 78)).toBe('') // Open switches this terminal: nothing to say
+  for (const w of [SPLIT, COPY]) {
+    for (const hasTmux of [true, false]) for (const isNarrow of [true, false]) expect(listHint(w, hasTmux, MIN_WIDTH, isNarrow).length).toBeLessThanOrEqual(MIN_WIDTH)
+  }
+})
+
 test('the bar frame is one neutral colour in every state; the primary button is Read for Review, else Open', () => {
   expect(BAR_BORDER).not.toBe('error')
   expect(BAR_BORDER).not.toBe('claude')
-  expect(primaryAction({ needsReason: 'finished' })).toBe('read')
-  for (const needsReason of [null, 'permission', 'question', 'error'] as const) expect(primaryAction({ needsReason })).toBe('open')
+  expect(primaryAction({ kind: 'background', needsReason: 'finished' })).toBe('read')
+  for (const needsReason of [null, 'permission', 'question', 'error'] as const) expect(primaryAction({ kind: 'background', needsReason })).toBe('open')
 })
 
 test('the selection follows the session id, never a position, and never slides to a neighbour', () => {
@@ -165,8 +246,8 @@ test('the selection follows the session id, never a position, and never slides t
 })
 
 test('the bar title keeps the name whole and drops the rest before cutting it', () => {
-  const r = { name: 'OOM restarts on som-prod', status: 'permission: Bash · 12m', folder: 'redcap-deploy-gcp' }
-  expect(barTitle(r, 120)).toEqual({ name: r.name, suffix: '· permission: Bash · 12m · redcap-deploy-gcp' })
+  const r = { name: 'OOM restarts on web-prod', status: 'permission: Bash · 12m', folder: 'webapp-deploy-gcp' }
+  expect(barTitle(r, 120)).toEqual({ name: r.name, suffix: '· permission: Bash · 12m · webapp-deploy-gcp' })
   const narrow = barTitle(r, 60)
   expect(narrow.name).toBe(r.name)
   expect(2 + narrow.name.length + 1 + narrow.suffix.length).toBeLessThanOrEqual(60 - BAR_CHROME)
@@ -187,7 +268,7 @@ test('content width is clamped to 22..120; the pane asks for its rows, capped', 
 })
 
 test('a row head fits its width: name first, then status, else the status moves to the detail line', () => {
-  const name = 'OOM restarts on som-prod'
+  const name = 'OOM restarts on web-prod'
   const status = 'permission: Bash · 12m'
   expect(rowHead(name, status, 119)).toEqual({ name, status, statusBelow: false })
   for (const inner of [21, 29, 37, 45, 60, 79, 119]) {
@@ -198,7 +279,7 @@ test('a row head fits its width: name first, then status, else the status moves 
     if (h.statusBelow) expect(h.status).toBe(status)
   }
   expect(rowHead(name, status, 21).statusBelow).toBe(true)
-  expect(rowHead('Jen request', 'question · 40m', 37)).toEqual({ name: 'Jen request', status: 'question · 40m', statusBelow: false })
+  expect(rowHead('Kim request', 'question · 40m', 37)).toEqual({ name: 'Kim request', status: 'question · 40m', statusBelow: false })
 })
 
 test('a result wraps into at most 3 lines of the bar, each inside its width, cut with … when longer', () => {
@@ -218,59 +299,83 @@ test('a result wraps into at most 3 lines of the bar, each inside its width, cut
 })
 
 test('a finished row has Read in place of Open (never both); the hints say what Open and Read do', () => {
-  expect(actionsFor({ needsReason: 'finished' }).map(a => a.id)).toEqual(['read', 'msg', 'hand', 'ren'])
-  expect(actionsFor({ needsReason: 'question' })).toEqual(ACTIONS)
-  expect(actionsFor({ needsReason: null })).toEqual(ACTIONS)
+  expect(actionsFor({ ...plain, needsReason: 'finished' }, SWITCH, 80).map(a => a.id)).toEqual(['read', 'msg', 'hand', 'ren'])
+  expect(actionsFor({ ...plain, needsReason: 'question' }, SWITCH, 80)).toEqual(ACTIONS)
+  expect(actionsFor(plain, SWITCH, 80)).toEqual(ACTIONS)
   expect([READ.label, DISMISS.label]).toEqual(['Read', 'Dismiss'])
-  expect(REVIEW_HINT).toBe('done: Read to open the result')
+  expect([REVIEW_HINT, REVIEW_CLICK_HINT]).toEqual(['done: Read to open the result', 'done: click one to read it'])
   expect([resultLabel({ needsReason: 'finished' }), resultLabel({ needsReason: null })]).toEqual(['Result', 'Latest'])
-  const bg = { kind: 'background' as const, shortId: '1ab7a221', needsReason: null, isStopped: false, ask: '' }
-  expect(openHint(bg, 104)).toBe('Open: this terminal switches to it; ← then Esc comes back here · or: claude attach 1ab7a221')
-  expect(openHint(bg, 70)).toBe('Open: this terminal switches to it; ← then Esc comes back here')
-  expect(openHint(bg, 50)).toBe('Open: switches this terminal to it')
-  expect(openHint(bg, 30).length).toBeLessThanOrEqual(30)
+  const bg = { ...plain, shortId: '1ab7a221', ask: '' }
+  expect(openHint(bg, 104, SWITCH)).toBe('Open: this terminal switches to it; ← then Esc comes back here · or: claude attach 1ab7a221')
+  expect(openHint(bg, 70, SWITCH)).toBe('Open: this terminal switches to it; ← then Esc comes back here')
+  expect(openHint(bg, 50, SWITCH)).toBe('Open: switches this terminal to it')
+  expect(openHint(bg, 30, SWITCH).length).toBeLessThanOrEqual(30)
   const done = { ...bg, needsReason: 'finished' as const }
-  expect(openHint(done, 104)).toBe('Read: this terminal switches to it and marks it seen; ← then Esc comes back here')
-  expect(openHint(done, 76)).toBe('Read: opens it here, marks it seen; ← then Esc returns')
-  expect(openHint(done, 52)).toBe('Read: opens it here and marks it seen') // a narrow dock: a whole sentence
-  expect(openHint(done, 30).length).toBeLessThanOrEqual(30)
-  expect(openHint({ kind: 'interactive', shortId: 'x', needsReason: null, isStopped: false, ask: '' }, 104)).toBe('A Terminal window: switch to it to answer.')
+  expect(openHint(done, 104, SWITCH)).toBe('Read: this terminal switches to it and marks it seen; ← then Esc comes back here')
+  expect(openHint(done, 76, SWITCH)).toBe('Read: opens it here, marks it seen; ← then Esc returns')
+  expect(openHint(done, 52, SWITCH)).toBe('Read: opens it here and marks it seen') // a narrow dock: a whole sentence
+  expect(openHint(done, 30, SWITCH).length).toBeLessThanOrEqual(30)
+})
+
+test("in the brain's split window the hint says a session shows on the left, and nothing for the one there", () => {
+  const bg = { ...plain, shortId: '1ab7a221', ask: '' }
+  const done = { ...bg, needsReason: 'finished' as const }
+  const stopped = { ...bg, isStopped: true }
+  const asks = { ...bg, needsReason: 'question' as const, ask: 'Apply rule 1500? [Yes / No]' }
+  const win = { ...bg, kind: 'interactive' as const, app: PHPSTORM }
+  expect(openHint(bg, 74, SPLIT)).toBe('Open shows it on the left; so does a click on it in the list')
+  expect(openHint(bg, 40, SPLIT)).toBe('Open shows it on the left')
+  expect(openHint(asks, 74, SPLIT)).toBe('Open answers it on the left; so does a click on it in the list')
+  expect(openHint(done, 74, SPLIT)).toBe('Read shows it on the left; it leaves Review once you move on')
+  expect(openHint(stopped, 74, SPLIT)).toBe('Stopped: Open resumes it on the left; Message and Hand off need it running')
+  expect(openHint(stopped, 40, SPLIT)).toBe('Stopped: Open resumes it on the left')
+  expect(openHint({ ...stopped, needsReason: 'finished' }, 40, SPLIT)).toBe('Stopped: Read resumes it on the left')
+  expect(openHint(win, 74, SPLIT)).toBe("It runs in PhpStorm, so it can't open here.")
+  expect(openHint({ ...win, app: null }, 74, SPLIT)).toBe("It has a window of its own, so it can't open here.")
+  for (const r of [bg, done, stopped, asks]) expect(openHint(r, 74, ON_LEFT)).toBe('') // it is there to see
+  for (const r of [bg, done, stopped, asks, win]) {
+    for (let room = MIN_WIDTH - BAR_CHROME; room <= 116; room++) {
+      const hint = openHint(r, room, SPLIT)
+      expect(hint.length).toBeLessThanOrEqual(room)
+      expect(hint).not.toMatch(/attach|terminal tab|Esc/) // never the ways of the other windows
+    }
+  }
 })
 
 test("where this terminal can't switch, the hint says Open and Read copy the attach command, at every width", () => {
-  const bg = { kind: 'background' as const, shortId: '1ab7a221', needsReason: null, isStopped: false, ask: '' }
-  expect(openHint(bg, 104, false)).toBe('Open: copies claude attach 1ab7a221 to paste in a new terminal tab')
-  expect(openHint(bg, 40, false)).toBe('Open: copies claude attach 1ab7a221')
-  expect(openHint(bg, 34, false)).toBe('Open: copies its attach command')
+  const bg = { ...plain, shortId: '1ab7a221', ask: '' }
+  expect(openHint(bg, 104, COPY)).toBe('Open: copies claude attach 1ab7a221 to paste in a new terminal tab')
+  expect(openHint(bg, 40, COPY)).toBe('Open: copies claude attach 1ab7a221')
+  expect(openHint(bg, 34, COPY)).toBe('Open: copies its attach command')
   const done = { ...bg, needsReason: 'finished' as const }
-  expect(openHint(done, 104, false)).toBe('Read: copies claude attach 1ab7a221 to paste in a new terminal tab')
+  expect(openHint(done, 104, COPY)).toBe('Read: copies claude attach 1ab7a221 to paste in a new terminal tab')
   const stopped = { ...bg, isStopped: true }
-  expect(openHint(stopped, 120, false)).toBe('Stopped: Open copies claude attach 1ab7a221 to resume it in a new terminal tab; Message and Hand off need it running')
-  expect(openHint(stopped, 104, false)).toBe('Stopped: Open copies claude attach 1ab7a221 to resume it in a new terminal tab')
-  expect(openHint({ ...stopped, needsReason: 'finished' as const }, 50, false)).toBe('Stopped: Read copies claude attach 1ab7a221')
-  for (const w of [20, 30, 44, 60, 80, 104]) for (const r of [bg, done, stopped]) expect(openHint(r, w, false).length).toBeLessThanOrEqual(w)
+  expect(openHint(stopped, 120, COPY)).toBe('Stopped: Open copies claude attach 1ab7a221 to resume it in a new terminal tab; Message and Hand off need it running')
+  expect(openHint(stopped, 104, COPY)).toBe('Stopped: Open copies claude attach 1ab7a221 to resume it in a new terminal tab')
+  expect(openHint({ ...stopped, needsReason: 'finished' as const }, 50, COPY)).toBe('Stopped: Read copies claude attach 1ab7a221')
+  for (const w of [20, 30, 44, 60, 80, 104]) for (const r of [bg, done, stopped]) expect(openHint(r, w, COPY).length).toBeLessThanOrEqual(w)
   // Never the switch wording, never the arrow-and-Esc way back.
-  for (const r of [bg, done, stopped]) expect(openHint(r, 104, false)).not.toMatch(/switch|\u2190|Esc/)
+  for (const r of [bg, done, stopped]) expect(openHint(r, 104, COPY)).not.toMatch(/switch|\u2190|Esc/)
   // A question waiting in a dialog is answered in that new tab.
-  expect(openHint({ ...bg, needsReason: 'question' as const, ask: 'Apply rule 1500? [Yes / No]' }, 104, false)).toBe(
+  expect(openHint({ ...bg, needsReason: 'question' as const, ask: 'Apply rule 1500? [Yes / No]' }, 104, COPY)).toBe(
     'Open: copies claude attach 1ab7a221 to answer it in a new terminal tab',
   )
-  // A Terminal window is the same either way.
-  expect(openHint({ ...bg, kind: 'interactive' }, 104, false)).toBe('A Terminal window: switch to it to answer.')
+  // A window of its own is the same either way.
+  for (const w of [COPY, SWITCH, SPLIT]) expect(openHint({ ...bg, kind: 'interactive', app: PHPSTORM }, 104, w)).toBe("It runs in PhpStorm, so it can't open here.")
 })
 
 test('a stopped session says Open (or Read) resumes it and why Message and Hand off wait, at every width', () => {
-  const stopped = { kind: 'background' as const, shortId: 'ee211aa1', needsReason: null, isStopped: true, ask: '' }
-  expect(openHint(stopped, 104)).toBe('Stopped: Open resumes it here (\u2190 then Esc returns); Message and Hand off need it running')
-  expect(openHint(stopped, 70)).toBe('Stopped: Open resumes it; Message and Hand off need it running')
-  expect(openHint(stopped, 44)).toBe('Stopped: Open first to Message, Hand off') // a narrow dock keeps the why
-  expect(openHint(stopped, 36)).toBe('Stopped: Open resumes it')
+  const stopped = { ...plain, shortId: 'ee211aa1', isStopped: true, ask: '' }
+  expect(openHint(stopped, 104, SWITCH)).toBe('Stopped: Open resumes it here (\u2190 then Esc returns); Message and Hand off need it running')
+  expect(openHint(stopped, 70, SWITCH)).toBe('Stopped: Open resumes it; Message and Hand off need it running')
+  expect(openHint(stopped, 44, SWITCH)).toBe('Stopped: Open first to Message, Hand off') // a narrow dock keeps the why
+  expect(openHint(stopped, 36, SWITCH)).toBe('Stopped: Open resumes it')
   const review = { ...stopped, needsReason: 'finished' as const }
-  expect(openHint(review, 90)).toBe('Stopped: Read resumes it and marks it seen; Message and Hand off need it running')
-  expect(openHint(review, 50)).toBe('Stopped: Read resumes it and marks it seen')
+  expect(openHint(review, 90, SWITCH)).toBe('Stopped: Read resumes it and marks it seen; Message and Hand off need it running')
+  expect(openHint(review, 50, SWITCH)).toBe('Stopped: Read resumes it and marks it seen')
   for (const w of [22, 30, 50, 80, 120]) {
-    expect(openHint(review, w).length).toBeLessThanOrEqual(w)
-    expect(openHint(stopped, w).length).toBeLessThanOrEqual(w)
+    expect(openHint(review, w, SWITCH).length).toBeLessThanOrEqual(w)
+    expect(openHint(stopped, w, SWITCH).length).toBeLessThanOrEqual(w)
   }
 })
 
@@ -281,50 +386,7 @@ test('on a stopped session Message and Hand off are disabled; stopped has its ow
   expect(STOPPED_STYLE.italic).toBe(true)
 })
 
-test('the focus view splits the window: preview left, list right (44 to 64), stacked under 95 columns', () => {
-  expect(focusLayout(200)).toEqual({ columns: true, listWidth: 64, previewWidth: 120 })
-  expect(focusLayout(110)).toEqual({ columns: true, listWidth: 44, previewWidth: 61 })
-  expect(focusLayout(96)).toEqual({ columns: true, listWidth: 44, previewWidth: 47 })
-  expect(focusLayout(95)).toEqual({ columns: true, listWidth: 44, previewWidth: 46 })
-  expect(focusLayout(94)).toEqual({ columns: false, width: 92 })
-  expect(focusLayout(80)).toEqual({ columns: false, width: 78 })
-  for (const w of [96, 110, 144, 200, 260]) {
-    const l = focusLayout(w)
-    if (l.columns) expect(l.listWidth + 3 + l.previewWidth).toBeLessThanOrEqual(w - 2)
-  }
-})
-
-test('the preview holds card data only, leaves out what the card lacks, and says how to see the session itself', () => {
-  const full = {
-    kind: 'background' as const, folder: 'redcap-deploy-gcp', branch: 'fix/oom', shortId: '1ab7a221', isStopped: false,
-    status: 'permission: Bash · 12m', name: 'OOM restarts', result: 'Raising the memory limit', ask: '',
-    preview: { hasCard: true, title: 'OOM restarts', topic: 'Investigate OOM restarts on som-prod', who: 'Jen', ticket: 'RSSD-1',
-      pids: [1342], ledgerOpen: 2, worktree: '/x/wt', startedAgo: '2h', updatedAgo: '3m' },
-  }
-  expect(previewLines(full)).toEqual([
-    { label: 'Status', value: 'permission: Bash · 12m' },
-    { label: 'Topic', value: 'Investigate OOM restarts on som-prod' },
-    { label: 'Where', value: 'redcap-deploy-gcp · ⎇ fix/oom · worktree' },
-    { label: 'Kind', value: 'background' },
-    { label: 'For', value: 'Jen · RSSD-1 · PID 1342' },
-    { label: 'Fix-ledger', value: '2 open items' },
-    { label: 'When', value: 'started 2h ago · card updated 3m ago' },
-    { label: 'Id', value: '1ab7a221 · claude attach 1ab7a221' },
-  ])
-  // No card, a window, stopped, the topic the same as the result: each says so or is left out.
-  const bare = { ...full, kind: 'interactive' as const, branch: null, isStopped: true, name: 'redcap', result: 'same',
-    preview: { hasCard: false, title: '', topic: 'same', who: null, ticket: null, pids: [], ledgerOpen: 0, worktree: null, startedAgo: '', updatedAgo: '' } }
-  expect(previewLines(bare)).toEqual([
-    { label: 'Status', value: 'stopped (its process is gone; Open resumes it)' },
-    { label: 'Where', value: 'redcap-deploy-gcp' },
-    { label: 'Kind', value: 'Terminal window' },
-    { label: 'Card', value: 'none: the fleet mod is not loaded in it' },
-    { label: 'Id', value: '1ab7a221' },
-  ])
-  expect(PREVIEW_HEADING).toContain('card only')
-})
-
-test("the focus view's list window: what fits, how far it goes, a scroll's step, keeping a pick in view", () => {
+test("the list window: what fits, how far it goes, a scroll's step, keeping a pick in view", () => {
   const rows = ['a', 'b', 'c', 'd', 'e', 'f'].map((id, i) => ({ ...row(id, i < 2 ? 'Needs you' : 'Idle') }))
   const items = listItems(rows)
   expect(items.map(i => (i.kind === 'group' ? `#${i.label}` : i.row.sessionId))).toEqual(['#Needs you', 'a', 'b', '#Idle', 'c', 'd', 'e', 'f'])
@@ -347,32 +409,30 @@ test("when Open or Read can't switch, the bar says plainly what happened and wha
     'Copied: claude attach ff4f69aa. Paste it in a new terminal tab to open it. It stays in Review until you open it.',
   )
   expect(reachNote({ kind: 'run', shortId: 'ff4f69aa', stays: false })).toBe("Couldn't copy. In a new terminal tab, run: claude attach ff4f69aa")
-  expect(reachNote({ kind: 'window', shortId: 'x', stays: false })).toBe('It runs in its own Terminal window: switch to that window.')
 })
 
 test("the bar's height counts its lines as drawn: border, title, result, hint or note, buttons", () => {
   const r = { ...row('a'), result: 'Raising the memory limit' }
-  // Docked at 110: border 2, title, one result line, the hint, one button row.
-  expect(barHeight(r, 110, false)).toBe(2 + 1 + 1 + 1 + 1)
-  expect(barHeight(r, 110, false, 2)).toBe(2 + 1 + 1 + 2 + 1) // a note on two lines
-  expect(barHeight({ ...r, result: '' }, 110, true)).toBe(2 + 0 + 0 + 1 + 1) // under the preview: no title
-  expect(barHeight(null, 110, false)).toBe(3)
+  // At 110: border 2, title, one result line, the hint, one button row.
+  expect(barHeight(r, 110, 1, SPLIT)).toBe(2 + 1 + 1 + 1 + 1)
+  expect(barHeight(r, 110, 2, SPLIT)).toBe(2 + 1 + 1 + 2 + 1) // a note on two lines
+  expect(barHeight({ ...r, result: '' }, 110, 1, SPLIT)).toBe(2 + 1 + 0 + 1 + 1)
+  expect(barHeight(null, 110, 1, SPLIT)).toBe(3)
+  // The one on the left: what it last said is there to read, and so is how it looks. Title and buttons only.
+  expect(barTextLines(r, 110, ON_LEFT)).toEqual([])
+  expect(barHeight(r, 110, 0, ON_LEFT)).toBe(2 + 1 + 1)
 })
 
-test('a question row: the bar says what it asks and that Open answers it; the preview leaves that to its bar', () => {
+test('a question row: the bar says what it asks and that Open answers it', () => {
   const q = { ...row('q'), needsReason: 'question' as const, status: 'question · 11m', result: 'Planning the prod apply', ask: 'Apply rule 1500? [Yes / No]' }
   expect(barText(q)).toBe('Asks: Apply rule 1500? [Yes / No]')
   expect(barText({ ...q, ask: '' })).toBe('Latest: Planning the prod apply')
   expect(barText({ ...q, ask: '', result: '' })).toBe('')
-  expect(openHint(q, 104)).toBe('Open answers it here: this terminal switches to it; ← then Esc comes back · or: claude attach q')
-  expect(openHint(q, 44)).toBe('Open answers it here (← then Esc returns)')
-  expect(openHint(q, 30)).toBe('Open answers it here')
-  // The preview's bar says "Asks: …"; its fields don't repeat it.
-  expect(previewLines(q)[0]).toEqual({ label: 'Status', value: 'question · 11m' })
-  expect(previewLines(q).some(f => f.value.includes('Apply rule 1500'))).toBe(false)
+  expect(openHint(q, 104, SWITCH)).toBe('Open answers it here: this terminal switches to it; ← then Esc comes back · or: claude attach q')
+  expect(openHint(q, 44, SWITCH)).toBe('Open answers it here (← then Esc returns)')
+  expect(openHint(q, 30, SWITCH)).toBe('Open answers it here')
   // The bar's height counts its lines: border 2, title, text, hint, one button row.
-  expect(barHeight(q, 110, false)).toBe(2 + 1 + 1 + 1 + 1)
-  expect(barHeight(null, 110, false)).toBe(3)
+  expect(barHeight(q, 110, 1, SPLIT)).toBe(2 + 1 + 1 + 1 + 1)
 })
 
 test("a click's outcome in the pane's voice: first line only, a decline reads as Cancelled", () => {

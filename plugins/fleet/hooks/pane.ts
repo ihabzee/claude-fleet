@@ -19,18 +19,27 @@ export const ACTIONS = [
  */
 export const REMOVE = { id: 'remove', label: 'Remove', long: 'Stop & remove' } as const
 /**
- * For a finished session (the Review group), in Open's place: switches this terminal to it, so its whole last reply
- * is there to read in the real transcript, and marks it seen once the person comes back. Open would do the same
- * attach, so a Review row shows Read only.
+ * For a finished session (the Review group), in Open's place: shows it, so its whole last reply is there to read in the
+ * real transcript, and marks it seen once the person moves on. Open would show the same, so a Review row has Read only.
  */
 export const READ = { id: 'read', label: 'Read' } as const
+/** For a session with a window of its own, in Open's place: brings the app it runs in forward (`Show PhpStorm`). */
+export const SHOW = { id: 'show', label: 'Show it' } as const
 /** The quiet way to clear a finished one without opening it: a dim, bracketless control on the bar's title line. */
 export const DISMISS = { id: 'dismiss', label: 'Dismiss' } as const
 
 export type Action = { readonly id: string; readonly label: string }
 
-/** The bar's primary (accented) button: Read for a finished session, Open for any other. */
-export const primaryAction = (r: Pick<PaneRow, 'needsReason'>): string => (r.needsReason === 'finished' ? READ.id : 'open')
+/**
+ * Where a session can be shown from here. `isSplit`: this brain has its own split window (scripts/brain), so a click,
+ * Open and Read show it on the left. `isOnLeft`: it is there now. `canSwitch`: Open and Read switch this whole terminal
+ * to it (an interactive brain). With none of them, they copy its attach command.
+ */
+export type Where = { isSplit: boolean; isOnLeft: boolean; canSwitch: boolean }
+
+/** The bar's primary (accented) button: Read for a finished session, Show for one with its own window, else Open. */
+export const primaryAction = (r: Pick<PaneRow, 'kind' | 'needsReason'>): string =>
+  r.kind === 'interactive' ? SHOW.id : r.needsReason === 'finished' ? READ.id : 'open'
 
 /**
  * The bar's frame: one neutral selection colour in every state. Red is for Remove and danger only; how much a session
@@ -38,9 +47,20 @@ export const primaryAction = (r: Pick<PaneRow, 'needsReason'>): string => (r.nee
  */
 export const BAR_BORDER = 'suggestion'
 
-/** The bar's buttons for a row, Remove aside: a finished one has Read where the others have Open. */
-export const actionsFor = (r: Pick<PaneRow, 'needsReason'>): readonly Action[] =>
-  r.needsReason === 'finished' ? ACTIONS.map(a => (a.id === 'open' ? READ : a)) : ACTIONS
+/**
+ * The bar's buttons for a row, Remove aside. The first says how to see it: Open; Read for a finished one; `Show PhpStorm`
+ * for one with a window of its own (none when its app isn't known); none for the one on the left, which is there to see.
+ */
+export function actionsFor(r: Pick<PaneRow, 'kind' | 'needsReason' | 'app'>, w: Pick<Where, 'isOnLeft'>, paneWidth: number): readonly Action[] {
+  const rest = ACTIONS.filter(a => a.id !== 'open')
+  if (r.kind === 'interactive') {
+    if (r.app === null) return rest
+    const label = `Show ${r.app.name}`
+    return [{ id: SHOW.id, label: buttonWidth(label) <= paneWidth - BAR_CHROME ? label : SHOW.label }, ...rest]
+  }
+  if (w.isOnLeft) return rest
+  return r.needsReason === 'finished' ? [READ, ...rest] : ACTIONS
+}
 
 /**
  * The width the pane draws in: the body less a margin, at most 120 so that on a wide pane a row's status stays near
@@ -67,13 +87,23 @@ export const BAR_CHROME = 4
 
 export const buttonWidth = (label: string): number => label.length + 4
 
-/**
- * What the header's `[ Focus ]  [ New ]  [ Group: project ]` take, with the gap before them. A header that leaves less room
- * than this draws them on the line below it rather than cutting the count.
- */
-export const HEADER_BUTTONS = 2 + buttonWidth('Focus') + BUTTON_GAP + buttonWidth('New') + BUTTON_GAP + buttonWidth('Group: project')
-/** The same in the focus view, which has no Focus button. */
-export const FOCUS_HEADER_BUTTONS = 2 + buttonWidth('New') + BUTTON_GAP + buttonWidth('Group: project')
+/** The cells a line of buttons takes; NOTHING_ELSE stands among them as plain text, without a button's brackets. */
+export const lineWidth = (labels: readonly string[], gap = BUTTON_GAP): number =>
+  labels.reduce((sum, l) => sum + (l === NOTHING_ELSE ? l.length : buttonWidth(l)), 0) + gap * Math.max(0, labels.length - 1)
+
+/** Buttons, by label, on as few lines of at most `width` cells as they take. */
+export function flow(labels: readonly string[], width: number): string[][] {
+  const lines: string[][] = []
+  for (const l of labels) {
+    const last = lines.at(-1)
+    if (last !== undefined && lineWidth([...last, l]) <= width) last.push(l)
+    else lines.push([l])
+  }
+  return lines
+}
+
+/** The label of the header's grouping button; its longer form is what the header keeps room for. */
+export const groupLabel = (by: 'status' | 'project'): string => `Group: ${by}`
 
 /**
  * The header's bulk action: removes every stopped or finished background session, after one confirmation.
@@ -86,19 +116,25 @@ export function removeStoppedLabel(n: number, width = Infinity): string {
 }
 
 /**
- * The header's lines at this width (DECISIONS "Remove"): `inline`, the buttons beside the count; `removeOwnLine`,
- * "Remove stopped (N)" on a line of its own under the other buttons rather than past the pane's edge. It stands STOP_GAP
- * apart from them, as Remove does in the bar. `removable` 0 draws no such button.
+ * The header's lines at this width (DECISIONS "Remove"): `inline`, the buttons beside the count, else under it in as few
+ * lines as they take; `removeOwnLine`, "Remove stopped (N)" on a line of its own under the other buttons rather than
+ * past the pane's edge. It stands STOP_GAP apart from them, as Remove does in the bar. `removable` 0 draws no such
+ * button. The grouping button is measured at its longest, so a press on it never moves the others.
  */
-export function headerLayout(headerLength: number, width: number, isFocus: boolean, removable: number): { inline: boolean; removeOwnLine: boolean } {
-  const others = (isFocus ? FOCUS_HEADER_BUTTONS : HEADER_BUTTONS) - 2
+export type HeaderLayout = { inline: boolean; lines: string[][]; removeOwnLine: boolean }
+
+export function headerLayout(headerLength: number, width: number, labels: readonly string[], removable: number): HeaderLayout {
+  const measured = labels.map(l => (l === groupLabel('status') ? groupLabel('project') : l))
   const remove = removable === 0 ? 0 : STOP_GAP + buttonWidth(removeStoppedLabel(removable, width))
-  if (headerLength + 2 + others + remove <= width) return { inline: true, removeOwnLine: false }
-  return { inline: false, removeOwnLine: remove > 0 && others + remove > width }
+  if (headerLength + 2 + lineWidth(measured) + remove <= width) return { inline: true, lines: [[...labels]], removeOwnLine: false }
+  const flowed = flow(measured, width)
+  let i = 0
+  const lines = flowed.map(line => line.map(() => labels[i++] ?? ''))
+  return { inline: false, lines, removeOwnLine: remove > 0 && lineWidth(flowed.at(-1) ?? []) + remove > width }
 }
 
-/** The rows the header takes as headerLayout lays it out: the count, the buttons, Remove stopped's own line. */
-export const headerRows = (l: { inline: boolean; removeOwnLine: boolean }): number => (l.inline ? 1 : l.removeOwnLine ? 3 : 2)
+/** The rows the header takes as headerLayout lays it out: the count, the button lines, Remove stopped's own line. */
+export const headerRows = (l: HeaderLayout): number => (l.inline ? 1 : 1 + l.lines.length + (l.removeOwnLine ? 1 : 0))
 
 /**
  * The bar's buttons as drawn lines and the gap between them: one row with Remove when it fits (roomy, else tight);
@@ -112,7 +148,7 @@ export function barLayout(paneWidth: number, tail: number, actions: readonly Act
   const ids = actions.map(a => a.id)
   const end = Math.min(tail, inner)
   for (const gap of [BUTTON_GAP, TIGHT_GAP]) {
-    if (barLineWidth(ids, end, gap) <= inner) return { lines: [ids], stopOwnLine: false, gap }
+    if (barLineWidth(actions, end, gap) <= inner) return { lines: [ids], stopOwnLine: false, gap }
   }
   const lines: string[][] = []
   let line: string[] = []
@@ -135,32 +171,34 @@ export function barLayout(paneWidth: number, tail: number, actions: readonly Act
 }
 
 /** The width a bar line takes as drawn, with `tail` (Remove or its note) when it sits on that line. */
-export function barLineWidth(ids: readonly string[], tail = 0, gap = BUTTON_GAP): number {
-  const widths = ids.map(id => buttonWidth([READ, ...ACTIONS].find(a => a.id === id)?.label ?? ''))
-  const base = widths.reduce((s, w) => s + w, 0) + gap * Math.max(0, widths.length - 1)
+export function barLineWidth(actions: readonly Action[], tail = 0, gap = BUTTON_GAP): number {
+  const base = lineWidth(actions.map(a => a.label), gap)
   return tail === 0 ? base : base + STOP_GAP + tail
 }
 
-/** What an interactive session's bar shows where Remove would be: the brain can't stop a Terminal window. */
-export const WINDOW_NOTE = 'close its window to stop'
+/** What a session with its own window has where Remove would be: the brain can't stop it. */
+export const windowNote = (r: Pick<PaneRow, 'app'>): string => (r.app === null ? 'close its window to stop' : `close it in ${r.app.name} to stop`)
 
 const barLines = (b: BarLayout): number => b.lines.length + (b.stopOwnLine ? 1 : 0)
+
+/** What the bar's layout reads of a row. */
+type BarRow = Pick<PaneRow, 'kind' | 'isStopped' | 'needsReason' | 'app'>
 
 /**
  * Remove's label for this row at this width: `Remove` on a stopped session (nothing to stop), and on a running one
  * `Stop & remove`, so it reads as more than a stop, unless that label would cost the bar a line `Remove` doesn't.
  */
-export function removeLabel(r: Pick<PaneRow, 'isStopped' | 'needsReason'>, paneWidth: number): string {
+export function removeLabel(r: BarRow, paneWidth: number, w: Pick<Where, 'isOnLeft'>): string {
   if (r.isStopped) return REMOVE.label
-  const actions = actionsFor(r)
+  const actions = actionsFor(r, w, paneWidth)
   const long = barLayout(paneWidth, buttonWidth(REMOVE.long), actions)
   const short = barLayout(paneWidth, buttonWidth(REMOVE.label), actions)
   return barLines(long) === barLines(short) ? REMOVE.long : REMOVE.label
 }
 
 /** The width of what ends the bar for this row: its Remove button, or a window's note. */
-export const barTail = (r: Pick<PaneRow, 'kind' | 'isStopped' | 'needsReason'>, paneWidth: number): number =>
-  r.kind === 'background' ? buttonWidth(removeLabel(r, paneWidth)) : WINDOW_NOTE.length
+export const barTail = (r: BarRow, paneWidth: number, w: Pick<Where, 'isOnLeft'>): number =>
+  r.kind === 'background' ? buttonWidth(removeLabel(r, paneWidth, w)) : windowNote(r).length
 
 /**
  * The selection after a refresh, by session id, never by position: unset (the pane never had one) takes the top
@@ -266,19 +304,35 @@ export const barText = (r: Pick<PaneRow, 'needsReason' | 'result' | 'ask'>): str
   r.ask !== '' ? `Asks: ${r.ask}` : r.result === '' ? '' : `${resultLabel(r)}: ${r.result}`
 
 /**
- * How Open (or Read, for a finished one) gets you there, as seen in the rig (DECISIONS "Review", "Read"): this
- * terminal switches to the session, and then left arrow and Esc come back to the brain. The longest wording that fits
- * wins; the shell command is added when it fits too. A window can't be attached.
+ * How Open (or Read, for a finished one) gets you there; the longest wording that fits wins. '' for the session on the
+ * left: it is there to see.
  *
- * `canSwitch` false: this terminal can't be handed over (a background brain viewed with `claude attach`: the host gives
- * a terminal only to an interactive session on this machine), so Open and Read copy `claude attach <id>`, and the hint
- * says that instead (DECISIONS "Filter").
+ * - In the brain's split window it shows on the left (DECISIONS "Session on the left").
+ * - Where this terminal can switch (an interactive brain), it switches to the session, and then left arrow and Esc come
+ *   back; the shell command is added when it fits too.
+ * - Else (a background brain in a plain `claude attach`: the host hands a terminal only to an interactive session on
+ *   this machine) Open and Read copy `claude attach <id>` (DECISIONS "Read, Dismiss").
+ * - A session with its own window can't be attached: the app it runs in is named instead.
  */
-export function openHint(r: Pick<PaneRow, 'kind' | 'shortId' | 'needsReason' | 'isStopped' | 'ask'>, room: number, canSwitch = true): string {
-  if (r.kind === 'interactive') return clip('A Terminal window: switch to it to answer.', room)
+export function openHint(r: Pick<PaneRow, 'kind' | 'shortId' | 'needsReason' | 'isStopped' | 'ask' | 'app'>, room: number, w: Where): string {
+  const fits = (wordings: string[]): string => clip(wordings.find(t => t.length <= room) ?? wordings.at(-1) ?? '', room)
+  if (r.kind === 'interactive') {
+    if (r.app === null) return fits(["It has a window of its own, so it can't open here.", 'It has a window of its own.'])
+    return fits([`It runs in ${r.app.name}, so it can't open here.`, `It runs in ${r.app.name}.`])
+  }
+  if (w.isOnLeft) return ''
   const verb = r.needsReason === 'finished' ? 'Read' : 'Open'
+  if (w.isSplit) {
+    if (r.isStopped) {
+      return fits([`Stopped: ${verb} resumes it on the left; Message and Hand off need it running`, `Stopped: ${verb} resumes it on the left`,
+        `Stopped: ${verb} resumes it`])
+    }
+    if (r.needsReason === 'finished') return fits(['Read shows it on the left; it leaves Review once you move on', 'Read shows it on the left'])
+    const what = r.needsReason === 'question' && r.ask !== '' ? 'answers it on the left' : 'shows it on the left'
+    return fits([`Open ${what}; so does a click on it in the list`, `Open ${what}`])
+  }
   const command = `claude attach ${r.shortId}`
-  if (!canSwitch) {
+  if (!w.canSwitch) {
     const wordings = r.isStopped
       ? [`Stopped: ${verb} copies ${command} to resume it in a new terminal tab; Message and Hand off need it running`,
           `Stopped: ${verb} copies ${command} to resume it in a new terminal tab`, `Stopped: ${verb} copies ${command}`,
@@ -309,6 +363,36 @@ export function openHint(r: Pick<PaneRow, 'kind' | 'shortId' | 'needsReason' | '
 
 /** The Review group's heading, after its count: what to do with these. */
 export const REVIEW_HINT = 'done: Read to open the result'
+export const REVIEW_CLICK_HINT = 'done: click one to read it'
+
+/**
+ * The line under the docked list's header: what a click does here, or how to get the window where one opens a session
+ * (`isNarrow`: this is that window, but too narrow for two sides). That window can show the second for a moment as it
+ * opens, so it is worded to be true there too.
+ */
+export function listHint(w: Pick<Where, 'isSplit' | 'canSwitch'>, hasTmux: boolean, width: number, isNarrow = false): string {
+  if (w.isSplit) return clip(isNarrow ? 'To open sessions here, make this window wider' : 'Click a session to open it on the left', width)
+  if (w.canSwitch) return ''
+  return clip(hasTmux ? 'Sessions open here when you start the brain with: brain' : 'To open sessions here, install tmux and run: brain', width)
+}
+
+// --- the brain's window with a session on the left (DECISIONS "Session on the left") -----------------------------------
+// The right side shows one of two things: the list, in the pane's full seat, or the brain's chat with a strip of
+// buttons under it. The host leaves the full seat for any dialog, Esc or typed text, so the chat is what comes back.
+
+/** Stands where Next was once nobody else waits, so that `Back` doesn't slide under a pointer that keeps clicking Next. */
+export const NOTHING_ELSE = 'Nothing else needs you'
+/** From the list: closes the left side, so the brain has the whole window. */
+export const BACK = 'Back to the brain'
+/** The same from the chat, where the brain is already in view. */
+export const CLOSE_LEFT = 'Close left side'
+/** From the chat: the list again. */
+export const LIST = 'Fleet list'
+/** The box under the list. It opens the brain's own prompt: @ files, /commands and pasted images work there only. */
+export const ASK = 'Ask the brain\u2026'
+export const REPLIED = 'The brain replied. Click to read it.'
+export const SELF_ASKS = 'The brain needs you. Click to see what it asks.'
+export const ASK_ROWS = 3
 
 /**
  * The bar's buttons that can't work for this row, drawn dim and not pressable (a Button has no disabled state, so
@@ -322,58 +406,9 @@ export function disabledActions(r: Pick<PaneRow, 'isStopped'>): ReadonlySet<stri
 /** How "stopped" looks in a row: its own colour (the theme's purple), italic, never red and never idle's grey. */
 export const STOPPED_STYLE = { color: 'merged', italic: true } as const
 
-/**
- * The focus view (the pane in the full window): the selected session's preview on the left, the list on the right.
- * Two columns from 95 columns of body, the list 44 to 64 wide; under that, the preview stacks above the list.
- */
-export const FOCUS_GAP = 3
-export const FOCUS_LIST_MIN = 44
-export const FOCUS_LIST_MAX = 64
-export const FOCUS_PREVIEW_MIN = 46
-export type FocusLayout = { columns: true; previewWidth: number; listWidth: number } | { columns: false; width: number }
-
-export function focusLayout(bodyColumns: number): FocusLayout {
-  const total = Math.max(MIN_WIDTH, bodyColumns - 2)
-  if (total < FOCUS_LIST_MIN + FOCUS_GAP + FOCUS_PREVIEW_MIN) return { columns: false, width: Math.min(total, MAX_WIDTH) }
-  const listWidth = Math.min(FOCUS_LIST_MAX, Math.max(FOCUS_LIST_MIN, Math.floor(total * 0.4)))
-  return { columns: true, listWidth, previewWidth: Math.min(MAX_WIDTH, total - FOCUS_GAP - listWidth) }
-}
-
-/** The preview's heading: what it is, and that it is the card, not the session. */
-export const PREVIEW_HEADING = 'Previewing \u00b7 card only (Open shows the session itself)'
-
-/**
- * The preview's fields for one session, from its card and `claude agents` only (DECISIONS "Focus"): never its
- * transcript, its last reply beyond the card's one state line, tool output or diffs. Fields it doesn't have are left
- * out. The latest state, or what a question dialog asks, is in the bar below the fields, whole (not twice).
- */
-export function previewLines(
-  r: Pick<PaneRow, 'kind' | 'folder' | 'branch' | 'shortId' | 'isStopped' | 'status' | 'name' | 'result' | 'preview'>,
-): { label: string; value: string }[] {
-  const p = r.preview
-  const out: { label: string; value: string }[] = []
-  out.push({ label: 'Status', value: r.isStopped ? 'stopped (its process is gone; Open resumes it)' : r.status })
-  if (p.title !== '' && p.title !== r.name) out.push({ label: 'Title', value: p.title })
-  if (p.topic !== '' && p.topic !== r.result) out.push({ label: 'Topic', value: p.topic }) // the bar shows the result
-  const where = [r.folder, r.branch === null ? '' : `\u2387 ${r.branch}`, p.worktree === null ? '' : 'worktree'].filter(Boolean).join(' \u00b7 ')
-  out.push({ label: 'Where', value: where })
-  out.push({ label: 'Kind', value: r.kind === 'interactive' ? 'Terminal window' : 'background' })
-  const forWhom = [p.who ?? '', p.ticket ?? '', p.pids.length === 0 ? '' : `PID ${p.pids.join(', ')}`].filter(Boolean).join(' \u00b7 ')
-  if (forWhom !== '') out.push({ label: 'For', value: forWhom })
-  if (p.ledgerOpen > 0) out.push({ label: 'Fix-ledger', value: `${p.ledgerOpen} open item${p.ledgerOpen === 1 ? '' : 's'}` })
-  const times = [p.startedAgo === '' ? '' : `started ${p.startedAgo} ago`, p.updatedAgo === '' ? '' : `card updated ${p.updatedAgo} ago`]
-  if (times.some(Boolean)) out.push({ label: 'When', value: times.filter(Boolean).join(' \u00b7 ') })
-  if (!p.hasCard) out.push({ label: 'Card', value: 'none: the fleet mod is not loaded in it' })
-  out.push({ label: 'Id', value: r.kind === 'interactive' ? r.shortId : `${r.shortId} \u00b7 claude attach ${r.shortId}` })
-  return out
-}
-
-/** Cells a preview label takes, with its gap: the longest label is "Fix-ledger". */
-export const PREVIEW_LABEL = 12
-
-// --- the focus view's own list window ------------------------------------------------------------------------
-// In the focus view the list scrolls by itself while the preview stays put. A scrolling Box may have nothing beside
-// it, so the pane draws a window of the list and moves it on `ui.scroll` (DECISIONS "Focus").
+// --- the list window -----------------------------------------------------------------------------------------
+// The list scrolls by itself while the header and the bar stay put: the pane draws a window of it and moves that on
+// `ui.scroll` (DECISIONS "The list window").
 
 /** The list as drawn, item by item: a group's heading, then its rows. */
 export type ListItem = { kind: 'group'; label: string; count: number } | { kind: 'row'; row: PaneRow; first: boolean }
@@ -393,6 +428,8 @@ export const itemHeight = (i: ListItem): number => (i.kind === 'group' ? 2 : i.f
 
 /** The lines the window keeps for its `↑ n more` and `↓ n more` marks, drawn always so its height never moves. */
 export const SCROLL_MARKS = 2
+/** The least of the list a pane shows between those: a session's two rows and the gap over them. */
+export const LEAST_LIST = 3
 
 /** How many items fit from `offset` in `avail` rows: at least one, while there are any. */
 export function windowCount(heights: readonly number[], offset: number, avail: number): number {
@@ -429,26 +466,23 @@ export function ensureVisible(heights: readonly number[], offset: number, idx: n
 /** Items a scroll moves: a wheel tick one, a page key about a page (its rows over a session's three). */
 export const scrollStep = (by: number): number => (by === 0 ? 0 : Math.sign(by) * Math.max(1, Math.round(Math.abs(by) / 3)))
 
-/** The rows the focus view's preview takes at this width, as drawn: what the stacked list has to leave it. */
-export function previewRows(r: PaneRow | null, width: number, noteLines = 1): number {
-  if (r === null) return 1 + 1 + barHeight(null, width, true)
-  return 1 + 1 + 1 + 1 + previewLines(r).length + 1 + barHeight(r, width, true, noteLines)
-}
+/** The bar's text, in lines (barText). None for the session on the left: what it says is there to read. */
+export const barTextLines = (r: Pick<PaneRow, 'needsReason' | 'result' | 'ask'>, width: number, w: Pick<Where, 'isOnLeft'>): string[] =>
+  w.isOnLeft || barText(r) === '' ? [] : wrapText(barText(r), width - BAR_CHROME)
 
 /**
- * The bar's rows as drawn: its border, its title line (docked; under the preview only a Review item's Dismiss), its
- * text lines (barText), the hint (or what Open just did, `noteLines`), the button lines and Remove's own line. What the list
- * window has to leave it.
+ * The bar's rows as drawn: its border, its title line, its text lines, `noteLines` of hint (or of what Open just did),
+ * the button lines and Remove's own line. What the list window has to leave it. In a short pane (`isShort`) the border
+ * and the text go: the buttons are what the bar is for.
  */
-export function barHeight(r: PaneRow | null, width: number, inPreview: boolean, noteLines = 1): number {
-  if (r === null) return 3
-  const title = inPreview ? (r.needsReason === 'finished' ? 1 : 0) : 1
-  const text = barText(r) === '' ? 0 : wrapText(barText(r), width - BAR_CHROME).length
-  const layout = barLayout(width, barTail(r, width), actionsFor(r))
-  return 2 + title + text + noteLines + layout.lines.length + (layout.stopOwnLine ? 1 : 0)
+export function barHeight(r: PaneRow | null, width: number, noteLines: number, w: Pick<Where, 'isOnLeft'>, isShort = false): number {
+  if (r === null) return isShort ? 1 : 3
+  const layout = barLayout(width, barTail(r, width, w), actionsFor(r, w, width))
+  const around = isShort ? 0 : 2 + barTextLines(r, width, w).length
+  return around + 1 + noteLines + layout.lines.length + (layout.stopOwnLine ? 1 : 0)
 }
 
-/** How long the bar keeps saying what Open or Read did instead of switching (DECISIONS "Filter", Open and Read). */
+/** How long the bar keeps saying what Open or Read did instead of switching (DECISIONS "Read, Dismiss"). */
 export const REACH_NOTE_MS = 3 * 60 * 1000
 
 /**
@@ -468,13 +502,13 @@ export function actionNote(answer: string): string {
 export const ACTION_PENDING = 'Confirm in the dialog below the conversation.'
 
 /**
- * What the bar says when Open or Read couldn't switch this terminal to the session: in an attached background brain
- * there is no terminal to hand over (the host allows that only in an interactive session on this machine), so the
- * command is copied instead. Plain about it, never a silent no-op. `stays` (Read): it stays in Review, not seen.
+ * What the bar says when Open or Read couldn't show the session: outside the brain's split window there is no left side,
+ * and an attached background brain has no terminal to hand over (the host allows that only in an interactive session on
+ * this machine), so the command is copied instead. Plain about it, never a silent no-op. `stays` (Read): it stays in
+ * Review, not seen.
  */
-export function reachNote(t: { kind: 'copied' | 'run' | 'window'; shortId: string; stays: boolean }): string {
+export function reachNote(t: { kind: 'copied' | 'run'; shortId: string; stays: boolean }): string {
   const stays = t.stays ? ' It stays in Review until you open it.' : ''
-  if (t.kind === 'window') return `It runs in its own Terminal window: switch to that window.${stays}`
   if (t.kind === 'copied') return `Copied: claude attach ${t.shortId}. Paste it in a new terminal tab to open it.${stays}`
   return `Couldn't copy. In a new terminal tab, run: claude attach ${t.shortId}${stays}`
 }

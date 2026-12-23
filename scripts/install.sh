@@ -17,10 +17,8 @@ CARVE_OUT="$CARVE_OUT_MARK
 * The fleet brain session (\`~/claude-brain\`) may start, message, hand off to and stop peer Claude sessions within
   \`~/claude-brain/policy.json\`; each action needs my confirmation unless that policy says otherwise. This is not
   subagent use. Peer sessions still follow the no-subagent rule."
-# A function, not `claude attach brain`: attach also matches task text, and many prompts mention "brain".
-# --all: an idle background session stops after about an hour, and attach by id resumes it.
-# shellcheck disable=SC2016  # written to .zshrc as-is, expanded when it runs
-ALIAS_LINE='brain() { claude attach "$(claude agents --json --all | jq -r '"'"'first(.[] | select(.name == "brain" and .kind == "background") | .id)'"'"')"; }  # claude-fleet'
+# The launcher opens the brain in a window of its own, where a click opens a session on the left (scripts/brain).
+ALIAS_LINE="brain() { \"$REPO/scripts/brain\" \"\$@\"; }  # claude-fleet"
 MODS_LINE="- claude-fleet (fleet mod + brain) lives in its own repo: $REPO (see its README)."
 
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
@@ -75,13 +73,25 @@ elif ask "Start the brain now (claude --bg --name brain in $BRAIN)?"; then
   (cd "$BRAIN" && claude --bg --name brain "You are the fleet brain. Call fleet_list and show me the digest." </dev/null)  # no stdin: claude --bg takes piped stdin as a prompt
 fi
 
-say "5. Shell command: brain → attach the session named exactly brain"
-if grep -qF "$ALIAS_LINE" "$ZSHRC" 2>/dev/null; then
+say "5. Shell command: brain → the brain's window ($REPO/scripts/brain)"
+if grep -qxF "$ALIAS_LINE" "$ZSHRC" 2>/dev/null; then
   echo "  already in $ZSHRC"
+elif grep -q '^brain() { .*# claude-fleet$' "$ZSHRC" 2>/dev/null; then # an older line of this installer
+  if ask "Replace the older brain function in $ZSHRC (a copy of the file is kept beside it)?"; then
+    backup="$ZSHRC.before-fleet-$(date +%Y%m%d%H%M%S)"
+    cp -p "$ZSHRC" "$backup"
+    # Written into the file that is there: a link stays a link, and its mode stays.
+    LINE="$ALIAS_LINE" awk '/^brain\(\) \{ .*# claude-fleet$/ { if (!done) print ENVIRON["LINE"]; done = 1; next } { print }' "$backup" >"$ZSHRC"
+    echo "  replaced (before: $backup); open a new shell or: source $ZSHRC"
+  fi
 elif ask "Append the brain function to $ZSHRC?"; then
   printf '\n%s\n' "$ALIAS_LINE" >>"$ZSHRC"
   echo "  added; open a new shell or: source $ZSHRC"
 fi
+case "$(tmux -V 2>/dev/null)" in # as scripts/brain asks
+  "" | "tmux "[012].* | "tmux 3."[012] | "tmux 3."[012][a-z]*)
+    echo "  Without tmux 3.3 or later brain still opens, but no session can open on its left: brew install tmux" ;;
+esac
 
 say "6. Global CLAUDE.md carve-out (SPEC §6.4): the brain's peer sessions are not subagents"
 printf '%s\n' "$CARVE_OUT" | sed 's/^/    /'

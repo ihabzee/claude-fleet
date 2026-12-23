@@ -1,0 +1,58 @@
+#!/bin/sh
+# brain: opens the fleet brain. In its window a click on a session in the fleet list opens that session itself on the
+# left (docs/decisions/session-on-the-left.md). The window is a tmux split with no tmux keys, status line or menus, on a
+# server of its own: your ~/.tmux.conf is neither read nor changed. Without tmux 3.3 the brain opens as it always did, and
+# a click only selects. Close the window, or press Ctrl+Z on the brain's side, to leave; every session keeps running.
+#   FLEET_BRAIN_HOME  the brain's folder (default ~/claude-brain)
+#   FLEET_BRAIN_ID    a background session's short id, instead of the one named "brain" (the pane rig)
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+HOME_DIR="${FLEET_BRAIN_HOME:-$HOME/claude-brain}"
+
+# `brain --pane <id>`: what the brain's own side of the window runs (started below, never by hand). It marks itself, so
+# the plugin can't take it for the session on the left, and it ends the whole window when the brain's view ends: a left
+# side alone would have no list and no way back.
+if [ "${1:-}" = --pane ]; then
+  tmux set-option -p -t "$TMUX_PANE" @fleet brain \; set-option -p -t "$TMUX_PANE" @title "Fleet brain" \; \
+    set-option -g @claude "$(command -v claude)" # the brain's own PATH may not have it
+  began=$(date +%s)
+  claude attach "$2"
+  code=$?
+  if [ "$code" -ne 0 ] && [ $(($(date +%s) - began)) -lt 5 ]; then # it never opened: keep what it said on screen
+    printf '\nThe brain did not open. Press Enter to close. '
+    read -r _
+  fi
+  exec tmux kill-session
+fi
+
+die() {
+  echo "brain: $1" >&2
+  exit 1
+}
+
+command -v claude > /dev/null || die "claude is not on your PATH."
+ID="${FLEET_BRAIN_ID:-}"
+if [ -z "$ID" ]; then
+  command -v jq > /dev/null || die "jq is needed (brew install jq)."
+  # By exact name, not `claude attach brain`: attach also matches part of a name. --all: an idle background session
+  # stops after about an hour, and attaching by id resumes it.
+  ID="$(claude agents --json --all < /dev/null | jq -r 'first(.[] | select(.name == "brain" and .kind == "background") | .id) // empty')"
+  [ -n "$ID" ] || die "no background session is named \"brain\". Start it: cd $HOME_DIR && claude --bg --name brain"
+fi
+# From the brain's own folder: in a folder that isn't trusted, the left arrow asks "Trust this folder?" first.
+cd "$HOME_DIR" || die "no folder $HOME_DIR."
+# Without tmux, or with one older than 3.3 (the titles over the two sides): the brain alone, as before.
+case "$(tmux -V 2> /dev/null)" in
+  "" | "tmux "[012].* | "tmux 3."[012] | "tmux 3."[012][a-z]*) exec claude attach "$ID" ;;
+esac
+
+# What this terminal can do that tmux can't tell by itself. Apple's Terminal takes the extended-keys request for an
+# underline, and has no Shift+Enter to gain from it.
+FEATURES=""
+case "${COLORTERM:-}" in truecolor | 24bit) FEATURES="RGB" ;; esac
+[ "${TERM_PROGRAM:-}" = Apple_Terminal ] || FEATURES="${FEATURES:+$FEATURES,}extkeys"
+
+# The server is named after the brain's id: the plugin finds its own window by it (split.ts), and never another's.
+# -A -D: a second `brain` moves this window's content to the new one instead of opening the brain twice.
+exec env -u TMUX -u TMUX_PANE -u CLAUDECODE tmux -L "fleet-$ID" ${FEATURES:+-T "$FEATURES"} -f "$HERE/brain.tmux.conf" \
+  new-session -A -D -s fleet -c "$HOME_DIR" "$HERE/brain" --pane "$ID"

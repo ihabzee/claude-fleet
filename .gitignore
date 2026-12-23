@@ -9,3 +9,4 @@ sandbox/probe/tsconfig.json
 sandbox/brain/log/actions.jsonl
 sandbox/brain/handoffs/*.md
 sandbox/pane-rig/out/
+sandbox/pane-rig/brain/log/

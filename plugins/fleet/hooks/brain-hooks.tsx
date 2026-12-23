@@ -1,9 +1,10 @@
 // The brain's hooks: the fleet_* tools, the guard on direct session control, the pane, /fleet and the refresh timer.
 // Each hook does nothing unless this session is the brain (brain.ts `detectBrain`).
 import { read, update } from 'claude-code'
-import type { EngineInterface, On, SessionMessage } from 'claude-code'
+import type { EngineInterface, On } from 'claude-code'
 
-import type { Card, PaneRow } from '../types'
+import type { Card, HostApp, PaneRow } from '../types'
+import { hostApp, PS_ALL } from './app'
 import { clip } from './card'
 import {
   collectGarbage,
@@ -20,14 +21,21 @@ import {
   removeStopped,
   rename,
   send,
-  listAgents,
   start,
   stop,
   type Brain,
 } from './brain'
-import { paneHeader, paneRows, resolveTarget, selfLine } from './fleet'
-import { ACTION_PENDING, actionNote, BAR_BORDER, BAR_CHROME, barHeight, barText, BUTTON_GAP, DISMISS, FOCUS_GAP, headerRows, PREVIEW_HEADING, PREVIEW_LABEL, REACH_NOTE_MS, SCROLL_MARKS, ensureVisible, focusLayout, itemHeight, listItems, maxOffset, previewLines, previewRows, reachNote, scrollStep, windowCount, STOPPED_STYLE, disabledActions, headerLayout, REVIEW_HINT, REMOVE, removeLabel, removeStoppedLabel, STOP_GAP, WINDOW_NOTE, actionsFor, barLayout, barTail, barTitle, contentWidth, nextSelection, openHint, primaryAction, resultLabel, rowHead, selectedRow, WANTED_COLUMNS, wantedRows, wrapText } from './pane'
-import { emptyThread, envelopeSender, filterLine, isOwnPrompt, isShown, parseThread, senderId, SHOW_ALL, tagTurn, type Sender, type Thread } from './thread'
+import { paneHeader, paneRows, selfLine, type Row } from './fleet'
+import { closeLeft, hasTmux, oneAtATime, readSplit, showLeft, typeLeft } from './left'
+import {
+  ACTION_PENDING, ASK, ASK_ROWS, BACK, BAR_BORDER, BAR_CHROME, BUTTON_GAP, CLOSE_LEFT, DISMISS, LEAST_LIST, LIST, NOTHING_ELSE,
+  REACH_NOTE_MS, REMOVE, REPLIED, REVIEW_CLICK_HINT, REVIEW_HINT, SCROLL_MARKS, SELF_ASKS, STOP_GAP, STOPPED_STYLE, WANTED_COLUMNS,
+  actionNote, actionsFor, barHeight, barLayout, barTail, barTextLines, barTitle, contentWidth, disabledActions,
+  ensureVisible, flow, groupLabel, headerLayout, headerRows, itemHeight, listHint, listItems, maxOffset,
+  nextSelection, openHint, primaryAction, reachNote, removeLabel, removeStoppedLabel, rowHead,
+  scrollStep, selectedRow, wantedRows, windowCount, windowNote, wrapText, type Where,
+} from './pane'
+import { MIN_SPLIT_COLUMNS, nextLabel, nextWaiting } from './split'
 
 export const PANE = 'fleet'
 const rowsRef = { plugin: 'fleet', key: 'rows' } as const
@@ -35,15 +43,13 @@ const headerRef = { plugin: 'fleet', key: 'header' } as const
 const groupRef = { plugin: 'fleet', key: 'group' } as const
 const selectedRef = { plugin: 'fleet', key: 'selected' } as const
 const selfRef = { plugin: 'fleet', key: 'self' } as const
-const focusOffsetRef = { plugin: 'fleet', key: 'focusOffset' } as const
-const filterRef = { plugin: 'fleet', key: 'filter' } as const
-const threadVersionRef = { plugin: 'fleet', key: 'threadVersion' } as const
+const listOffsetRef = { plugin: 'fleet', key: 'listOffset' } as const
 const reachRef = { plugin: 'fleet', key: 'reach' } as const
 const canSwitchRef = { plugin: 'fleet', key: 'canSwitch' } as const
 const actionRef = { plugin: 'fleet', key: 'action' } as const
-const NO_FILTER = { sessionId: '', elsewhere: 0 }
-/** The filtered session's row mark (DECISIONS "Filter"): one cell in every terminal font, unlike ▶ the selection. */
-export const FILTER_MARK = '\u00bb '
+const isSplitRef = { plugin: 'fleet', key: 'isSplit' } as const
+const leftRef = { plugin: 'fleet', key: 'left' } as const
+const listSeatRef = { plugin: 'fleet', key: 'listSeat' } as const
 
 const DIGEST_AGAIN_MS = 10 * 60 * 1000
 const GC_EVERY_MS = 10 * 60 * 1000
@@ -127,30 +133,28 @@ export const TOOLS: ToolDef[] = [
 const toolName = (name: string): string => `mcp__fleet__${name}`
 const TOOL_NAMES = new Set(TOOLS.map(t => toolName(t.name)))
 
-/** Bash lines that would start, stop or remove sessions behind the policy layer's back. */
-export const SESSION_CONTROL = /(^|[\s;&|(`$/])claude(?![\w.-])[^\n;&|]*?(\s--bg\b|\s--background\b|\s(stop|rm|respawn|kill)\b)/
+/** Shell lines that would start, open, stop or remove sessions behind the policy layer's back. */
+export const SESSION_CONTROL = /(^|[\s;&|(`$/])claude(?![\w.-])[^\n;&|]*?(\s--bg\b|\s--background\b|\s(attach|stop|rm|respawn|kill)\b)/
+/** `tmux` where a shell takes a command, by itself or through `env`, `xargs`, `sh -c`…; not where a line only names it. */
+const RUNS_TMUX =
+  /(?:^|[;&|(`{\n/!]|\b(?:if|while|until|then|do|else|elif)\s)\s*(?:\w+=\S*\s+)*(?:(?:env|exec|command|nohup|sudo|time|xargs|eval|\w*sh)\s(?:[^;&|\n]*\s)?)?['"]?tmux(?![\w.-])/
+/** AppleScript that types or runs something in another app's window. */
+const TYPES_BY_SCRIPT = /\bosascript\b[\s\S]*\b(?:keystroke|key code|do script|write text)\b/i
+/**
+ * Shell lines that could type into a session's screen, where words count as the person's own: tmux (the brain's window
+ * is one, with a session on its left) and AppleScript. A guard against a slip, not a sandbox (DECISIONS "Session on the
+ * left").
+ */
+export const typesForPerson = (command: string): boolean => RUNS_TMUX.test(command) || TYPES_BY_SCRIPT.test(command)
 
 let brain: Brain | null = null
 /**
- * The list window as last drawn, docked or in the focus view (item heights, rows it has, the session id of each row
- * item, where it starts), for `ui.scroll`, `ui.focus` and a row's press to move it; null before the first draw.
+ * The list window as last drawn (item heights, rows it has, the session id of each row item, where it starts), for
+ * `ui.scroll`, `ui.focus` and a row's press to move it; null before the first draw.
  */
 let listWin: { heights: number[]; avail: number; ids: (string | null)[]; offset: number } | null = null
 /**
- * The brain's conversation by session (thread.ts, DECISIONS "Filter"): the tagged rows, kept in the store under the
- * brain's id (ids only), and the same as a map for the transcript rows' lookups.
- */
-let thread: Thread = emptyThread()
-let tagMap = new Map<string, readonly string[]>()
-/** The sessions each turn in flight is about, by turn id; the one running now. */
-const turnIds = new Map<string, Set<string>>()
-let runningTurn: string | null = null
-/** A peer's name, as its messages' rows show it, to its session id (from their envelopes); lowercased. */
-const peerIds = new Map<string, string>()
-/** The newest conversation row already tagged or passed over: a finished turn's rows are the ones after it. */
-let lastRow: string | null = null
-/**
- * Whether the focus view's list window keeps the selected row in view as it draws: from a pick until the person
+ * Whether the list window keeps the selected row in view as it draws: from a pick until the person
  * scrolls by hand (so a resize or a re-sort can't leave the selection out of sight, and a scroll isn't undone).
  */
 let followSelection = true
@@ -158,15 +162,42 @@ let lastDigestAt = 0
 /** What the last digest the brain saw was made of (digestFingerprint): an equal one is not sent again on a prompt. */
 let lastDigestSeen: string | null = null
 let lastGcAt = 0
+/**
+ * How the terminal last drew the pane: the list or not (with a session on the left), whether that covers the brain's
+ * chat, and its width, to tell when that moves.
+ */
+let seat = { isList: false, isOverChat: false, columns: 0 }
+/** The last words fleet put in the brain's prompt (Message, New, …). While they stand there alone, no draft does. */
+let filled = ''
+/**
+ * The brain finished a reply while the list was over its chat: the box under the list says so until the chat is in view.
+ * Not in $.state: the draw that shows the chat clears it, and the engine refuses a write to its state from a draw.
+ */
+let hasReplied = false
+/** The sessions the left side has shown in this round of Next question (split.ts nextWaiting). */
+let round: string[] = []
+/** Counts the clicks that ask for the left side: of several at once, only the last one opens. */
+let clicks = 0
+/**
+ * When a press last changed what stands where: the list and the chat trading places, another session by Next. A press
+ * this soon after it is the other half of a double click, aimed at what stood there before (another row by then, or
+ * Remove): it does nothing.
+ */
+let movedAt = 0
+const DOUBLE_CLICK_MS = 600
+/** The app that holds each session with a window of its own, by its process: looked up once. */
+const appByPid = new Map<number, HostApp | null>()
 
 export const isBrain = (): boolean => brain !== null
 
 async function refresh($: EngineInterface): Promise<void> {
   if (brain === null) return
+  // The left side first: a finished session that just left it is seen, and the rows below then say so.
+  await lookLeft($)
   const rows = await fleetRows($, brain)
   const group = await read($, groupRef)
   const nowMs = await $.clock.now()
-  const drawn = paneRows(rows, group ?? 'status', nowMs)
+  const drawn = paneRows(rows, group ?? 'status', nowMs, await hostApps($, rows))
   await update($, rowsRef, () => drawn)
   await update($, headerRef, () => paneHeader(rows))
   const own = (await $.store.get(`card:${brain.selfId}`).catch(() => undefined)) as Card | undefined
@@ -179,6 +210,21 @@ async function refresh($: EngineInterface): Promise<void> {
     lastGcAt = nowMs
     await collectGarbage($).catch(() => 0)
   }
+}
+
+/** The app of each session with its own window, by session id (app.ts). */
+async function hostApps($: EngineInterface, rows: readonly Row[]): Promise<Map<string, HostApp>> {
+  const out = new Map<string, HostApp>()
+  const windows = rows.flatMap(r => (r.kind === 'interactive' && r.pid !== undefined ? [{ id: r.sessionId, pid: r.pid }] : []))
+  if (windows.some(w => !appByPid.has(w.pid))) {
+    const ps = await $.process.run([...PS_ALL], { timeoutMs: 5000 }).then(r => r.stdout, () => '')
+    if (ps !== '') for (const w of windows) appByPid.set(w.pid, hostApp(ps, w.pid))
+  }
+  for (const w of windows) {
+    const app = appByPid.get(w.pid)
+    if (app != null) out.set(w.id, app)
+  }
+  return out
 }
 
 async function runTool($: EngineInterface, b: Brain, tool: string, input: Record<string, unknown>): Promise<string> {
@@ -226,18 +272,8 @@ async function runTool($: EngineInterface, b: Brain, tool: string, input: Record
  * person comes back (← then Esc). `attached` only when that ran and exited 0; otherwise the command is copied and the
  * bar says so (reachNote), once: no toast.
  */
-async function reachSession($: EngineInterface, row: PaneRow, stays = false): Promise<'attached' | 'window' | 'not-attached'> {
-  // What the bar says instead, when this terminal can't switch.
-  const note = async (kind: 'copied' | 'run' | 'window') => {
-    const at = await $.clock.now()
-    await update($, reachRef, () => ({ sessionId: row.sessionId, text: reachNote({ kind, shortId: row.shortId, stays }), at }))
-  }
+async function reachSession($: EngineInterface, row: PaneRow, stays = false): Promise<'attached' | 'not-attached'> {
   await update($, reachRef, () => null)
-  // No toast: the bar says it, once, where the person is looking (a toast also hid under the focus view).
-  if (row.kind === 'interactive') {
-    await note('window')
-    return 'window'
-  }
   try {
     // The host hands over the terminal only in an interactive session on this machine; an attached background brain
     // (the person's) has none, and no other way to switch exists, so it copies the command instead.
@@ -251,8 +287,14 @@ async function reachSession($: EngineInterface, row: PaneRow, stays = false): Pr
     await update($, canSwitchRef, () => false)
   }
   const copied = await $.ui.copy({ text: `claude attach ${row.shortId}` }).catch(() => ({ isCopied: false }))
-  await note(copied.isCopied ? 'copied' : 'run')
+  await say($, row, reachNote({ kind: copied.isCopied ? 'copied' : 'run', shortId: row.shortId, stays }))
   return 'not-attached'
+}
+
+/** Says something about a session in its bar, for a few minutes. No toast: said once, where the person is looking. */
+async function say($: EngineInterface, row: PaneRow, text: string): Promise<void> {
+  const at = await $.clock.now()
+  await update($, reachRef, () => ({ sessionId: row.sessionId, text, at }))
 }
 
 /** A click's removal in flight: a second click while its dialog is open does nothing (one dialog at a time). */
@@ -290,15 +332,127 @@ function paneAct($: EngineInterface, run: (b: Brain) => Promise<string>): void {
   })
 }
 
-async function openSession($: EngineInterface, row: PaneRow): Promise<void> {
-  await reachSession($, row)
+// --- a session on the left (split.ts, left.ts; DECISIONS "Session on the left") -----------------------------------------
+
+/**
+ * Hands the keyboard to the left side again once a double click is over: to tmux the second half of a slow one is a
+ * click of its own, which gives the keyboard to the list under the pointer, and no press tells of it here.
+ */
+function keepKeyboardLeft($: EngineInterface): void {
+  $.clock.after(DOUBLE_CLICK_MS, () => oneAtATime(async () => typeLeft($, await readSplit($))).catch(() => undefined))
+}
+
+/** Whether the person has this brain in its split window: what the pane then offers. */
+async function setSplit($: EngineInterface, isSplit: boolean): Promise<void> {
+  if ((await read($, isSplitRef)) !== isSplit) await update($, isSplitRef, () => isSplit)
 }
 
 /**
- * Read, on a finished session: open it here so its whole last reply is on screen, and mark it seen once the person is
- * back. Only after a real attach: one that failed leaves it in Review, and says so.
+ * Puts what the left side shows into the pane's state (`now` '': nothing). The list docks again once nothing is there,
+ * and a finished session that was there has been seen, unless it never opened (`wasDead`). Only inside oneAtATime.
  */
-async function readSession($: EngineInterface, row: PaneRow): Promise<void> {
+async function settleLeft($: EngineInterface, now: string, wasDead = false): Promise<void> {
+  const was = (await read($, leftRef)) ?? ''
+  if (was === now) return
+  round = now === '' ? [] : [...round.filter(id => id !== now), now] // before the redraw below, which names what Next opens
+  await update($, leftRef, () => now)
+  if (now === '') await openPane($, false)
+  if (was !== '' && !wasDead && brain !== null) await markSeen($, brain, was)
+}
+
+/**
+ * Looks at the brain's window again: tmux says what is on the left, never this module's memory. It closes by itself when
+ * its view ends (Ctrl+Z there, the session removed), and with the window. No window says nothing of how the person will
+ * see the brain next, and that is mostly by `brain`: the pane keeps what it offered, so the window opens on a picture
+ * that is right. Only a press that finds none takes that back (openOnLeft).
+ */
+function lookLeft($: EngineInterface): Promise<void> {
+  return oneAtATime(async () => {
+    const s = await readSplit($)
+    if (s !== null) await setSplit($, true)
+    await settleLeft($, s?.left?.sessionId ?? '')
+  })
+}
+
+/**
+ * Shows a session on the left, with the keyboard, and the whole list on the right: a click on its row, Open, Read, Next
+ * question. False when it can't be asked for here: a press on another surface (one on the phone moves nothing on the
+ * Mac), no split window, or a session with a window of its own.
+ */
+async function openOnLeft($: EngineInterface, row: PaneRow, surface: string): Promise<boolean> {
+  if (surface !== 'terminal') return false
+  const click = ++clicks
+  const isHere = await oneAtATime(async () => {
+    const s = brain === null ? null : await readSplit($)
+    if (s === null || brain === null) {
+      await setSplit($, false)
+      await settleLeft($, '')
+      return false
+    }
+    if (row.kind !== 'background') return false
+    if (click !== clicks) return true // a later click has taken its place
+    const before = movedAt
+    if (!seat.isList) movedAt = await $.clock.now() // the list is about to stand somewhere else
+    const why = await showLeft($, s, row, brain.home)
+    if (why !== null) {
+      movedAt = before
+      await say($, row, why)
+      return true
+    }
+    keepKeyboardLeft($)
+    await update($, reachRef, () => null)
+    await setSplit($, true)
+    await settleLeft($, row.sessionId, s.left?.isDead)
+    await openList($)
+    return true
+  })
+  if (isHere) void refresh($).catch(() => undefined)
+  return isHere
+}
+
+/** Next question: the next session that waits on the person, on the left (split.ts nextWaiting). */
+async function openNext($: EngineInterface, surface: string): Promise<void> {
+  const next = nextWaiting((await read($, rowsRef)) ?? [], (await read($, leftRef)) ?? '', round)
+  if (next === null) return
+  movedAt = await $.clock.now() // a double click opens one, and doesn't skip it
+  const before = round
+  round = next.shown
+  await selectRow($, next.row.sessionId)
+  await openOnLeft($, next.row, surface)
+  if (round === next.shown) round = before // nothing opened (settleLeft makes a new one): this session still comes next
+}
+
+/** Back to the brain: the left side closes, its session runs on, and the brain has the whole window with the list docked. */
+async function backToBrain($: EngineInterface): Promise<void> {
+  clicks++ // a click still waiting its turn must not open a session again
+  movedAt = await $.clock.now()
+  await oneAtATime(async () => {
+    const s = await readSplit($)
+    await closeLeft($, s)
+    if (s === null) await setSplit($, false)
+    await settleLeft($, '', s?.left?.isDead)
+  })
+  void refresh($).catch(() => undefined)
+}
+
+/** A session with a window of its own: its app comes forward. `open` asks for no permission to control that app. */
+async function showApp($: EngineInterface, row: PaneRow): Promise<void> {
+  if (row.app === null) return
+  const isUp = await $.process.run(['open', '-a', row.app.path], { timeoutMs: 5000 }).then(r => r.exitCode === 0, () => false)
+  await say($, row, isUp ? `${row.app.name} is in front: this session is in its terminal.` : `Couldn't bring ${row.app.name} forward: switch to it yourself.`)
+}
+
+async function openSession($: EngineInterface, row: PaneRow, surface: string): Promise<void> {
+  if (!(await openOnLeft($, row, surface))) await reachSession($, row)
+}
+
+/**
+ * Read, on a finished session: show it, so its whole last reply is on screen, and mark it seen once the person moves on.
+ * On the left that is when it leaves the left side (settleLeft). Else only after a real attach: one that failed leaves it
+ * in Review, and says so.
+ */
+async function readSession($: EngineInterface, row: PaneRow, surface: string): Promise<void> {
+  if (await openOnLeft($, row, surface)) return
   const reached = await reachSession($, row, true)
   if (reached !== 'attached' || brain === null) return
   await markSeen($, brain, row.sessionId)
@@ -317,178 +471,89 @@ async function selectRow($: EngineInterface, sessionId: string): Promise<void> {
   const win = listWin
   if (win === null) return
   const o = ensureVisible(win.heights, win.offset, win.ids.indexOf(sessionId), win.avail)
-  if (o !== win.offset) await update($, focusOffsetRef, () => o)
+  if (o !== win.offset) await update($, listOffsetRef, () => o)
+}
+
+/** A row's press (a click, or Enter on it): selects it, and in the brain's split window shows it on the left. */
+async function pressRow($: EngineInterface, row: PaneRow, surface: string): Promise<void> {
+  await selectRow($, row.sessionId)
+  await openOnLeft($, row, surface)
+}
+
+/** The brain's chat in place of the list, with a session on the left: the box under the list, and whatever fills its prompt. */
+async function showChat($: EngineInterface): Promise<void> {
+  movedAt = await $.clock.now()
+  await openPane($, false)
+}
+
+/** The list in place of the chat: the strip's button. */
+async function showList($: EngineInterface): Promise<void> {
+  movedAt = await $.clock.now()
+  await openList($)
+}
+
+/** What the person has typed in the brain's prompt, less the words fleet put before it. */
+async function ownWords($: EngineInterface): Promise<string> {
+  const { text } = await $.prompt.read()
+  return (filled !== '' && text.startsWith(filled) ? text.slice(filled.length) : text).trim()
 }
 
 /**
- * A row's press in the docked pane (a click, or Enter on it): select it and filter the brain's conversation to it, or,
- * on the session already filtered, show everything again (DECISIONS "Filter").
+ * Words for the brain start in its own prompt, before what the person has already typed there (that is then what to tell
+ * the session). With a session on the left, the list first gives way to the chat.
  */
-async function pressRow($: EngineInterface, sessionId: string): Promise<void> {
-  await selectRow($, sessionId)
-  await update($, filterRef, f => (f?.sessionId === sessionId ? NO_FILTER : { sessionId, elsewhere: 0 }))
-  await keepRing($, sessionId)
-}
-
-async function showAll($: EngineInterface): Promise<void> {
-  const was = (await read($, filterRef))?.sessionId ?? ''
-  await update($, filterRef, () => NO_FILTER)
-  if (was !== '') await keepRing($, was)
-}
-
-/**
- * Keeps the keyboard ring on that session's row: [ Show all ] comes and goes above the rows, and the ring would land on
- * the row beside it (seen in the rig: a second Enter filtered the neighbour). Refused, harmlessly, when the pane doesn't
- * hold the keys (a click from the prompt). Not awaited: a press answers at once.
- */
-async function keepRing($: EngineInterface, sessionId: string): Promise<void> {
-  // After the redraw that adds or drops the button: moved before it, the ring shifted again as it drew.
-  void $.clock
-    .sleep(RING_AFTER_MS)
-    .then(() => $.ui.focus({ requestId: PANE, key: `row-${sessionId}` }))
-    .catch(() => undefined)
-}
-const RING_AFTER_MS = 150
-
-// --- the brain's conversation by session (thread.ts) ----------------------------------------------------------------
-
-type Messages = SessionMessage[]
-
-/**
- * The conversation's rows after `after` (all since the last tagged turn), else its last 200: a row left behind by a
- * compaction or a rewind is refused, and the newest then stand for the turn.
- */
-async function conversationRows($: EngineInterface, after: string | null): Promise<Messages> {
-  const read = async (q: { after: string } | { last: number }): Promise<Messages | null> => {
-    const r = await $.session.messages(q).catch(() => null)
-    return Array.isArray(r) ? (r as Messages) : null
-  }
-  return (after === null ? null : await read({ after })) ?? (await read({ last: 200 })) ?? []
-}
-
-const threadKey = (b: Brain): string => `thread:${b.selfId}`
-
-function setThread(t: Thread): void {
-  thread = t
-  tagMap = new Map(t.tags)
-}
-
-/** Who sent a peer message: by its socket's pid among live agents, else by name; null when neither finds one. */
-async function senderOf($: EngineInterface, sender: Sender): Promise<string | null> {
-  if (brain === null) return null
-  const [agents, rows] = await Promise.all([listAgents($).catch(() => []), fleetRows($, brain).catch(() => [])])
-  const id = senderId(sender, agents, rows)
-  if (id !== null && sender.name !== '') peerIds.set(sender.name.trim().toLowerCase(), id)
-  return id
-}
-
-/** A peer's message row, by the name it shows: the sender its envelope named, else the one session so named. */
-async function peerRowId($: EngineInterface, name: string): Promise<string | null> {
-  return peerIds.get(name.trim().toLowerCase()) ?? (await read($, rowsRef) ?? []).find(r => r.name.trim().toLowerCase() === name.trim().toLowerCase())?.sessionId ?? null
-}
-
-/** A fleet tool's call joins the running turn to the sessions it names (target, source). */
-async function noteTargets($: EngineInterface, b: Brain, input: Record<string, unknown>): Promise<void> {
-  const ids = runningTurn === null ? undefined : turnIds.get(runningTurn)
-  if (ids === undefined) return
-  const named = ['target', 'source'].map(k => input[k]).filter((v): v is string => typeof v === 'string' && v.trim() !== '')
-  if (named.length === 0) return
-  const rows = await fleetRows($, b)
-  for (const q of named) {
-    const found = resolveTarget(rows, q)
-    if ('row' in found) ids.add(found.row.sessionId)
-  }
-}
-
-/** A turn starts: what it is about, from its first text (a peer's envelope; the person's prompt joins the filter). */
-async function turnStarted($: EngineInterface, turnId: string, text: string): Promise<void> {
-  const ids = new Set<string>()
-  turnIds.set(turnId, ids)
-  runningTurn = turnId
-  const sender = envelopeSender(text)
-  const filter = (await read($, filterRef))?.sessionId ?? ''
-  if (sender !== null) {
-    const id = await senderOf($, sender)
-    if (id !== null) ids.add(id)
-  } else if (filter !== '' && isOwnPrompt(text)) ids.add(filter)
-  // Rows of this turn may have drawn before its sessions were known (the sender resolves after a `claude agents`).
-  if (filter !== '' && ids.has(filter)) await update($, threadVersionRef, v => (v ?? 0) + 1)
-}
-
-/** A peer's message delivered into a running turn: that turn is about its sender too. */
-async function deliveredInto($: EngineInterface, turnId: string, text: string): Promise<void> {
-  const sender = envelopeSender(text)
-  if (sender === null) return
-  const id = await senderOf($, sender)
-  if (id === null) return
-  turnIds.get(turnId)?.add(id)
-  if (((await read($, filterRef))?.sessionId ?? '') === id) await update($, threadVersionRef, v => (v ?? 0) + 1)
-}
-
-/**
- * A turn ended: its rows (the conversation's rows since the last turn, with their tool calls) are tagged with what it
- * was about, saved, and counted "elsewhere" when the pane filters to another session.
- */
-async function turnEnded($: EngineInterface, turnId: string): Promise<void> {
-  if (brain === null) return
-  const ids = [...(turnIds.get(turnId) ?? [])]
-  turnIds.delete(turnId)
-  if (runningTurn === turnId) runningTurn = null
-  const messages = await conversationRows($, lastRow)
-  const rowIds = [turnId]
-  for (const m of messages) {
-    if (m.uuid !== undefined) rowIds.push(m.uuid)
-    for (const t of m.toolUses) rowIds.push(t.tool_use_id)
-  }
-  lastRow = messages.at(-1)?.uuid ?? lastRow
-  if (ids.length === 0) return
-  setThread(tagTurn(thread, rowIds, ids))
-  await $.store.set(threadKey(brain), thread).catch(() => undefined)
-  await update($, threadVersionRef, v => (v ?? 0) + 1)
-  const filter = await read($, filterRef)
-  if (filter !== undefined && filter.sessionId !== '' && !ids.includes(filter.sessionId)) {
-    await update($, filterRef, f => ({ ...(f ?? NO_FILTER), elsewhere: (f?.elsewhere ?? 0) + 1 }))
-  }
-}
-
 async function fill($: EngineInterface, text: string): Promise<void> {
-  await $.prompt.fill({ text })
+  const own = await ownWords($)
+  if (((await read($, leftRef)) ?? '') !== '') await showChat($)
+  filled = text
+  await $.prompt.fill({ text: own === '' ? text : `${text.trimEnd()} ${own}` })
 }
 
 /** Brain mode on or off for this session; in brain mode, its tools, command, pane and refresh timer. */
 export async function brainStart($: EngineInterface): Promise<void> {
   brain = await detectBrain($).catch(() => null)
   if (brain === null) return
-  setThread(parseThread(await $.store.get(threadKey(brain)).catch(() => undefined)))
-  lastRow = (await conversationRows($, null)).at(-1)?.uuid ?? null
-  await update($, filterRef, () => NO_FILTER)
   await update($, reachRef, () => null)
   // A background brain (the person's, viewed with `claude attach`) can't hand its terminal to another session: the
   // host does that only in an interactive session on this machine. Its bar says Open copies the command instead.
   const isBackground = (await $.env.get('CLAUDE_CODE_SESSION_KIND').catch(() => undefined)) === 'bg'
   await update($, canSwitchRef, () => !isBackground)
   for (const t of TOOLS) await $.tool.register({ ...t, isDeferred: false })
-  await $.command.register({ name: 'fleet', description: 'The fleet pane (args: focus | digest | gc)', argumentHint: '[focus | digest | gc]' })
+  await $.command.register({ name: 'fleet', description: 'The fleet pane (args: digest | gc)', argumentHint: '[digest | gc]' })
   await refresh($).catch(() => undefined)
   // Every 5 s, only while the pane is open: each refresh runs `claude agents --json`.
   $.clock.every(5000, async () => {
     if ((await $.ui.panes()).some(p => p.id === PANE)) await refresh($).catch(() => undefined)
   })
+  // The host tells a plugin nothing when a terminal opens (`session.attach` is for phones and the desktop app). While no
+  // split window is known, one short tmux call a second looks for it, so that what it offers is there as it opens.
+  $.clock.every(1000, async () => {
+    if (hasTmux() && (await read($, isSplitRef)) !== true) await lookLeft($).catch(() => undefined)
+  })
   // Opened unasked only where the window is wide enough; /fleet opens it at any width.
-  void openPane($, false)
+  void openPane($, false).catch(() => undefined)
 }
 
 /**
- * The focus view: the pane in the whole window, the selected session's preview on the left (DECISIONS "Focus"). Only
- * from the person's own input (the Focus button, /fleet focus). Esc, or starting to type, returns to the brain.
+ * The whole list: the right side while a session is on the left. It covers the brain's chat, and the host seats it so
+ * only for what the person just asked (a press, /fleet) and only while the prompt is empty: any dialog, Esc or typed text
+ * brings the chat back. With the person's words in the prompt it stands over the prompt instead, and they stay there.
  */
-async function openFocus($: EngineInterface) {
-  // The host draws its plugin name before the title ("fleet"), so the title only says which view: "fleet · focus".
-  return $.ui.open({ id: PANE, title: '\u00b7 focus', placement: 'full', focus: true })
+async function openList($: EngineInterface) {
+  if ((await ownWords($)) !== '') return openPane($, false, 'inline')
+  if (filled !== '') await $.prompt.fill({ text: '' }) // fleet's words alone, for something the person has turned from
+  filled = ''
+  await update($, listSeatRef, () => 'full' as const)
+  return $.ui.open({ id: PANE, title: '\u00b7 sessions', placement: 'full', focus: true }) // the host puts "fleet" before it
 }
 
-/** Opens the pane as tall as its rows want inline, and wide enough docked for the bar on one line (the surface caps both). */
-async function openPane($: EngineInterface, focus: boolean) {
+/**
+ * Opens the pane in its ordinary seat: as tall as its rows want above the prompt, and wide enough docked for the bar on
+ * one line (the surface caps both). With a session on the left it is the strip under the brain's chat, or the list
+ * (`listSeat`).
+ */
+async function openPane($: EngineInterface, focus: boolean, listSeat: 'inline' | '' = '') {
+  await update($, listSeatRef, () => listSeat)
   const rows = (await read($, rowsRef)) ?? []
   return $.ui.open({ id: PANE, title: 'Fleet', rows: wantedRows(rows, 80), columns: WANTED_COLUMNS, ...(focus ? { focus: true as const } : {}) })
 }
@@ -496,8 +561,9 @@ async function openPane($: EngineInterface, focus: boolean) {
 export type ToolAnswer = { result: string } | { deny: string }
 
 /**
- * In the brain: serves the fleet_* tools, and refuses the model's direct session control (SPEC §6.2): SendMessage
- * and `claude --bg/stop/rm/…` on the shell. fleet's own sends (origin `fleet`) pass. Undefined: not the brain's.
+ * In the brain: serves the fleet_* tools, and refuses the model's direct session control (SPEC §6.2): SendMessage,
+ * `claude --bg/attach/stop/rm/…` on the shell, and typing into a session's screen. Any tool that runs a `command`
+ * counts, not only Bash. fleet's own sends (origin `fleet`) pass. Undefined: not the brain's.
  */
 export async function brainToolCall(
   $: EngineInterface,
@@ -507,32 +573,32 @@ export async function brainToolCall(
 ): Promise<ToolAnswer | undefined> {
   if (brain === null) return undefined
   if (TOOL_NAMES.has(e.tool)) {
-    await noteTargets($, brain, input).catch(() => undefined)
     const result = await runTool($, brain, e.tool.replace('mcp__fleet__', ''), input)
     void refresh($).catch(() => undefined)
     return { result }
   }
   if (origin !== 'engine') return undefined
   if (e.tool === 'SendMessage') return { deny: 'In the brain, send with fleet_send (it confirms and logs each message).' }
-  if (e.tool === 'Bash' && typeof e.command === 'string' && SESSION_CONTROL.test(e.command)) {
+  const command = typeof e.command === 'string' ? e.command : ''
+  if (SESSION_CONTROL.test(command)) {
     return { deny: 'In the brain, start and stop sessions with fleet_start / fleet_stop (confirmed and logged), not claude on the shell.' }
+  }
+  if (typesForPerson(command)) {
+    return { deny: "In the brain, never type into a session's screen (tmux, AppleScript): words typed there count as the person's own. Send with fleet_send (it confirms and logs each message)." }
   }
   return undefined
 }
 
-/** In the brain, a main-loop turn started: what it is about (thread.ts). */
-export async function brainTurnStart($: EngineInterface, e: { turnId: string; text: string; agentId?: string }): Promise<void> {
-  if (brain !== null && e.agentId === undefined) await turnStarted($, e.turnId, e.text).catch(() => undefined)
+/** In the brain, the person sent a prompt that stood under the list: the answer comes in the chat, so that gets the room. */
+export async function brainPromptSubmit($: EngineInterface, text: string): Promise<void> {
+  if (brain !== null && seat.isList && !seat.isOverChat && !text.startsWith('/fleet')) await openPane($, false)
 }
 
-/** In the brain, a peer's message delivered into a running turn: that turn is about its sender too. */
-export async function brainPromptSubmit($: EngineInterface, e: { turnId?: string; text: string }): Promise<void> {
-  if (brain !== null && e.turnId !== undefined) await deliveredInto($, e.turnId, e.text).catch(() => undefined)
-}
-
-/** In the brain, a main-loop turn ended: tag its rows with the sessions it was about. */
-export async function brainTurnComplete($: EngineInterface, e: { turnId: string; agentId?: string }): Promise<void> {
-  if (brain !== null && e.agentId === undefined) await turnEnded($, e.turnId).catch(() => undefined)
+/** In the brain, a main-loop turn ended: with the list over its chat, the box under the list says there is a reply. */
+export async function brainTurnComplete($: EngineInterface): Promise<void> {
+  if (brain === null || !seat.isOverChat) return
+  hasReplied = true
+  $.ui.invalidate('ui.render')
 }
 
 /**
@@ -552,7 +618,7 @@ export async function brainContext($: EngineInterface): Promise<string | null> {
 
 /** The brain's hooks on events nothing else in fleet hooks: attach, /fleet, the pane. */
 export function registerBrain(on: On): void {
-  // The digest (SPEC flow 1): when a client attaches, and with the first prompt after 10 minutes away.
+  // The digest (SPEC flow 1): when a phone or the desktop app attaches, and with the first prompt after 10 minutes away.
   on('session.attach', async ($, e, next) => {
     const r = await next(e)
     if (brain !== null) {
@@ -573,45 +639,25 @@ export function registerBrain(on: On): void {
     const text = v.text
     lastDigestSeen = v.fingerprint
     lastDigestAt = await $.clock.now()
-    if (arg === 'focus') {
-      await refresh($).catch(() => undefined)
-      await openFocus($)
-      // Once, right after the brain started, the pane stayed docked; the host doesn't say which seat it got. Asking
-      // again a moment later is harmless (an open pane is retitled in place). Not reproduced since (0 of 6 tries).
-      await $.clock.sleep(300)
-      await openFocus($)
-      // The surface may not seat it full (seen once right after the brain started, with no way to tell): say so.
-      return { text: 'Fleet focus view: pick a session on the right to preview it on the left; Esc returns. If the pane stays docked, press [ Focus ] at its top.' }
-    }
     if (arg !== 'digest') {
       await refresh($).catch(() => undefined)
-      await openPane($, true)
+      if (((await read($, leftRef)) ?? '') === '') await openPane($, true)
+      else await openList($)
     }
     return { text }
   })
 
-  // The brain's conversation by session (DECISIONS "Filter"): each turn of the main loop is tagged with the sessions it
-  // is about. Turn ids, not draw order: a queued message's row can draw before the reply to the one ahead of it.
-  // turn.start, prompt.submit and turn.complete: register.ts's hooks call brainTurnStart, brainPromptSubmit and
-  // brainTurnComplete.
-
-  // While filtered, a transcript row not about that session draws as nothing. Only its id is looked up, never its text.
-  on('ui.render', { component: 'UserMessage' }, ($, e, next) => threadRow($, e, () => next(e)))
-  on('ui.render', { component: 'AssistantMessage' }, ($, e, next) => threadRow($, e, () => next(e)))
-  on('ui.render', { component: 'ToolUse' }, ($, e, next) => threadRow($, e, () => next(e)))
-  on('ui.render', { component: 'TurnDuration' }, ($, e, next) => threadRow($, e, () => next(e)))
-  on('ui.render', { component: 'CommandOutput' }, ($, e, next) => threadRow($, e, () => next(e)))
-  on('ui.render', { component: 'InfoNotice' }, ($, e, next) => threadRow($, e, () => next(e)))
-  on('ui.render', { component: 'Welcome' }, ($, e, next) => threadRow($, e, () => next(e)))
-
-  // Esc on the docked pane clears the filter (and, as always, hands the keyboard back to the prompt).
-  on('ui.key', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
-    if (brain !== null && e.key === 'escape' && ((await read($, filterRef))?.sessionId ?? '') !== '') await showAll($)
-    return next(e)
+  // The close mark, with a session on the left: back to the brain, the list docked. Closed for good, the list would leave
+  // the person with the session and no button back.
+  on('ui.close', { id: PANE }, async ($, e, next) => {
+    if (brain === null || e.origin.kind !== 'person' || ((await read($, leftRef)) ?? '') === '') return next(e)
+    void backToBrain($).catch(() => undefined)
+    return { value: undefined } // answered without `next`: the pane stays open
   })
 
   // The pane (SPEC §4, DECISIONS "pane rows"): a list of sessions, and one action bar under it for the selected
-  // session, bound to its id. A row's press selects it (and, docked, filters the conversation to it); never acts.
+  // session, bound to its id. A row's press selects it, and in the brain's split window shows it on the left; it never
+  // acts on a session.
   // The keyboard ring on a row: keep it and its neighbours in the list window, so the arrows reach every session
   // (a row outside the window isn't drawn, so the ring could not land on it).
   on('ui.focus', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
@@ -624,18 +670,18 @@ export function registerBrain(on: On): void {
     followSelection = false
     let o = win.offset
     for (const i of [idx + 1, idx - 1, idx]) if (i >= 0 && i < win.ids.length) o = ensureVisible(win.heights, o, i, win.avail)
-    if (o !== win.offset) await update($, focusOffsetRef, () => o)
+    if (o !== win.offset) await update($, listOffsetRef, () => o)
     return answer
   })
 
-  // The pane keeps its window still and moves its own list window instead (docked and in the focus view, where the
-  // preview stays): a wheel tick one item, a page key about a page. Its marks then count sessions, not lines.
+  // The pane keeps its window still and moves its own list window instead, so the header and the bar stay: a wheel tick
+  // one item, a page key about a page. Its marks then count sessions, not lines.
   on('ui.scroll', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
     const win = listWin
     if (win === null) return next(e)
     followSelection = false
     const o = Math.min(Math.max(0, win.offset + scrollStep(e.by)), maxOffset(win.heights, win.avail))
-    if (o !== win.offset) await update($, focusOffsetRef, () => o)
+    if (o !== win.offset) await update($, listOffsetRef, () => o)
     return {}
   })
 
@@ -647,36 +693,47 @@ export function registerBrain(on: On): void {
     const self = (await read($, selfRef)) ?? ''
     const target = selectedRow(rows, nextSelection(rows, await read($, selectedRef)))
     const width = contentWidth(e.props.bodyColumns ?? 80)
-    const isFocus = e.props.placement === 'full'
-    const groups = [...new Set(rows.map(r => r.group))]
-    const filter = (await read($, filterRef)) ?? NO_FILTER
-    await read($, threadVersionRef) // the filtered session's count changes as its turns are tagged
-    const filtered = rows.find(r => r.sessionId === filter.sessionId) ?? null
     const reach = await read($, reachRef)
     const action = await read($, actionRef)
     const canSwitch = (await read($, canSwitchRef)) ?? true
     const nowMs = await $.clock.now()
-    // What Open or Read just did instead of switching, for the selected session: shown in its bar, in place of the hint.
+    // The brain's split window, on this machine's terminal only. With a session on its left, the right side is the list
+    // (over the chat, or above the prompt while that holds a draft) or the brain's chat with a strip under it.
+    const onTerminal = e.surface === 'terminal'
+    const isSplit = onTerminal && ((await read($, isSplitRef)) ?? false)
+    const left = isSplit ? ((await read($, leftRef)) ?? '') : ''
+    const listSeat = (await read($, listSeatRef)) ?? ''
+    const isOverChat = left !== '' && e.props.placement === 'full'
+    // Off the fullscreen layout the host seats no pane full: one asked for so stands above the prompt as well.
+    const isList = isOverChat || (left !== '' && (listSeat === 'inline' || (listSeat === 'full' && e.viewport?.isFullscreen === false)))
+    if (onTerminal) noticeSeat($, { isList, isOverChat, columns: e.props.bodyColumns ?? 0 }, left)
+    /** What a button does, deaf to the second half of a double click (`movedAt`). */
+    const act = (run: (press: { surface: string }) => unknown) => async (press: { surface: string }) => {
+      if ((await $.clock.now()) - movedAt >= DOUBLE_CLICK_MS) await run(press)
+    }
+    const whereIs = (r: PaneRow): Where => ({ isSplit, isOnLeft: r.sessionId === left, canSwitch })
+    // What Open or Read just came to, for the selected session: shown in its bar, in place of the hint.
     const noteFor = (r: PaneRow) => (reach != null && reach.sessionId === r.sessionId && nowMs - reach.at < REACH_NOTE_MS ? reach.text : '')
+    /** The bar's line under its text: that note, else the hint; none for the session on the left, or in a short pane. */
+    const hintLines = (r: PaneRow, width: number, isShort: boolean): string[] => {
+      const note = noteFor(r)
+      if (note !== '') return wrapText(note, width - BAR_CHROME, 2)
+      const hint = isShort ? '' : openHint(r, width - BAR_CHROME, whereIs(r))
+      return hint === '' ? [] : [hint]
+    }
 
     // A card Button keeps its left column for the hover/focus bar, so a row has width - 1 to draw in.
     const rowView = (r: PaneRow, width: number) => {
       const isSelected = target?.sessionId === r.sessionId
-      const isFiltered = filtered?.sessionId === r.sessionId
       const inner = width - 1
       const head = rowHead(r.name, r.status, inner)
       const detail = head.statusBelow ? `${r.status} · ${r.line}` : r.line
       return (
-        <Button
-          key={`row-${r.sessionId}`}
-          label={`${r.name}: ${r.status}${isFiltered ? ' (filtered)' : ''}`}
-          onPress={() => (isFocus ? selectRow($, r.sessionId) : pressRow($, r.sessionId))}
-        >
+        <Button key={`row-${r.sessionId}`} label={`${r.name}: ${r.status}`} onPress={act(press => pressRow($, r, press.surface))}>
           <Box flexDirection="column" width={inner}>
             <Box justifyContent="space-between" columnGap={2}>
               <Text bold color={needsColor(r)}>
-                {/* The filtered session's own mark, in the accent, wherever the selection is; ▶ is the selection. */}
-                {isFiltered ? <Text color={BAR_BORDER}>{FILTER_MARK}</Text> : isSelected ? <Text>{'▶ '}</Text> : '  '}
+                {isSelected ? '▶ ' : '  '}
                 {head.name}
               </Text>
               {!head.statusBelow &&
@@ -695,23 +752,26 @@ export function registerBrain(on: On): void {
       )
     }
 
-    // `inPreview`: under the focus view's preview, which already names the session: no title line, Dismiss alone.
-    const bar = (r: PaneRow | null, width: number, inPreview = false) => {
+    const bar = (r: PaneRow | null, width: number, isShort: boolean) => {
+      // Its frame, or in a short pane the same place without one.
+      const frame = (color: object) => (isShort ? { paddingX: 2 } : { borderStyle: 'round' as const, ...color, paddingX: 1 })
       if (r === null) {
         return (
-          <Box key="bar" flexDirection="column" borderStyle="round" borderDimColor paddingX={1}>
+          <Box key="bar" flexDirection="column" {...frame({ borderDimColor: true })}>
             <Text dimColor>{clip('No session picked. Click one above, or Tab to it and press Enter.', width - 4)}</Text>
           </Box>
         )
       }
       const isWindow = r.kind === 'interactive'
-      const actions = actionsFor(r)
-      const layout = barLayout(width, barTail(r, width), actions)
-      const press: Record<string, () => Promise<unknown>> = {
+      const where = whereIs(r)
+      const actions = actionsFor(r, where, width)
+      const layout = barLayout(width, barTail(r, width, where), actions)
+      const press: Record<string, (from: { surface: string }) => Promise<unknown>> = {
         // Not awaited: the attach lasts as long as the person stays there, and the engine gives a press 10 s
         // ("ui.press: fleet did not answer within 10000ms", seen in the rig). The work goes on after the press.
-        read: async () => void readSession($, r).catch(() => undefined),
-        open: async () => void openSession($, r).catch(() => undefined),
+        read: async from => void readSession($, r, from.surface).catch(() => undefined),
+        open: async from => void openSession($, r, from.surface).catch(() => undefined),
+        show: () => showApp($, r),
         msg: () => fill($, `Tell "${r.name}": `),
         hand: () => fill($, `Hand off from "${r.name}" to `),
         ren: () => fill($, `Rename "${r.name}" to `),
@@ -732,21 +792,21 @@ export function registerBrain(on: On): void {
             key={`${id}-${r.sessionId}`}
             label={label}
             {...(id === primaryAction(r) ? { variant: 'primary' as const } : {})}
-            onPress={press[id] ?? (() => undefined)}
+            onPress={act(press[id] ?? (() => undefined))}
           />
         )
       }
       const tail = isWindow ? (
         <Text key="window-note" dimColor>
-          {clip(WINDOW_NOTE, width - BAR_CHROME)}
+          {clip(windowNote(r), width - BAR_CHROME)}
         </Text>
       ) : (
         <Button
           key={`${REMOVE.id}-${r.sessionId}`}
-          label={removeLabel(r, width)}
-          onPress={() => paneAct($, b => stop($, b, r.sessionId, { alwaysAsk: true }))}
+          label={removeLabel(r, width, where)}
+          onPress={act(() => paneAct($, b => stop($, b, r.sessionId, { alwaysAsk: true })))}
         >
-          <Text color="error">{removeLabel(r, width)}</Text>
+          <Text color="error">{removeLabel(r, width, where)}</Text>
         </Button>
       )
       const isReview = r.needsReason === 'finished'
@@ -760,28 +820,26 @@ export function registerBrain(on: On): void {
         </Text>
       )
       return (
-        <Box key="bar" flexDirection="column" borderStyle="round" borderColor={BAR_BORDER} paddingX={1}>
+        <Box key="bar" flexDirection="column" {...frame({ borderColor: BAR_BORDER })}>
           {isReview ? (
-            <Box key="bar-title" justifyContent={inPreview ? 'flex-end' : 'space-between'} columnGap={2}>
-              {!inPreview && titleLine}
-              <Button key={`${DISMISS.id}-${r.sessionId}`} label={DISMISS.label} plain dimColor onPress={() => dismissSession($, r)} />
+            <Box key="bar-title" justifyContent="space-between" columnGap={2}>
+              {titleLine}
+              <Button key={`${DISMISS.id}-${r.sessionId}`} label={DISMISS.label} plain dimColor onPress={act(() => dismissSession($, r))} />
             </Box>
           ) : (
-            !inPreview && titleLine
+            titleLine
           )}
-          {barText(r) !== '' && (
+          {!isShort && barTextLines(r, width, where).length > 0 && (
             <Box key="result" flexDirection="column">
-              {wrapText(barText(r), width - BAR_CHROME).map((line, i) => (
+              {barTextLines(r, width, where).map((line, i) => (
                 <Text key={`result-${i}`}>{line}</Text>
               ))}
             </Box>
           )}
-          {noteFor(r) === '' ? (
-            <Text dimColor>{openHint(r, width - BAR_CHROME, canSwitch)}</Text>
-          ) : (
-            <Box key="reach" flexDirection="column">
-              {wrapText(noteFor(r), width - BAR_CHROME, 2).map((line, i) => (
-                <Text key={`reach-${i}`} color="warning">
+          {hintLines(r, width, isShort).length > 0 && (
+            <Box key="hint" flexDirection="column">
+              {hintLines(r, width, isShort).map((line, i) => (
+                <Text key={`hint-${i}`} {...(noteFor(r) === '' ? { dimColor: true } : { color: 'warning' })}>
                   {line}
                 </Text>
               ))}
@@ -812,85 +870,71 @@ export function registerBrain(on: On): void {
 
     // "Remove stopped (N)": red, set apart after the others, on its own line when the pane is too narrow for both.
     const removable = rows.filter(r => r.isRemovable === true).length
+    // The header's and the strip's buttons, by label. Over a session's side, Next and the way back lead, on a line of
+    // their own: Next then sits where it was in the docked list, under the pointer that just pressed it.
+    const nextButton = isSplit ? nextLabel(rows, left, round) : ''
+    const navLines = (width: number): string[][] => (isList ? flow([nextButton || NOTHING_ELSE, BACK], width) : [])
+    const headerLabels = [...(isList || nextButton === '' ? [] : [nextButton]), 'New', groupLabel(group)]
+    const buttonFor = (label: string) => {
+      switch (label) {
+        case NOTHING_ELSE:
+          return (
+            <Text key="next-none" dimColor>
+              {NOTHING_ELSE}
+            </Text>
+          )
+        case BACK:
+        case CLOSE_LEFT:
+          return <Button key="back" label={label} onPress={act(() => backToBrain($))} />
+        case LIST:
+          return <Button key="to-list" label={LIST} variant="primary" onPress={act(() => showList($))} />
+        case 'New':
+          return <Button key="new" label="New" onPress={act(() => fill($, newSessionPrompt(brain?.newFolder ?? '~')))} />
+        case nextButton:
+          return <Button key="next" label={nextButton} {...(isList || left === '' ? { variant: 'primary' as const } : {})} onPress={act(from => openNext($, from.surface))} />
+        default:
+          return (
+            <Button
+              key="group"
+              label={label}
+              onPress={act(async () => {
+                await update($, groupRef, g => (g === 'project' ? 'status' : 'project'))
+                await refresh($)
+              })}
+            />
+          )
+      }
+    }
+    const buttonLines = (lines: string[][], key: string) =>
+      lines.map((labels, i) => (
+        <Box key={`${key}-${i}`} columnGap={BUTTON_GAP}>
+          {labels.map(buttonFor)}
+        </Box>
+      ))
     const headerView = (width: number) => {
-      const hl = headerLayout(header.length, width, isFocus, removable)
+      const hl = headerLayout(header.length, width, headerLabels, removable)
       const stoppedLabel = removeStoppedLabel(removable, width)
       const removeButton =
         removable === 0 ? null : (
-          <Button key="remove-stopped" label={stoppedLabel} onPress={() => paneAct($, b => removeStopped($, b))}>
+          <Button key="remove-stopped" label={stoppedLabel} onPress={act(() => paneAct($, b => removeStopped($, b)))}>
             <Text color="error">{stoppedLabel}</Text>
           </Button>
         )
       return (
         <Box key="header" flexDirection={hl.inline ? 'row' : 'column'} justifyContent="space-between" columnGap={2}>
           <Text bold>{clip(header, width)}</Text>
-          <Box flexDirection={hl.removeOwnLine ? 'column' : 'row'} columnGap={STOP_GAP}>
-            <Box columnGap={BUTTON_GAP}>
-              {!isFocus && <Button key="focus" label="Focus" onPress={() => openFocus($)} />}
-              <Button key="new" label="New" onPress={() => fill($, newSessionPrompt(brain?.newFolder ?? '~'))} />
-              <Button
-                key="group"
-                label={`Group: ${group}`}
-                onPress={async () => {
-                  await update($, groupRef, g => (g === 'project' ? 'status' : 'project'))
-                  await refresh($)
-                }}
-              />
-            </Box>
+          {buttonLines(hl.lines.slice(0, -1), 'header-line')}
+          <Box key="header-last" flexDirection={hl.removeOwnLine ? 'column' : 'row'} columnGap={STOP_GAP}>
+            {buttonLines(hl.lines.slice(-1), 'header-end')}
             {removeButton}
           </Box>
         </Box>
       )
     }
-    // The line under the docked header: how to filter, or what the conversation is filtered to and how to undo it.
-    const filterView = (width: number) => {
-      if (rows.length === 0 && filter.sessionId === '') return null
-      const name = filter.sessionId === '' ? '' : (filtered?.name ?? 'a session no longer listed')
-      const line = filterLine({ name, turns: thread.turns[filter.sessionId] ?? 0, elsewhere: filter.elsewhere }, width)
-      if (name === '') {
-        return (
-          <Text key="filter" dimColor>
-            {line.lead}
-          </Text>
-        )
-      }
-      const label = 'Filtered:'
-      const showAllButton = <Button key="show-all" label={SHOW_ALL} onPress={() => showAll($)} />
-      const head = (
-        <Text key="filter-head">
-          <Text bold color={BAR_BORDER}>
-            {label}
-          </Text>
-          {line.lead.slice(label.length)}
-          {line.tail !== '' && <Text color="warning">{line.tail}</Text>}
-        </Text>
-      )
-      if (line.below !== null) {
-        return (
-          <Box key="filter" flexDirection="column">
-            {head}
-            <Box key="filter-below" columnGap={1}>
-              {line.below !== '' && <Text>{line.below}</Text>}
-              {line.below !== '' && <Text dimColor>·</Text>}
-              {showAllButton}
-            </Box>
-          </Box>
-        )
-      }
-      return (
-        <Box key="filter" columnGap={1}>
-          {head}
-          <Text dimColor>·</Text>
-          {showAllButton}
-        </Box>
-      )
-    }
-    /** The filter line's rows as drawn: none, one, or two when the name takes the first. */
-    const filterRows = (width: number) => {
-      if (rows.length === 0 && filter.sessionId === '') return 0
-      const name = filter.sessionId === '' ? '' : (filtered?.name ?? 'a session no longer listed')
-      return filterLine({ name, turns: thread.turns[filter.sessionId] ?? 0, elsewhere: filter.elsewhere }, width).below === null ? 1 : 2
-    }
+    // Under the docked header: what a click does, or how to get the window where it opens a session. Only the pane above
+    // the prompt can be in a window too narrow for two sides; it draws into all of that window's columns.
+    const isNarrow = e.props.placement === 'inline' && (e.viewport?.columns ?? MIN_SPLIT_COLUMNS) < MIN_SPLIT_COLUMNS
+    const clickHint = onTerminal && !isList && rows.length > 0 ? listHint({ isSplit, canSwitch }, hasTmux(), width, isNarrow) : ''
     // What a click on Remove or Remove stopped came to, under the header: open dialog (yellow), removed (green), or
     // cancelled / refused / failed (yellow), for a few minutes.
     const actionLines = (width: number): string[] =>
@@ -910,45 +954,19 @@ export function registerBrain(on: On): void {
       )
     }
     const selfView = (width: number) =>
-      self !== '' && (
+      self !== '' && !isList && (
         <Box key="self" borderStyle="round" borderColor="warning" paddingX={1}>
           <Text bold color="warning">
             {clip(self, width - 4)}
           </Text>
         </Box>
       )
-    // The focus view's left side: the selected session from its card, then its bar (result, how to open it, actions).
-    const previewView = (width: number) => (
-      <Box key="preview" flexDirection="column" width={width}>
-        <Text dimColor>{clip(PREVIEW_HEADING, width)}</Text>
-        {target === null ? (
-          <Box marginTop={1}>{bar(null, width)}</Box>
-        ) : (
-          <Box flexDirection="column" marginTop={1} rowGap={1}>
-            <Text bold color={needsColor(target)}>
-              {clip(target.name, width)}
-            </Text>
-            <Box key="preview-fields" flexDirection="column">
-              {previewLines(target).map(f => (
-                <Box key={`field-${f.label}`}>
-                  <Text dimColor>{f.label.padEnd(PREVIEW_LABEL)}</Text>
-                  <Text {...(f.label === 'Status' && target.isStopped ? STOPPED_STYLE : {})}>{clip(f.value, width - PREVIEW_LABEL)}</Text>
-                </Box>
-              ))}
-            </Box>
-            {bar(target, width, true)}
-          </Box>
-        )}
-      </Box>
-    )
-
-    // The focus view's list: a window of it, moved by ui.scroll and by picking a row, so the preview never moves.
-    // The host's own "Esc to go back" is the one hint to leave.
-    const focusList = async (width: number, avail: number) => {
+    // A window of the list, moved by ui.scroll and by picking a row, so the header and the bar never move.
+    const listWindow = async (width: number, avail: number) => {
       const items = listItems(rows)
       const heights = items.map(itemHeight)
-      const fit = Math.max(3, avail - SCROLL_MARKS)
-      const stored = Math.min(Math.max(0, (await read($, focusOffsetRef)) ?? 0), maxOffset(heights, fit))
+      const fit = Math.max(LEAST_LIST, avail - SCROLL_MARKS)
+      const stored = Math.min(Math.max(0, (await read($, listOffsetRef)) ?? 0), maxOffset(heights, fit))
       const selectedIdx = target === null ? -1 : items.findIndex(i => i.kind === 'row' && i.row.sessionId === target.sessionId)
       const offset = followSelection ? ensureVisible(heights, stored, selectedIdx, fit) : stored
       const n = windowCount(heights, offset, fit)
@@ -957,7 +975,8 @@ export function registerBrain(on: On): void {
       const above = sessions(0, offset)
       const below = sessions(offset + n, items.length)
       return (
-        <Box key="list" flexDirection="column">
+        // With more than fits, its height is fixed: items of two rows and three would else move the bar as it scrolls.
+        <Box key="list" flexDirection="column" {...(above + below > 0 || isList ? { height: Math.max(avail, fit + SCROLL_MARKS) } : {})}>
           {/* An empty mark keeps its row as a Box: a Text space drew one cell of the pane's background. */}
           {above > 0 ? <Text dimColor>{`↑ ${above} more`}</Text> : <Box key="above" height={1} />}
           {rows.length === 0 && <Text dimColor>No other live sessions.</Text>}
@@ -965,7 +984,7 @@ export function registerBrain(on: On): void {
             item.kind === 'group' ? (
               <Box key={`group-${item.label}`} marginTop={1}>
                 <Text bold dimColor>
-                  {clip(`${item.label} · ${item.count}${item.label === 'Review' ? ` · ${REVIEW_HINT}` : ''}`, width)}
+                  {clip(`${item.label} · ${item.count}${item.label === 'Review' ? ` · ${isSplit ? REVIEW_CLICK_HINT : REVIEW_HINT}` : ''}`, width)}
                 </Text>
               </Box>
             ) : (
@@ -979,77 +998,75 @@ export function registerBrain(on: On): void {
       )
     }
 
-    if (isFocus) {
-      const layout = focusLayout(e.props.bodyColumns ?? 80)
-      const bodyRows = e.props.scroll?.bodyRows ?? 40
-      const chrome = (w: number) => headerRows(headerLayout(header.length, w, true, removable)) + actionLines(w).length + (self === '' ? 0 : 3)
-      if (!layout.columns) {
-        const w = layout.width
-        return (
-          <Box flexDirection="column" width={w}>
-            {headerView(w)}
-            {actionView(w)}
-            {selfView(w)}
-            <Box marginTop={1}>{previewView(w)}</Box>
-            {await focusList(w, bodyRows - chrome(w) - 1 - previewRows(target, w, target === null || noteFor(target) === '' ? 1 : wrapText(noteFor(target), w - BAR_CHROME, 2).length))}
-          </Box>
-        )
-      }
+    // The brain's chat, with a session on the left: a strip of buttons under it, and the chat has the rest. Next comes
+    // last: when nobody else waits and it goes, the others stay where they were.
+    if (left !== '' && !isList) {
       return (
-        <Box flexDirection="row" columnGap={FOCUS_GAP}>
-          {previewView(layout.previewWidth)}
-          <Box key="focus-list" flexDirection="column" width={layout.listWidth}>
-            {headerView(layout.listWidth)}
-            {actionView(layout.listWidth)}
-            {selfView(layout.listWidth)}
-            {await focusList(layout.listWidth, bodyRows - chrome(layout.listWidth))}
-          </Box>
+        <Box key="strip" flexDirection="column" width={width}>
+          {buttonLines(flow([LIST, CLOSE_LEFT, nextButton].filter(Boolean), width), 'strip')}
         </Box>
       )
     }
-    // Docked: the same list window, so its marks count sessions (a scrolling Box's own mark counts lines), sized to the
-    // rows the header, the filter line and the bar leave.
+
+    // The box under the list is a card, a cell in from the edge (the host's focus bar): the bar over it lines up with it.
+    // Above the prompt the list needs no such box.
+    const barWidth = isOverChat ? width - 1 : width
+    // The list's marks count sessions (a scrolling Box's own mark counts lines); it gets the rows the others leave.
     const bodyRows = e.props.scroll?.bodyRows ?? 40
-    const note = target === null ? '' : noteFor(target)
-    const noteLines = note === '' ? 1 : wrapText(note, width - BAR_CHROME, 2).length
-    const used = headerRows(headerLayout(header.length, width, false, removable)) + actionLines(width).length + filterRows(width) + (self === '' ? 0 : 3) + (rows.length > 0 ? barHeight(target, width, false, noteLines) : 0)
+    const rowsBut = (isShort: boolean): number =>
+      navLines(width).length +
+      headerRows(headerLayout(header.length, width, headerLabels, removable)) +
+      (clickHint === '' || isShort ? 0 : 1) +
+      actionLines(width).length +
+      (self === '' || isList ? 0 : 3) +
+      (rows.length > 0
+        ? barHeight(target, barWidth, target === null ? 0 : hintLines(target, barWidth, isShort).length, { isOnLeft: target?.sessionId === left }, isShort)
+        : 0) +
+      (isOverChat ? ASK_ROWS : 0)
+    // Too short for all of it (above the prompt, where the person may have dragged it low): hints, the bar's text and its
+    // frame give way, so that its buttons stay in view.
+    const isShort = bodyRows - rowsBut(false) < LEAST_LIST + SCROLL_MARKS
+    const askText = self !== '' ? SELF_ASKS : hasReplied ? REPLIED : ASK
     return (
       <Box flexDirection="column" width={width}>
+        {buttonLines(navLines(width), 'nav')}
         {headerView(width)}
+        {clickHint !== '' && !isShort && (
+          <Text key="click-hint" dimColor>
+            {clickHint}
+          </Text>
+        )}
         {actionView(width)}
-        {filterView(width)}
         {selfView(width)}
-        {await focusList(width, bodyRows - used)}
-        {rows.length > 0 && bar(target, width)}
+        {await listWindow(width, bodyRows - rowsBut(isShort))}
+        {rows.length > 0 && (
+          <Box key="bar-place" flexDirection="column" paddingLeft={width - barWidth}>
+            {bar(target, barWidth, isShort)}
+          </Box>
+        )}
+        {isOverChat && (
+          // It opens the brain's own prompt instead of taking the words itself: @ files, /commands, history and pasted
+          // images work there only. Typing with the list in view lands there too, by the host's own rule.
+          <Button key="ask" label={askText} onPress={act(() => showChat($))}>
+            <Box borderStyle="round" {...(askText === ASK ? { borderDimColor: true } : { borderColor: 'warning' })} paddingX={1} width={width - 1}>
+              <Text {...(askText === ASK ? { dimColor: true } : { color: 'warning', bold: true })}>{clip(`❯ ${askText}`, width - 5)}</Text>
+            </Box>
+          </Button>
+        )}
       </Box>
     )
   })
 }
 
 /**
- * A transcript row while the conversation is filtered: drawn as the host draws it, or as nothing when it isn't about
- * the filtered session (thread.ts isShown). It reads the row's id and, on a peer's message, its sender's name only.
+ * What a draw tells besides: the chat is in view, so its last reply is no news; and when the width moved by itself, the
+ * left side may have closed. That look is a dispatch of its own, after this draw: it writes state, which a draw can't.
  */
-async function threadRow<E extends { component: string; requestId: string; props: unknown }, R>(
-  $: EngineInterface,
-  e: E,
-  draw: () => Promise<R>,
-): Promise<R | ReturnType<typeof emptyRow>> {
-  if (brain === null) return draw()
-  const filter = (await read($, filterRef))?.sessionId ?? ''
-  if (filter === '') return draw()
-  await read($, threadVersionRef) // drawn again when rows are tagged
-  const props = (e.props ?? {}) as { origin?: { kind?: string }; from?: { name?: string } }
-  const peerName = e.component === 'UserMessage' && props.origin?.kind === 'peer' ? (props.from?.name ?? '') : undefined
-  const peer = peerName === undefined ? null : await peerRowId($, peerName)
-  const running = runningTurn === null ? null : (turnIds.get(runningTurn) ?? null)
-  if (isShown({ component: e.component, requestId: e.requestId, peerName }, filter, { tags: tagMap, running, peerId: () => peer })) return draw()
-  return emptyRow($, e)
-}
-
-function emptyRow($: EngineInterface, e: unknown) {
-  const { Box } = $.ui.resolve(e as Parameters<EngineInterface['ui']['resolve']>[0])
-  return <Box />
+function noticeSeat($: EngineInterface, now: typeof seat, left: string): void {
+  const hasMoved = now.columns !== seat.columns
+  seat = now
+  if (!now.isOverChat) hasReplied = false
+  if (left !== '' && hasMoved) $.clock.after(0, () => lookLeft($).catch(() => undefined))
 }
 
 /** A name's color: red when it blocks on you (permission, error), yellow for a question, blue for a finish to review. */

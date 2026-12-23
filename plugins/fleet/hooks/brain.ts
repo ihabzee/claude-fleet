@@ -110,12 +110,16 @@ export async function fleetRows($: EngineInterface, brain: Brain): Promise<Row[]
   return joinFleet(cards, agents, names, brain.selfId, seen)
 }
 
-/** Drops cards of sessions that are gone (DECISIONS S1: entries outlive their sessions). */
+/**
+ * Drops cards of sessions that are gone (DECISIONS S1: entries outlive their sessions), and what the conversation filter
+ * (removed, DECISIONS "Session on the left") kept: `thread:<brain id>`, which nothing reads now. Answers how many cards.
+ */
 export async function collectGarbage($: EngineInterface): Promise<number> {
   const [cards, known] = await Promise.all([readCards($), listAgents($, true)])
   const live = await listAgents($)
   const keys = gcKeys(cards, [...known, ...live], await $.clock.now())
   for (const key of keys) await $.store.delete(key)
+  for (const key of (await $.store.keys()).filter(k => k.startsWith('thread:'))) await $.store.delete(key)
   return keys.length
 }
 

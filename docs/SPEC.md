@@ -126,7 +126,8 @@ session's own AskUserQuestion call, never a transcript; gone when it is answered
 
 - Folder `~/claude-brain`: `CLAUDE.md` (role, rules, digest format; symlinked from the repo), `policy.json`,
   `log/actions.jsonl`, `handoffs/`, `.claude/settings.json`.
-- Runs as a background session named `brain`; you open it with `claude attach brain`.
+- Runs as a background session named `brain`; you open it with `brain` (`scripts/brain`): its own window, where a click on a
+  session opens that session on the left (DECISIONS "Session on the left").
 - **The brain keeps no state in its own context.** Cards, pending hand-offs, confirmations and the audit log live in
   the store or in files. The digest and pane are rebuilt from those every time, so `/clear` or auto-compaction of the
   brain loses nothing.
@@ -139,16 +140,14 @@ session's own AskUserQuestion call, never a transcript; gone when it is answered
     Terminal window), with a line on getting there (`claude attach <id>`). A needs-you row leads its detail line with
     what the session said. Finished sessions are a separate **Review** group (not "Needs you"): the bar shows the
     whole result, and **Read** (in Open's place) opens the session here to read its last reply, marking it seen on
-    return. A quiet **Dismiss** clears it without opening it. A **click on a session** (or Enter on it) **filters the
-    brain's own conversation** on the left to that session: its messages, the brain's replies, and turns that send to
-    it; the line under the header says `Filtered: <name> · N messages · N new elsewhere · [ Show all ]`, and the same
-    row again or Show all shows everything (Esc too while the pane holds the keyboard; DECISIONS "Filter"). Where this terminal can't switch (a background
-    brain viewed with `claude attach`), Open and Read copy `claude attach <id>` and the bar says so. **Focus**
-    (`[ Focus ]` or `/fleet focus`) opens the pane in
-    the whole window: the list on the right, a card-only preview of the selected session on the left (DECISIONS "Focus"). When the brain itself waits on you (question, permission, error), a line at the top says so. The bar is bound to the session id (DECISIONS "Pane rows"). A pane opened automatically only appears when the terminal is at
+    return. A quiet **Dismiss** clears it without opening it. A **click on a session** (or Enter on it) opens **that
+    session itself on the left** of the brain's window, and the list takes the right side with **Next question (N)**, **Back
+    to the brain** and a box to ask the brain (DECISIONS "Session on the left"). In a brain viewed any other way a click only
+    selects, and where this terminal can't switch (a background brain in a plain `claude attach`), Open and Read copy
+    `claude attach <id>` and the bar says so. When the brain itself waits on you (question, permission, error), a line at the top says so. The bar is bound to the session id (DECISIONS "Pane rows"). A pane opened automatically only appears when the terminal is at
     least 110–144 columns wide, and Terminal.app defaults to 80. So **`/fleet` is the reliable way in** (it opens at
     any width). The brain auto-opens the pane only when the window is wide enough.
-  - **Digest** on `session.attach`: needs-me queue first, then working, then idle, then an info line
+  - **Digest** on `session.attach` (a phone or the desktop app; a terminal raises none): needs-me queue first, then working, then idle, then an info line
     `idle 7d+: N sessions` (no action taken). It is **plain text in the chat**, so it works without the pane. What
     rides on a prompt (after 10 minutes away), the attach log and `fleet_list` count the idle sessions
     (`Idle: 12 (10 stopped)`); `/fleet` and `/fleet digest` name them. A digest rides on a prompt only when the fleet
@@ -158,16 +157,15 @@ session's own AskUserQuestion call, never a transcript; gone when it is answered
 
 ## 5. Flows (v1)
 
-1. **Open the brain:** `claude attach brain` → plain-text digest: "3 need you: OOM restarts (permission, 12m) · Jen
-   request (question, 40m) · SSO renewal (finished)". The pane opens too if the window is wide enough; `/fleet` opens
-   it at any width.
+1. **Open the brain:** `brain` → the list beside the chat, if the window is wide enough. `/fleet` opens it at any width and
+   says the digest: "3 need you: OOM restarts (permission, 12m) · Kim request (question, 40m) · SSO renewal (finished)".
 2. **Start:** "start a session in redcap-deploy-gcp about the OOM restarts", or pane **New** → the prompt reads
    `Start a session in @<newFolder>/` and the `@` typeahead picks the folder → topic (DECISIONS "New"). If the folder already has a live session and is a git repo, it asks: **share folder** or **new worktree**
    (branch `fleet/<slug>`). Confirm screen shows folder, name, worktree choice and first prompt. It launches with
    `claude --bg --name …` (+ `--worktree`) and sends the first prompt.
-3. **Switch** (as built: Open runs `claude attach <id>` with the terminal handed over, else copies that command):
-   pane **Open** attaches that session; ← returns to the agent view list, then `brain` again. If the
-   spike shows a pane can't trigger an attach, **Open** copies `claude attach <id>` and native switching is the path.
+3. **Switch:** click the session: it opens on the left of the brain's window. **Next question** walks through everyone who
+   waits on you. In a brain viewed any other way, **Open** runs `claude attach <id>` where the host hands over the terminal,
+   and else copies that command.
 4. **Message:** pane **Message** or "tell the gcp OOM session to …" → confirm → sent with SendMessage.
 5. **Hand off:** brain asks the source session for a brief (goal · state · key files · open fix-ledger items · next
    step, no PHI) → you edit/approve → sent to an existing session or used as the first prompt of a new one; saved to
