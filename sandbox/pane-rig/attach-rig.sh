@@ -16,8 +16,8 @@ CLEAN="env -u CLAUDECODE -u CLAUDE_PID -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_
 case "$1" in
   start)
     mkdir -p "$RIG/out"
-    out=$(cd "$RIG/brain" && $CLEAN PATH="$RIG/bin:$PATH" "$HOME/.local/bin/claude" --bg -n test-pane-rig-bg --model haiku \
-      --plugin-dir "$PLUGIN" --settings '{"enabledPlugins":{"fleet@claude-fleet":false},"tui":"fullscreen"}' \
+    out=$(cd "$RIG/brain" && $CLEAN "$HOME/.local/bin/claude" --bg -n test-pane-rig-bg --model haiku \
+      --plugin-dir "$PLUGIN" --settings "$("$RIG/settings.sh" bin clip)" \
       "Reply with the single word ready." < /dev/null 2>&1)
     id=$(printf '%s' "$out" | sed -n 's/.*backgrounded[^0-9a-f]*\([0-9a-f]\{8\}\).*/\1/p' | head -1)
     [ -n "$id" ] || { echo "did not start: $out" >&2; exit 1; }

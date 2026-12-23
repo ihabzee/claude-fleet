@@ -1,0 +1,5 @@
+#!/bin/sh
+# Pane rig stand-in for pbcopy, on the PATH of every session the rig starts: Claude Code copies whatever a drag or a
+# double click selects, so without it a test would replace what the person has on their clipboard. The copy lands in
+# out/clipboard instead.
+exec cat > "$(cd "$(dirname "$0")/.." && pwd)/out/clipboard"
