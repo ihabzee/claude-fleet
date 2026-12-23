@@ -342,12 +342,16 @@ function keepKeyboardLeft($: EngineInterface): void {
   $.clock.after(DOUBLE_CLICK_MS, () => oneAtATime(async () => typeLeft($, await readSplit($))).catch(() => undefined))
 }
 
+/** Whether the person has this brain in its split window: what the pane then offers. */
+async function setSplit($: EngineInterface, isSplit: boolean): Promise<void> {
+  if ((await read($, isSplitRef)) !== isSplit) await update($, isSplitRef, () => isSplit)
+}
+
 /**
  * Puts what the left side shows into the pane's state (`now` '': nothing). The list docks again once nothing is there,
  * and a finished session that was there has been seen, unless it never opened (`wasDead`). Only inside oneAtATime.
  */
-async function settleLeft($: EngineInterface, isSplit: boolean, now: string, wasDead = false): Promise<void> {
-  if (((await read($, isSplitRef)) ?? false) !== isSplit) await update($, isSplitRef, () => isSplit)
+async function settleLeft($: EngineInterface, now: string, wasDead = false): Promise<void> {
   const was = (await read($, leftRef)) ?? ''
   if (was === now) return
   round = now === '' ? [] : [...round.filter(id => id !== now), now] // before the redraw below, which names what Next opens
@@ -358,24 +362,34 @@ async function settleLeft($: EngineInterface, isSplit: boolean, now: string, was
 
 /**
  * Looks at the brain's window again: tmux says what is on the left, never this module's memory. It closes by itself when
- * its view ends (Ctrl+Z there, the session removed), and with the window.
+ * its view ends (Ctrl+Z there, the session removed), and with the window. No window says nothing of how the person will
+ * see the brain next, and that is mostly by `brain`: the pane keeps what it offered, so the window opens on a picture
+ * that is right. Only a press that finds none takes that back (openOnLeft).
  */
 function lookLeft($: EngineInterface): Promise<void> {
   return oneAtATime(async () => {
     const s = await readSplit($)
-    await settleLeft($, s !== null, s?.left?.sessionId ?? '')
+    if (s !== null) await setSplit($, true)
+    await settleLeft($, s?.left?.sessionId ?? '')
   })
 }
 
 /**
  * Shows a session on the left, with the keyboard, and the whole list on the right: a click on its row, Open, Read, Next
- * question. False when it can't be asked for here: no split window, or a session with a window of its own.
+ * question. False when it can't be asked for here: a press on another surface (one on the phone moves nothing on the
+ * Mac), no split window, or a session with a window of its own.
  */
-async function openOnLeft($: EngineInterface, row: PaneRow): Promise<boolean> {
+async function openOnLeft($: EngineInterface, row: PaneRow, surface: string): Promise<boolean> {
+  if (surface !== 'terminal') return false
   const click = ++clicks
   const isHere = await oneAtATime(async () => {
-    const s = brain === null || row.kind !== 'background' ? null : await readSplit($)
-    if (s === null || brain === null) return false
+    const s = brain === null ? null : await readSplit($)
+    if (s === null || brain === null) {
+      await setSplit($, false)
+      await settleLeft($, '')
+      return false
+    }
+    if (row.kind !== 'background') return false
     if (click !== clicks) return true // a later click has taken its place
     const before = movedAt
     if (!seat.isList) movedAt = await $.clock.now() // the list is about to stand somewhere else
@@ -387,7 +401,8 @@ async function openOnLeft($: EngineInterface, row: PaneRow): Promise<boolean> {
     }
     keepKeyboardLeft($)
     await update($, reachRef, () => null)
-    await settleLeft($, true, row.sessionId, s.left?.isDead)
+    await setSplit($, true)
+    await settleLeft($, row.sessionId, s.left?.isDead)
     await openList($)
     return true
   })
@@ -396,13 +411,15 @@ async function openOnLeft($: EngineInterface, row: PaneRow): Promise<boolean> {
 }
 
 /** Next question: the next session that waits on the person, on the left (split.ts nextWaiting). */
-async function openNext($: EngineInterface): Promise<void> {
+async function openNext($: EngineInterface, surface: string): Promise<void> {
   const next = nextWaiting((await read($, rowsRef)) ?? [], (await read($, leftRef)) ?? '', round)
   if (next === null) return
   movedAt = await $.clock.now() // a double click opens one, and doesn't skip it
+  const before = round
   round = next.shown
   await selectRow($, next.row.sessionId)
-  await openOnLeft($, next.row)
+  await openOnLeft($, next.row, surface)
+  if (round === next.shown) round = before // nothing opened (settleLeft makes a new one): this session still comes next
 }
 
 /** Back to the brain: the left side closes, its session runs on, and the brain has the whole window with the list docked. */
@@ -412,7 +429,8 @@ async function backToBrain($: EngineInterface): Promise<void> {
   await oneAtATime(async () => {
     const s = await readSplit($)
     await closeLeft($, s)
-    await settleLeft($, s !== null, '', s?.left?.isDead)
+    if (s === null) await setSplit($, false)
+    await settleLeft($, '', s?.left?.isDead)
   })
   void refresh($).catch(() => undefined)
 }
@@ -424,8 +442,8 @@ async function showApp($: EngineInterface, row: PaneRow): Promise<void> {
   await say($, row, isUp ? `${row.app.name} is in front: this session is in its terminal.` : `Couldn't bring ${row.app.name} forward: switch to it yourself.`)
 }
 
-async function openSession($: EngineInterface, row: PaneRow): Promise<void> {
-  if (!(await openOnLeft($, row))) await reachSession($, row)
+async function openSession($: EngineInterface, row: PaneRow, surface: string): Promise<void> {
+  if (!(await openOnLeft($, row, surface))) await reachSession($, row)
 }
 
 /**
@@ -433,8 +451,8 @@ async function openSession($: EngineInterface, row: PaneRow): Promise<void> {
  * On the left that is when it leaves the left side (settleLeft). Else only after a real attach: one that failed leaves it
  * in Review, and says so.
  */
-async function readSession($: EngineInterface, row: PaneRow): Promise<void> {
-  if (await openOnLeft($, row)) return
+async function readSession($: EngineInterface, row: PaneRow, surface: string): Promise<void> {
+  if (await openOnLeft($, row, surface)) return
   const reached = await reachSession($, row, true)
   if (reached !== 'attached' || brain === null) return
   await markSeen($, brain, row.sessionId)
@@ -459,7 +477,7 @@ async function selectRow($: EngineInterface, sessionId: string): Promise<void> {
 /** A row's press (a click, or Enter on it): selects it, and in the brain's split window shows it on the left. */
 async function pressRow($: EngineInterface, row: PaneRow, surface: string): Promise<void> {
   await selectRow($, row.sessionId)
-  if (surface === 'terminal') await openOnLeft($, row) // a press on the phone moves nothing on the Mac
+  await openOnLeft($, row, surface)
 }
 
 /** The brain's chat in place of the list, with a session on the left: the box under the list, and whatever fills its prompt. */
@@ -506,6 +524,11 @@ export async function brainStart($: EngineInterface): Promise<void> {
   // Every 5 s, only while the pane is open: each refresh runs `claude agents --json`.
   $.clock.every(5000, async () => {
     if ((await $.ui.panes()).some(p => p.id === PANE)) await refresh($).catch(() => undefined)
+  })
+  // The host tells a plugin nothing when a terminal opens (`session.attach` is for phones and the desktop app). While no
+  // split window is known, one short tmux call a second looks for it, so that what it offers is there as it opens.
+  $.clock.every(1000, async () => {
+    if (hasTmux() && (await read($, isSplitRef)) !== true) await lookLeft($).catch(() => undefined)
   })
   // Opened unasked only where the window is wide enough; /fleet opens it at any width.
   void openPane($, false).catch(() => undefined)
@@ -595,11 +618,10 @@ export async function brainContext($: EngineInterface): Promise<string | null> {
 
 /** The brain's hooks on events nothing else in fleet hooks: attach, /fleet, the pane. */
 export function registerBrain(on: On): void {
-  // The digest (SPEC flow 1): when a client attaches, and with the first prompt after 10 minutes away.
+  // The digest (SPEC flow 1): when a phone or the desktop app attaches, and with the first prompt after 10 minutes away.
   on('session.attach', async ($, e, next) => {
     const r = await next(e)
     if (brain !== null) {
-      await lookLeft($).catch(() => undefined) // a window just opened: is it the split one, and is anything on its left?
       const v = await digestView($, brain, true)
       $.ui.log(v.text)
       lastDigestSeen = v.fingerprint
@@ -744,11 +766,11 @@ export function registerBrain(on: On): void {
       const where = whereIs(r)
       const actions = actionsFor(r, where, width)
       const layout = barLayout(width, barTail(r, width, where), actions)
-      const press: Record<string, () => Promise<unknown>> = {
+      const press: Record<string, (from: { surface: string }) => Promise<unknown>> = {
         // Not awaited: the attach lasts as long as the person stays there, and the engine gives a press 10 s
         // ("ui.press: fleet did not answer within 10000ms", seen in the rig). The work goes on after the press.
-        read: async () => void readSession($, r).catch(() => undefined),
-        open: async () => void openSession($, r).catch(() => undefined),
+        read: async from => void readSession($, r, from.surface).catch(() => undefined),
+        open: async from => void openSession($, r, from.surface).catch(() => undefined),
         show: () => showApp($, r),
         msg: () => fill($, `Tell "${r.name}": `),
         hand: () => fill($, `Hand off from "${r.name}" to `),
@@ -869,7 +891,7 @@ export function registerBrain(on: On): void {
         case 'New':
           return <Button key="new" label="New" onPress={act(() => fill($, newSessionPrompt(brain?.newFolder ?? '~')))} />
         case nextButton:
-          return <Button key="next" label={nextButton} {...(isList || left === '' ? { variant: 'primary' as const } : {})} onPress={act(() => openNext($))} />
+          return <Button key="next" label={nextButton} {...(isList || left === '' ? { variant: 'primary' as const } : {})} onPress={act(from => openNext($, from.surface))} />
         default:
           return (
             <Button

@@ -220,6 +220,13 @@ test('in a window too narrow for two sides the header says so, and a click only 
   // Nothing moved, so the next click counts at once.
   await ui.press({ key: 'row-eeee5555-x' })
   expect(await barOf(ui)).toContain('IT security review')
+  // Next opens nobody either, so the one it named still comes next in a wider window.
+  await ui.press({ key: 'next' })
+  expect(await barOf(ui)).toContain(TOO_NARROW)
+  w.tmux!.width = 186
+  await w.clock.advance(1000)
+  await ui.press({ key: 'next' })
+  expect(leftOf(w)?.session).toBe('aaaa1111-x')
   await ui.unmount()
 })
 
@@ -258,15 +265,22 @@ test("when tmux can't open it the bar says why, and no side is left behind witho
   await ui.unmount()
 })
 
-test("a press on the phone's list selects and moves nothing on the Mac", async ($, on) => {
+test("a press on the phone selects or copies the command, and moves nothing on the Mac", async ($, on) => {
   const w = world(on, SPLIT14)
+  w.store.set('card:dddd4444-x', finishedCard())
   await $.session.start(START)
   const phone = await $.ui.mount({ ...(paneAt(60) as object), surface: 'mobile' } as never)
   await phone.press({ key: 'row-bbbb2222-x' })
-  expect(w.tmux!.ran).toEqual([])
-  expect(leftOf(w)).toBeNull()
   for (const key of ['next', 'back', 'ask']) expect(await phone.find({ key })).toBeUndefined()
   expect(actions(await phone.findAll({ type: 'Button' })).every(a => a[1] === 'bbbb2222-x')).toBe(true)
+  // Open and Read there do what their hint says, whatever window the Mac has.
+  await phone.press({ key: 'open-bbbb2222-x' })
+  expect(await barOf(phone)).toContain('Copied: claude attach bbbb2222')
+  await phone.press({ key: 'row-dddd4444-x' })
+  await phone.press({ key: 'read-dddd4444-x' })
+  expect(await barOf(phone)).toContain('Copied: claude attach dddd4444')
+  expect(w.tmux!.ran).toEqual([])
+  expect(leftOf(w)).toBeNull()
   await phone.unmount()
 })
 
@@ -452,20 +466,44 @@ test('off the fullscreen layout, where no pane covers the chat, the list and the
   await ui.unmount()
 })
 
-test("a brain without its own window says how to get it, and notices when it is opened in one", async ($, on) => {
-  const w = world(on, { agents: FLEET14, split: 0 })
-  on('session.attach', ($, e) => ({ clientId: e.clientId }))
+test("the window opened again offers the left side from its first picture; only a press that finds no window takes that back", async ($, on) => {
+  const w = world(on, SPLIT14)
   await $.session.start(START)
   const ui = await $.ui.mount(paneAt(82))
-  const hint = async (text: string) => (await ui.find({ type: 'Text', text })) !== undefined
-  expect(await hint('To open sessions here, start the brain with: brain')).toBe(true)
+  const window = w.tmux!.panes
+  const offers = async () => [
+    (await ui.findAll({ type: 'Text' })).map(t => t.text).find(t => /^(Click a session|To open sessions|Sessions open)/.test(t)),
+    await labelOf(ui, 'next'),
+  ]
+  const HERE = ['Click a session to open it on the left', 'Next question (2)']
+  const ELSEWHERE = ['Sessions open here when you start the brain with: brain', undefined]
+  expect(await offers()).toEqual(HERE)
+  // Closed, and nothing tells a plugin when a terminal opens: what is drawn meanwhile is what `brain` shows first.
+  w.tmux!.panes = []
+  await w.clock.advance(11_000)
+  expect(await offers()).toEqual(HERE)
+  // Seen with a bare `claude attach` instead: a press selects, and says how to get the window.
   await ui.press({ key: 'row-bbbb2222-x' })
   expect(leftOf(w)).toBeNull()
-  // The person opens it with `brain`: noticed as the window attaches.
-  w.tmux!.width = 186
-  w.tmux!.panes = [{ id: '%0', mark: 'brain', session: '', title: 'Fleet brain', runs: '' }]
-  await $.session.attach({ surface: 'terminal', clientId: 'terminal:1' })
-  expect(await hint('Click a session to open it on the left')).toBe(true)
+  expect((await ui.findAll({ type: 'Button' })).some(b => b.key === 'open-bbbb2222-x')).toBe(true)
+  expect(await offers()).toEqual(ELSEWHERE)
+  // Then opened with `brain`: it knows within a second.
+  w.tmux!.panes = window
+  await w.clock.advance(1000)
+  expect(await offers()).toEqual(HERE)
+  // Known, it isn't asked for every second any more.
+  const looks = () => w.argv.filter(a => a.includes('list-panes')).length
+  const before = looks()
+  await w.clock.advance(4000)
+  expect(looks() - before).toBeLessThanOrEqual(1)
+  // Next pressed where nothing can open has shown nobody: that session still comes first once there is a window.
+  w.tmux!.panes = []
+  await ui.press({ key: 'next' })
+  expect([leftOf(w), ...(await offers())]).toEqual([null, ...ELSEWHERE])
+  w.tmux!.panes = window
+  await w.clock.advance(1000)
+  await ui.press({ key: 'next' })
+  expect(leftOf(w)?.session).toBe('aaaa1111-x')
   await ui.unmount()
 })
 

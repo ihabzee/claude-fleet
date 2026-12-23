@@ -466,7 +466,7 @@ test('a row press only selects: it opens nothing, fills nothing, and hides nothi
   expect(w.filled).toEqual([])
   expect(attaches(w)).toEqual([])
   // Without the brain's split window (scripts/brain) nothing opens here, and the line under the header says how to get it.
-  expect(await ui.find({ type: 'Text', text: 'To open sessions here, start the brain with: brain' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Sessions open here when you start the brain with: brain' })).toBeDefined()
   for (const key of ['next', 'back', 'ask']) expect(await ui.find({ key })).toBeUndefined()
   await ui.unmount()
 })

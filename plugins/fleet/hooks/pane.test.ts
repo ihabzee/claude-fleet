@@ -217,7 +217,7 @@ test('buttons fall into lines that fit; what stands in for Next takes about its 
 test("the docked list's line says what a click does here, or how to get the window where it opens a session", () => {
   expect(listHint(SPLIT, true, 78)).toBe('Click a session to open it on the left')
   expect(listHint(SPLIT, true, 78, true)).toBe('To open sessions here, make this window wider')
-  expect(listHint(COPY, true, 78)).toBe('To open sessions here, start the brain with: brain')
+  expect(listHint(COPY, true, 78)).toBe('Sessions open here when you start the brain with: brain')
   expect(listHint(COPY, false, 78)).toBe('To open sessions here, install tmux and run: brain') // no circles: brain alone can't help
   expect(listHint(SWITCH, true, 78)).toBe('') // Open switches this terminal: nothing to say
   for (const w of [SPLIT, COPY]) {

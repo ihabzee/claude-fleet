@@ -367,12 +367,13 @@ export const REVIEW_CLICK_HINT = 'done: click one to read it'
 
 /**
  * The line under the docked list's header: what a click does here, or how to get the window where one opens a session
- * (`isNarrow`: this is that window, but too narrow for two sides).
+ * (`isNarrow`: this is that window, but too narrow for two sides). That window can show the second for a moment as it
+ * opens, so it is worded to be true there too.
  */
 export function listHint(w: Pick<Where, 'isSplit' | 'canSwitch'>, hasTmux: boolean, width: number, isNarrow = false): string {
   if (w.isSplit) return clip(isNarrow ? 'To open sessions here, make this window wider' : 'Click a session to open it on the left', width)
   if (w.canSwitch) return ''
-  return clip(hasTmux ? 'To open sessions here, start the brain with: brain' : 'To open sessions here, install tmux and run: brain', width)
+  return clip(hasTmux ? 'Sessions open here when you start the brain with: brain' : 'To open sessions here, install tmux and run: brain', width)
 }
 
 // --- the brain's window with a session on the left (DECISIONS "Session on the left") -----------------------------------
