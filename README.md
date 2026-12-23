@@ -24,7 +24,7 @@ It asks before each of these:
 2. Creates `~/claude-brain` from `brain-template/`.
 3. Asks you to open `~/claude-brain` once to trust it.
 4. Starts the brain.
-5. Adds a `brain` command to `~/.zshrc`.
+5. Adds a `brain` command to `~/.zshrc`, or offers to update an older one.
 6. Adds the no-subagent carve-out to `~/.claude/CLAUDE.md` (SPEC §6.4).
 7. Adds a pointer line to `~/.claude/mods/MODS.md`.
 
@@ -34,12 +34,12 @@ Each step is skipped when it's already done.
 
 | You want | Do |
 | --- | --- |
-| See who needs you | `brain` (attaches the brain), or ask it "what needs me?" |
-| The pane | `/fleet` in the brain (opens at any width). `/fleet focus` opens it in the whole window; `/fleet digest` prints the digest; `/fleet gc` drops stale cards |
-| Switch to a session | Pane: select it, then **Open**: this terminal switches to it; ← then Esc comes back to the brain. In a brain you attached to (`brain`), Open copies `claude attach <id>` and the bar says so: paste it in a new terminal tab |
-| See what a session and the brain said | Click the session in the pane (or Enter on it): the brain's conversation on the left shows only its messages. Click it again or **[ Show all ]** for everything |
-| Look over sessions without leaving the brain | Pane **[ Focus ]** (or `/fleet focus`): pick a session on the right, its card shows on the left. Card only, not its transcript: Open shows the session itself. Esc returns |
-| Done with a finished one | It is under **Review**: select it and press **Read**. This terminal switches to it, with its whole last reply on screen. ← then Esc comes back, and it's marked seen. **Dismiss** (dim, top right of the bar) clears it without opening |
+| See who needs you | `brain`, or ask it "what needs me?" |
+| Read or answer a session | Click it in the list: it opens on the left, live. **Back to the brain** closes it again; the session keeps running |
+| Go through everything that waits on you | **Next question (N)**: each press opens the next one on the left, questions first, then finished work to review |
+| Ask the brain while a session is open | **Ask the brain…** under the list. **Fleet list** brings the list back |
+| The pane | It opens by itself in a wide window; `/fleet` opens it at any width. `/fleet digest` prints the digest; `/fleet gc` drops stale cards |
+| Done with a finished one | It is under **Review**. Click it to read its whole last reply on the left; it counts as read once you move on. **Dismiss** (dim, top right of the bar) clears it without opening |
 | Start one | "start a session in ~/php/redcap-deploy-gcp about the OOM restarts", or pane **New**: it fills `Start a session in @<folder>/` and the `@` typeahead lists the folders there (↓ and Tab pick one), then type ` about …`. The folder is `newFolder` in `~/claude-brain/.fleet-brain` (e.g. `"newFolder": "~/php"`), else your home folder |
 | Message one | "tell OOM restarts to rerun the tests", or pane **Message** |
 | Hand off | "hand off OOM restarts to a new session": the brain asks it for a brief, you review it, it's delivered |
@@ -47,11 +47,21 @@ Each step is skipped when it's already done.
 | Remove every stopped one | Pane header **Remove stopped (N)**: every stopped or finished background session, after one confirmation that names them. Never one that works, waits on you or is a window; one whose worktree has unsaved work is skipped and named. Each removal is logged |
 | Move your Terminal windows to the background | "migrate my sessions": one at a time, you close each window when asked (⏳ rehearsal pending) |
 
-In the pane, **click a session (or Tab to it and press Enter) to select it**. Its actions are in the framed bar under
-the list, titled with that session's name. Remove sits apart at the right, in red. **Remove** and **Remove stopped**
-act on the click: the policy's confirmation opens at once, and nothing is removed without your yes. The other buttons
-fill the brain's prompt (e.g. `Tell "test-a": `), because they need words from you.
-**Rename** changes the name the fleet shows; the session's own name changes only if you `/rename` in it.
+![A session's question, answered on the left; the fleet list on the right](docs/pane/left-question.png)
+
+**The window.** `brain` opens a window with two sides. A click gives a side the keyboard, and so does F6; the highlighted
+title is the side you type into. Drag the border to resize. Copying works as in any Claude Code session: what you select is
+copied. `←`, `/exit`, Ctrl+Z or closing the window leave a session; they never stop it. It needs tmux 3.3 or later
+(`brew install tmux`), which you never see. Without it `brain` opens the brain alone, and Open copies `claude attach <id>`.
+
+**A session with a window of its own** (one you started in Terminal or in an editor) can't open on the left. Its row names the
+app, and **Show** brings that app forward.
+
+**The bar.** The selected session's actions are in the framed bar under the list, titled with its name. Remove sits apart at
+the right, in red. **Remove** and **Remove stopped** act on the click: the policy's confirmation opens at once, and nothing is
+removed without your yes. **Message**, **Hand off**, **Rename** and **New** start the words in the brain's prompt (e.g.
+`Tell "test-a": `), because they need the rest from you; what you had typed there stays. **Rename** changes the name the fleet
+shows; the session's own name changes only if you `/rename` in it.
 
 **Clicks do nothing in the pane but the keys work?** That's the terminal window, not fleet. In macOS Terminal,
 check View › Allow Mouse Reporting (⌘R), or open a new window and run `brain`. (Seen 2026-12-08: the old window
